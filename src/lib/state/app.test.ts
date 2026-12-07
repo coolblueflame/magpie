@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 import { AppStore } from './app.svelte';
 import { undoStack } from './undo.svelte';
 import { seedData } from '../domain/seed';
@@ -252,6 +252,11 @@ describe('AppStore', () => {
   });
 
   test('loan terms post interest rows once per elapsed month; set-balance writes the difference', async () => {
+    // setLoanTerms sweeps up to the real today, so the expected rows hold only while the clock
+    // reads 2026-08-20. Only Date is faked: IndexedDB's timers have to keep running for real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 20, 12));
+    onTestFinished(() => { vi.useRealTimers(); });
     const s = await fresh();
     await s.loadSeed();
     const loan = await s.addAccount('Family loan', 'loan', false);

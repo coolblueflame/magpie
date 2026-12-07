@@ -28,6 +28,9 @@ async function reset(page: Page, seed: boolean) {
 }
 
 test('statements: new rows, remembered account, all-skipped re-import, a matched transfer', async ({ page }) => {
+  // The seed dates its rows from the current month while the QFX fixtures are fixed in
+  // September 2026; the bank file's transfer only matches a seed row while "now" is in that month.
+  await page.clock.setFixedTime(new Date(2026, 8, 7, 12));
   await reset(page, true);
   await page.getByTestId('file-any').setInputFiles(`${DIR}/card.qfx`);
   await page.getByTestId('panel').waitFor();
