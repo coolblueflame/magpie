@@ -27,6 +27,8 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
 
 ## Where things live
 
+- `docs/HANDOFF.md`: where things stand, the to-do list, and setting up on another machine.
+  Read it first when resuming.
 - `docs/superpowers/specs/2026-09-04-magpie-design.md` is the design; the plans beside it
   record how each phase was built. Phases 1 to 6 are done: budget, accounts and ledgers,
   review queue, payees, YNAB cutover import, statement and CSV and shared-sheet import with
@@ -131,8 +133,9 @@ spec-by-example for import behaviour; the TypeScript is what runs.
   project folder without asking first (installs, global config, other repos).
 - Keep the test suite real; the playbook's gate discipline applies. New rules agreed in
   conversation go into this file, not only into memory.
-- Work in small chunks that can be resumed cold: keep the project memory file current,
-  commit finished pieces, write the next step down before a chunk ends.
+- Work in small chunks that can be resumed cold: keep `docs/HANDOFF.md` current (it travels
+  between machines; a Claude memory file does not), commit finished pieces, write the next
+  step down before a chunk ends.
 - Stage files by name, never `git add -A`. The repo is public; `private/` never enters
   history.
 
