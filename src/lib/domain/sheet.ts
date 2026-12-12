@@ -51,11 +51,11 @@ export interface SheetRow {
   what: string;
 }
 
-function money(s: string | undefined): Cents {
+export function money(s: string | undefined): Cents {
   return parseCents((s ?? '').trim() || '0') ?? 0;
 }
 
-function parseDate(s: string): IsoDate | null {
+export function parseDate(s: string): IsoDate | null {
   for (const f of ['MMM D, YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY'] as const) {
     const d = parseDateWith(f, s);
     if (d) return d;

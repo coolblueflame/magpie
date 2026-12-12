@@ -144,8 +144,11 @@ function applyOp(sheet, op) {
     var idRange = sheet.getRange(FIRST_DATA_ROW, idCol, n, 1);
     var ids = idRange.getDisplayValues();
     var changed = false;
+    var seen = {};
     for (var i = 0; i < n; i++) {
-      if (dates[i][0] && !ids[i][0]) { ids[i][0] = 'sh_' + Utilities.getUuid(); changed = true; }
+      // A repeated ID comes from a row copied by hand: the first keeps it, the copy gets its own.
+      if (dates[i][0] && (!ids[i][0] || seen[ids[i][0]])) { ids[i][0] = 'sh_' + Utilities.getUuid(); changed = true; }
+      if (ids[i][0]) seen[ids[i][0]] = true;
     }
     if (changed) idRange.setValues(ids);
   } else if (op.op === 'upsert') {

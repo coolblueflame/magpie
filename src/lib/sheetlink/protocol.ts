@@ -15,7 +15,7 @@ export type CellValue = string | number | { date: IsoDate };
 
 /** One write, applied in list order inside a single script lock. Columns are 0-based. */
 export type SheetOp =
-  /** Give every dated data row without an ID a fresh `sh_` ID; creates the hidden ID column on first use. */
+  /** Give every dated data row without an ID, or repeating one seen above it, a fresh `sh_` ID; creates the hidden ID column on first use. */
   | { op: 'stampIds' }
   /** Write `cells` into the row carrying `id`; absent, into the first undated row, else a new row with the formulas copied down. */
   | { op: 'upsert'; id: string; cells: [col: number, value: CellValue][] }
