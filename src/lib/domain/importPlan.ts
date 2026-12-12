@@ -27,8 +27,8 @@ export interface ImportState {
 
 /** Mirrors the store's Edit type without importing the store into the domain. */
 export type PlanEdit =
-  | { table: 'transactions' | 'payees' | 'claims' | 'accounts'; id: string; patch: Partial<Row> & Record<string, unknown> }
-  | { table: 'transactions' | 'payees' | 'claims'; id: string; create: Record<string, unknown> };
+  | { table: 'transactions' | 'payees' | 'claims' | 'accounts' | 'sheetRows'; id: string; patch: Partial<Row> & Record<string, unknown> }
+  | { table: 'transactions' | 'payees' | 'claims' | 'sheetRows'; id: string; create: Record<string, unknown> };
 
 /**
  * A later patch on a row created earlier in the same list is folded into the create, so a
