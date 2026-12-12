@@ -21,6 +21,16 @@ describe('nextStamp', () => {
   });
 });
 
+describe('sheetRows', () => {
+  test('sheetRows round-trip through snapshot and replaceAll', async () => {
+    const link = { id: 'mg_t1', updatedAt: 5, editedAt: 5, deleted: false, year: '2026', owner: 'magpie' as const, transactionId: 't1', pushed: 'h1' };
+    const snap = { ...(await repo.loadSnapshot()), sheetRows: [link] };
+    await repo.replaceAll(snap);
+    expect((await repo.loadSnapshot()).sheetRows).toEqual([link]);
+    expect((await repo.loadState()).sheetRows).toEqual([link]);
+  });
+});
+
 describe('Repo', () => {
   test('create stamps and loadState returns it', async () => {
     const a = await repo.create<Account>('accounts', draft);

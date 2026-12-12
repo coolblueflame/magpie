@@ -20,6 +20,7 @@ export function fullSnapshot(): Snapshot {
     claims: [{ ...stamp, id: 'k1', date: '2026-09-01', total: 10000, paid: 10000, percent: 35, description: 'Grocer', categoryHint: 'Groceries', status: 'applied', transactionId: 't1' }],
     profiles: [{ ...stamp, id: 'pr1', headerSignature: 'date|desc|amount', name: 'Bank', mapping: { date: 'Date', payee: 'Desc', memo: 'Memo', id: 'Ref', amount: 'Amount' }, dateFormat: 'YYYY-MM-DD', amountMode: 'signed', accountId: 'a1' }],
     history: [{ ...stamp, id: 'yh_c1_2026-08', categoryId: 'c1', month: '2026-08', assigned: 1, activity: -2, available: 3 }],
+    sheetRows: [{ ...stamp, id: 'mg_t1', year: '2026', owner: 'magpie', transactionId: 't1', claimId: 'k1', pushed: 'h1', seen: 'h0' }],
     settings: { cutoverMonth: '2026-09', sheet: { mineFirst: true, personAccountId: 'a1' } },
     settingsUpdatedAt: fresh,
   };

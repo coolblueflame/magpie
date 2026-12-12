@@ -33,7 +33,7 @@ export type SyncClient = ClientLike & { checkAuth(): Promise<{ ok: boolean; erro
 /** localStorage key; '1' seeds an empty database at boot (e2e uses it). */
 export const SEED_FLAG = 'magpie:seed';
 
-const TABLES: TableName[] = ['accounts', 'groups', 'categories', 'assignments', 'transactions', 'payees', 'claims', 'profiles', 'history'];
+const TABLES: TableName[] = ['accounts', 'groups', 'categories', 'assignments', 'transactions', 'payees', 'claims', 'profiles', 'history', 'sheetRows'];
 
 /** Shape of the JSON backup file. */
 export type JsonBackup = Snapshot & { schema: 1; exportedAt: string };
@@ -59,7 +59,7 @@ function toBatchOp(e: Edit): BatchOp {
 
 export class AppStore {
   state: AppState = $state({
-    accounts: [], groups: [], categories: [], assignments: [], transactions: [], payees: [], claims: [], profiles: [], history: [],
+    accounts: [], groups: [], categories: [], assignments: [], transactions: [], payees: [], claims: [], profiles: [], history: [], sheetRows: [],
     settings: { ...DEFAULT_SETTINGS }, settingsUpdatedAt: 0,
   });
   ready = $state(false);
@@ -233,7 +233,7 @@ export class AppStore {
     this.syncTarget = null;
     this.syncStatus = 'disabled';
     await this.repo.deleteDatabase();
-    Object.assign(this.state, { accounts: [], groups: [], categories: [], assignments: [], transactions: [], payees: [], claims: [], profiles: [], history: [], settings: { ...DEFAULT_SETTINGS }, settingsUpdatedAt: 0 });
+    Object.assign(this.state, { accounts: [], groups: [], categories: [], assignments: [], transactions: [], payees: [], claims: [], profiles: [], history: [], sheetRows: [], settings: { ...DEFAULT_SETTINGS }, settingsUpdatedAt: 0 });
     undoStack.clear();
     await this.init(this.dbName, { seed: false });
   }
@@ -297,6 +297,7 @@ export class AppStore {
       case 'claims': return this.state.claims;
       case 'profiles': return this.state.profiles;
       case 'history': return this.state.history;
+      case 'sheetRows': return this.state.sheetRows;
       default: throw new Error(`${table} is not mirrored`);
     }
   }
