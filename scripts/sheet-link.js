@@ -1,0 +1,165 @@
+/**
+ * Magpie's link to a shared expense sheet. Pasted by hand into the sheet's
+ * Extensions > Apps Script and deployed as a web app (docs/SHEET-LINK-SETUP.md).
+ *
+ * Keep it generic and small: every user pastes this same file, and any change
+ * means every user re-pastes it. Decisions belong in Magpie; this file only
+ * reads tabs and applies the writes Magpie asks for. The contract is
+ * src/lib/sheetlink/protocol.ts; bump VERSION with SCRIPT_VERSION there.
+ *
+ * Layout assumed: one tab per year named by the year, a header in row 1, a
+ * carry-over row in row 2 (never sorted or written), data from row 3, the date
+ * in column A. Rows are found by the ID in the hidden "Magpie ID" column, never
+ * by position, so rows moved by hand stay findable.
+ *
+ * The secret lives in Project Settings > Script Properties as SECRET.
+ */
+var VERSION = 1;
+var ID_HEADER = 'Magpie ID';
+var FIRST_DATA_ROW = 3;
+
+function doGet() {
+  // Reads go through POST only, so the secret never sits in a URL or a log.
+  return respond({ ok: false, error: 'use POST' });
+}
+
+function doPost(e) {
+  var req;
+  try {
+    req = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return respond({ ok: false, error: 'bad request' });
+  }
+  var secret = PropertiesService.getScriptProperties().getProperty('SECRET');
+  if (!secret || req.secret !== secret) return respond({ ok: false, error: 'wrong secret' });
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var years = [];
+    if (req.op === 'read') {
+      years = req.years || [];
+    } else if (req.op === 'apply') {
+      (req.changes || []).forEach(function (change) {
+        var sheet = ss.getSheetByName(String(change.year));
+        if (!sheet) return;
+        change.ops.forEach(function (op) { applyOp(sheet, op); });
+        years.push(String(change.year));
+      });
+      SpreadsheetApp.flush();
+    } else {
+      return respond({ ok: false, error: 'unknown op' });
+    }
+    return respond({ ok: true, version: VERSION, tabs: years.map(function (y) { return tabState(ss, String(y)); }) });
+  } catch (err) {
+    return respond({ ok: false, error: String(err && err.message ? err.message : err) });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function respond(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/** 1-based column of the ID header, or 0 when the column does not exist yet. */
+function idColumn(sheet) {
+  var width = sheet.getLastColumn();
+  if (width < 1) return 0;
+  var header = sheet.getRange(1, 1, 1, width).getDisplayValues()[0];
+  return header.indexOf(ID_HEADER) + 1;
+}
+
+function ensureIdColumn(sheet) {
+  var col = idColumn(sheet);
+  if (col) return col;
+  col = sheet.getLastColumn() + 1;
+  if (col > sheet.getMaxColumns()) sheet.insertColumnAfter(sheet.getMaxColumns());
+  sheet.getRange(1, col).setValue(ID_HEADER);
+  sheet.hideColumns(col);
+  return col;
+}
+
+function tabState(ss, year) {
+  var sheet = ss.getSheetByName(year);
+  if (!sheet) return { year: year, exists: false, header: [], idCol: -1, rows: [] };
+  var width = sheet.getLastColumn();
+  var last = sheet.getLastRow();
+  var header = width ? sheet.getRange(1, 1, 1, width).getDisplayValues()[0] : [];
+  var idCol = header.indexOf(ID_HEADER);
+  var rows = [];
+  if (last >= 2 && width) {
+    var values = sheet.getRange(2, 1, last - 1, width).getDisplayValues();
+    for (var i = 0; i < values.length; i++) {
+      var id = idCol >= 0 ? values[i][idCol] : '';
+      // Undated, unlinked rows are formula padding: nothing to report.
+      if (!values[i][0] && !id) continue;
+      rows.push({ row: i + 2, id: id, cells: values[i] });
+    }
+  }
+  return { year: year, exists: true, header: header, idCol: idCol, rows: rows };
+}
+
+/** 1-based row carrying `id`, or 0. */
+function findRow(sheet, idCol, id) {
+  var last = sheet.getLastRow();
+  if (!id || last < FIRST_DATA_ROW) return 0;
+  var ids = sheet.getRange(FIRST_DATA_ROW, idCol, last - FIRST_DATA_ROW + 1, 1).getDisplayValues();
+  for (var i = 0; i < ids.length; i++) if (ids[i][0] === id) return i + FIRST_DATA_ROW;
+  return 0;
+}
+
+/** First undated, unlinked data row; else a new row below the last, with its formulas copied down. */
+function freeRow(sheet, idCol) {
+  var last = sheet.getLastRow();
+  if (last >= FIRST_DATA_ROW) {
+    var dates = sheet.getRange(FIRST_DATA_ROW, 1, last - FIRST_DATA_ROW + 1, 1).getDisplayValues();
+    var ids = sheet.getRange(FIRST_DATA_ROW, idCol, last - FIRST_DATA_ROW + 1, 1).getDisplayValues();
+    for (var i = 0; i < dates.length; i++) if (!dates[i][0] && !ids[i][0]) return i + FIRST_DATA_ROW;
+  }
+  var width = sheet.getLastColumn();
+  sheet.insertRowAfter(last);
+  var formulas = sheet.getRange(last, 1, 1, width).getFormulasR1C1()[0];
+  for (var c = 0; c < formulas.length; c++) {
+    if (formulas[c]) sheet.getRange(last + 1, c + 1).setFormulaR1C1(formulas[c]);
+  }
+  return last + 1;
+}
+
+function cellValue(v) {
+  if (v && typeof v === 'object' && v.date) {
+    var p = String(v.date).split('-');
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  }
+  return v;
+}
+
+function applyOp(sheet, op) {
+  var idCol = ensureIdColumn(sheet);
+  var last = sheet.getLastRow();
+  if (op.op === 'stampIds') {
+    if (last < FIRST_DATA_ROW) return;
+    var n = last - FIRST_DATA_ROW + 1;
+    var dates = sheet.getRange(FIRST_DATA_ROW, 1, n, 1).getDisplayValues();
+    var idRange = sheet.getRange(FIRST_DATA_ROW, idCol, n, 1);
+    var ids = idRange.getDisplayValues();
+    var changed = false;
+    for (var i = 0; i < n; i++) {
+      if (dates[i][0] && !ids[i][0]) { ids[i][0] = 'sh_' + Utilities.getUuid(); changed = true; }
+    }
+    if (changed) idRange.setValues(ids);
+  } else if (op.op === 'upsert') {
+    var row = findRow(sheet, idCol, op.id) || freeRow(sheet, idCol);
+    op.cells.forEach(function (cell) { sheet.getRange(row, cell[0] + 1).setValue(cellValue(cell[1])); });
+    sheet.getRange(row, idCol).setValue(op.id);
+  } else if (op.op === 'delete') {
+    var target = findRow(sheet, idCol, op.id);
+    if (!target) return;
+    op.clearCols.forEach(function (col) { sheet.getRange(target, col + 1).clearContent(); });
+    sheet.getRange(target, idCol).clearContent();
+  } else if (op.op === 'sort') {
+    if (last <= FIRST_DATA_ROW) return;
+    sheet.getRange(FIRST_DATA_ROW, 1, last - FIRST_DATA_ROW + 1, sheet.getLastColumn())
+      .sort({ column: op.dateCol + 1, ascending: true });
+  }
+}

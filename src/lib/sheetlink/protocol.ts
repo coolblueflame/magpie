@@ -1,0 +1,45 @@
+/**
+ * The wire contract between Magpie and the script bound to the shared sheet
+ * (`scripts/sheet-link.js`, design D§4.1). The script holds primitives only; every
+ * decision is made in TypeScript. Bump `SCRIPT_VERSION` together with the
+ * script's `VERSION` whenever the contract changes: the user must re-paste the
+ * script, and an older script must be refused rather than half-understood.
+ */
+import type { IsoDate } from '../domain/types';
+
+/** The script version this build speaks. The engine refuses to write to an older script. */
+export const SCRIPT_VERSION = 1;
+
+/** A value for one cell: text, a number written as given, or a calendar date. */
+export type CellValue = string | number | { date: IsoDate };
+
+/** One write, applied in list order inside a single script lock. Columns are 0-based. */
+export type SheetOp =
+  /** Give every dated data row without an ID a fresh `sh_` ID; creates the hidden ID column on first use. */
+  | { op: 'stampIds' }
+  /** Write `cells` into the row carrying `id`; absent, into the first undated row, else a new row with the formulas copied down. */
+  | { op: 'upsert'; id: string; cells: [col: number, value: CellValue][] }
+  /** Clear `clearCols` and the ID of the row carrying `id`. Never deletes a sheet row, so formulas stay. */
+  | { op: 'delete'; id: string; clearCols: number[] }
+  /** Sort the data rows (row 3 down) by `dateCol` ascending; undated rows end up last. */
+  | { op: 'sort'; dateCol: number };
+
+export interface ReadRequest { secret: string; op: 'read'; years: string[] }
+export interface ApplyRequest { secret: string; op: 'apply'; changes: { year: string; ops: SheetOp[] }[] }
+
+/**
+ * One year tab as the script sees it. `rows` are row 2 down, holding only rows with a
+ * date or an ID; `row` is the 1-based sheet row; `cells` are display values across the
+ * full width; `idCol` is 0-based, -1 before the ID column exists.
+ */
+export interface TabState {
+  year: string;
+  exists: boolean;
+  header: string[];
+  idCol: number;
+  rows: { row: number; id: string; cells: string[] }[];
+}
+
+export type ScriptResponse =
+  | { ok: true; version: number; tabs: TabState[] }
+  | { ok: false; error: string };
