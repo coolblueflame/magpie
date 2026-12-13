@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { BANK_QFX, CARD_QFX } from '../src/lib/domain/ofxFixture';
+import { BANK_QFX, CARD_QFX, LOAN_PAYER_QFX, LOAN_QFX } from '../src/lib/domain/ofxFixture';
 import { SHEET_ROWS_FOR_YNAB_FIXTURE, toCsv } from '../src/lib/domain/sheetFixture';
 import { PLAN_CSV, REGISTER_CSV } from '../src/lib/domain/ynabFixture';
 
@@ -9,6 +9,8 @@ test.beforeAll(() => {
   mkdirSync(DIR, { recursive: true });
   writeFileSync(`${DIR}/card.qfx`, CARD_QFX);
   writeFileSync(`${DIR}/bank.qfx`, BANK_QFX);
+  writeFileSync(`${DIR}/loan.qfx`, LOAN_QFX);
+  writeFileSync(`${DIR}/loan-payer.qfx`, LOAN_PAYER_QFX);
   writeFileSync(`${DIR}/unknown.csv`, 'Posted,Details,Debit,Credit\n09/03/2026,COFFEE PLACE,4.50,\n09/04/2026,PAYROLL,,2000.00\n');
   writeFileSync(`${DIR}/sheet.csv`, toCsv(SHEET_ROWS_FOR_YNAB_FIXTURE));
   writeFileSync(`${DIR}/ynab-register.csv`, REGISTER_CSV);
@@ -26,6 +28,101 @@ async function reset(page: Page, seed: boolean) {
   await page.reload();
   await page.getByTestId('file-any').waitFor();
 }
+
+/** A loan account "House" holding one opening row, then back to the import screen. */
+async function loanWithOpening(page: Page, opening: string) {
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('House');
+  await page.getByTestId('new-account-kind').selectOption('loan');
+  await page.getByTestId('new-account-onbudget').uncheck();
+  await page.getByTestId('new-account-save').click();
+  await page.locator('tr', { hasText: 'House' }).click();
+  await page.getByTestId('add-tx').click();
+  await page.getByTestId('ed-date').fill('2026-09-01');
+  await page.getByTestId('ed-payee').fill('Opening');
+  await page.getByTestId('ed-outflow').fill(opening);
+  await page.getByTestId('ed-save').click();
+  await expect(page.getByTestId('ledger-working')).toHaveText(`-$${Number(opening).toLocaleString('en-CA', { minimumFractionDigits: 2 })}`);
+}
+
+async function importLoanFile(page: Page) {
+  await page.goto('./#/import');
+  await page.getByTestId('file-any').setInputFiles(`${DIR}/loan.qfx`);
+  await page.getByTestId('panel').waitFor();
+  await page.getByTestId('imp-account').selectOption({ label: 'House' });
+}
+
+test('a loan statement brings an interest row per payment and lands on what the file says is owed', async ({ page }) => {
+  await reset(page, true);
+  await loanWithOpening(page, '100000');
+  await importLoanFile(page);
+  await expect(page.getByTestId('imp-summary')).toHaveText('6 in file: 0 already imported, 0 matched, 6 new');
+  await expect(page.getByTestId('cand-fitid:L2:interest')).toContainText('-$512.94');
+  await expect(page.getByTestId('imp-ledger')).toHaveClass(/ok/);
+  await expect(page.getByTestId('imp-ledger')).toContainText('-$99,058.50');
+  await expect(page.getByTestId('imp-adjust')).toHaveCount(0);
+  await page.getByTestId('commit-import').click();
+  await expect(page.getByTestId('panel')).toHaveCount(0);
+
+  await page.goto('./#/accounts');
+  await page.locator('tr', { hasText: 'House' }).click();
+  await expect(page.getByTestId('ledger-working')).toHaveText('-$99,058.50');
+  for (const interest of ['$512.24', '$512.94', '$130.00']) await expect(page.locator('tr', { hasText: interest })).toHaveCount(1);
+  await expect(page.getByTestId('set-balance')).toBeVisible();   // loans take a balance adjustment too
+
+  await importLoanFile(page);
+  await expect(page.getByTestId('imp-summary')).toHaveText('6 in file: 6 already imported, 0 matched, 0 new');
+});
+
+test('a loan that disagrees with its file can be squared by an adjustment in the same import', async ({ page }) => {
+  await reset(page, true);
+  await loanWithOpening(page, '100010');
+  await importLoanFile(page);
+  await expect(page.getByTestId('imp-ledger')).toHaveClass(/warn/);
+  await expect(page.getByTestId('imp-adjust-label')).toContainText('$10.00');
+  await expect(page.getByTestId('imp-adjust-label')).toContainText('2026-10-16');
+  await expect(page.getByTestId('imp-adjust')).not.toBeChecked();
+  await page.getByTestId('imp-adjust').check();
+  await page.getByTestId('commit-import').click();
+  await expect(page.getByTestId('panel')).toHaveCount(0);
+
+  await page.goto('./#/accounts');
+  await page.locator('tr', { hasText: 'House' }).click();
+  await expect(page.getByTestId('ledger-working')).toHaveText('-$99,058.50');
+  await expect(page.locator('tr', { hasText: 'Balance adjustment' })).toContainText('2026-10-16');
+  await expect(page.locator('tr', { hasText: 'Balance adjustment' })).toContainText('$10.00');
+});
+
+test('a payer row turned into a transfer to the loan pairs with the loan file\'s payment', async ({ page }) => {
+  await reset(page, true);
+  await loanWithOpening(page, '100000');
+  await page.goto('./#/import');
+  await page.getByTestId('file-any').setInputFiles(`${DIR}/loan-payer.qfx`);
+  await page.getByTestId('panel').waitFor();
+  await page.getByTestId('imp-account').selectOption('acc_chq');
+  await page.getByTestId('commit-import').click();
+  await expect(page.getByTestId('panel')).toHaveCount(0);
+
+  // The hand edit: the payer's row becomes a transfer to the loan, keeping its bank id.
+  await page.goto('./#/account/acc_chq');
+  await page.locator('tr', { hasText: 'Transfer out to loan' }).click();
+  await page.getByTestId('ed-target').selectOption({ label: 'House' });
+  await page.getByTestId('ed-save').click();
+
+  await importLoanFile(page);
+  await expect(page.getByTestId('imp-summary')).toHaveText('6 in file: 0 already imported, 1 matched, 5 new');
+  await expect(page.getByTestId('cand-fitid:L2')).toHaveClass(/match/);
+  await expect(page.getByTestId('imp-ledger')).toHaveClass(/ok/);
+  await page.getByTestId('commit-import').click();
+  await expect(page.getByTestId('panel')).toHaveCount(0);
+
+  await page.goto('./#/import');
+  await page.getByTestId('file-any').setInputFiles(`${DIR}/loan-payer.qfx`);
+  await page.getByTestId('panel').waitFor();
+  await page.getByTestId('imp-account').selectOption('acc_chq');
+  await expect(page.getByTestId('imp-summary')).toHaveText('1 in file: 1 already imported, 0 matched, 0 new');
+});
 
 test('statements: new rows, remembered account, all-skipped re-import, a matched transfer', async ({ page }) => {
   // The seed dates its rows from the current month while the QFX fixtures are fixed in

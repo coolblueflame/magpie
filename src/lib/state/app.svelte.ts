@@ -876,6 +876,30 @@ export class AppStore {
   }
 
   /**
+   * The payee and category a balance adjustment on this account starts from: the remembered
+   * ones for tracking accounts (investment drift), a plain "Balance adjustment" for a loan,
+   * whose corrections are not income of any kind.
+   */
+  adjustmentMemory(accountId: string): { payeeName: string; categoryId?: string } {
+    if (this.state.accounts.find((a) => a.id === accountId)?.kind === 'loan') return { payeeName: 'Balance adjustment' };
+    return this.state.settings.adjustment ?? { payeeName: 'Balance adjustment' };
+  }
+
+  /**
+   * The edits for one balance adjustment of `delta` dated `date`, booked to the account's
+   * adjustmentMemory, so an import can square its account in the same undo entry.
+   */
+  adjustmentEdits(accountId: string, delta: Cents, date: string): Edit[] {
+    const adj = this.adjustmentMemory(accountId);
+    const payee = this.ensurePayee(adj.payeeName);
+    const line = { amount: delta, memo: '', ...(adj.categoryId ? { categoryId: adj.categoryId } : {}) };
+    return [...payee.edits, { table: 'transactions', id: nanoid(), create: {
+      accountId, date, memo: '', amount: delta, cleared: 'cleared', status: 'ok',
+      source: { kind: 'manual', batchId: 'adjustment' }, lines: [line], ...(payee.id ? { payeeId: payee.id } : {}),
+    } as Omit<Transaction, keyof Row> }];
+  }
+
+  /**
    * Post the interest rows loans without statements are owed up to today. A
    * sweep, not a user action: no undo entry, and idempotent by row id so two
    * devices or two triggers agree.
@@ -910,9 +934,13 @@ export class AppStore {
 
   /** Make a tracking account show `target` by writing one adjustment for the difference; remembers the payee and category. */
   async setBalance(accountId: string, target: Cents, payeeName: string, categoryId?: string): Promise<Transaction | null> {
+    const loan = this.state.accounts.find((a) => a.id === accountId)?.kind === 'loan';
+    // A loan shows what is owed as negative; a statement's positive "owed" means the same.
+    if (loan) target = -Math.abs(target);
     const working = accountBalances(this.accountsSnap, this.transactionsSnap).get(accountId)?.working ?? 0;
     const delta = target - working;
-    await this.updateSettings({ adjustment: { payeeName, ...(categoryId ? { categoryId } : {}) } });
+    // The memory serves investment drift; a loan's adjustment must not replace it.
+    if (!loan) await this.updateSettings({ adjustment: { payeeName, ...(categoryId ? { categoryId } : {}) } });
     if (!delta) return null;
     const draft: TxDraft = {
       ...emptyDraft(accountId, todayKey()), cleared: 'cleared',

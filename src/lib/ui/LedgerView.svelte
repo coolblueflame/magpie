@@ -23,10 +23,10 @@
   let sbTarget = $state<LineTarget>({ type: 'none' });
   let sbError = $state('');
   function startSetBalance() {
-    const adj = app.state.settings.adjustment;
+    const adj = app.adjustmentMemory(id);
     sbAmount = formatCents(balance?.working ?? 0);
-    sbPayee = adj?.payeeName ?? 'Balance adjustment';
-    sbTarget = adj?.categoryId ? { type: 'category', categoryId: adj.categoryId } : { type: 'none' };
+    sbPayee = adj.payeeName;
+    sbTarget = adj.categoryId ? { type: 'category', categoryId: adj.categoryId } : { type: 'none' };
     sbError = '';
     settingBalance = true;
   }
@@ -139,7 +139,7 @@
       <span class="spacer"></span>
       <span class="dim">Working</span> <span class={`money big ${tone(balance?.working ?? 0)}`} data-testid="ledger-working">{formatMoney(balance?.working ?? 0)}</span>
       <span class="dim">Cleared</span> <span class={`money ${tone(balance?.cleared ?? 0)}`} data-testid="ledger-cleared">{formatMoney(balance?.cleared ?? 0)}</span>
-      {#if !account.onBudget && account.kind !== 'loan'}
+      {#if !account.onBudget}
         <button data-testid="set-balance" onclick={startSetBalance}>Set balance</button>
       {/if}
       <!-- A holding stays reachable after the account moves on-budget or becomes a loan, so it can be cleared. -->

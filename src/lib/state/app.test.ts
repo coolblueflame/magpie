@@ -4,7 +4,7 @@ import { undoStack } from './undo.svelte';
 import { seedData } from '../domain/seed';
 import { computeBudget } from '../domain/budget';
 import { accountBalances } from '../domain/ledger';
-import { RTA, type Category } from '../domain/types';
+import { RTA, type Category, type Transaction } from '../domain/types';
 import { draftFromTransaction, emptyDraft } from '../domain/transactions';
 import { autoPayeeId } from '../domain/payees';
 import type { RemoteFile, RemoteFileEntry } from '../sync/githubClient';
@@ -284,6 +284,27 @@ describe('AppStore', () => {
     expect(s.state.transactions.length).toBe(before + 1);
     expect(s.state.settings.adjustment).toEqual({ payeeName: 'The Ether', categoryId: 'cat_save' });
     expect(await s.setBalance('acc_inv', 60000, 'The Ether')).toBeNull();
+  });
+
+  test('a loan\'s adjustments keep their own payee and leave the tracking accounts\' memory alone', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    await s.setBalance('acc_inv', 60000, 'The Ether', 'cat_save');
+    const loan = await s.addAccount('House', 'loan', false);
+    // What is owed may be typed as the statement shows it, positive; a loan shows it negative.
+    const typed = await s.setBalance(loan.id, 100000, 'Balance adjustment');
+    expect(typed).toMatchObject({ amount: -100000 });
+    expect(await s.setBalance(loan.id, -100000, 'Balance adjustment')).toBeNull();
+    expect(s.state.settings.adjustment).toEqual({ payeeName: 'The Ether', categoryId: 'cat_save' });
+
+    const edits = s.adjustmentEdits(loan.id, 1000, '2026-10-16');
+    await s.applyEdits(edits, 'import');
+    const row = s.state.transactions.find((t) => t.accountId === loan.id && t.date === '2026-10-16')!;
+    expect(s.state.payees.find((p) => p.id === row.payeeId)!.name).toBe('Balance adjustment');
+    expect(row.lines).toEqual([{ amount: 1000, memo: '' }]);
+    // A tracking account's adjustment still follows the memory.
+    const inv = s.adjustmentEdits('acc_inv', 500, '2026-10-16').find((e) => 'create' in e && e.table === 'transactions') as unknown as { create: Transaction };
+    expect(inv.create.lines[0]!.categoryId).toBe('cat_save');
   });
 
   test('accounts rename and close; categories and groups move in one undo entry', async () => {

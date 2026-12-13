@@ -52,12 +52,21 @@ export interface CryptoHolding {
 export interface LoanTerms {
   /** Nominal annual rate in percent, e.g. 4.79. */
   annualRatePct: number;
-  /** What is normally paid each month, in cents. */
+  /** What is normally paid each payment (each month, or each two weeks on that schedule), in cents. */
   standardPayment: Cents;
   /** Post a monthly interest row (a loan with no statements to import). */
   generateInterest: boolean;
   /** Day of month the interest row is dated, 1..28. */
   interestDay: number;
+  /**
+   * Text that precedes the interest amount in a statement row ("Interest Payment 512.94"), so
+   * an imported payment gains its interest row. Absent means the default; empty turns it off.
+   */
+  interestLabel?: string;
+  /** How often `standardPayment` is paid; absent means monthly. `anchor` is any one payment date. */
+  schedule?: { every: 'month' } | { every: 'two-weeks'; anchor: IsoDate };
+  /** How the nominal rate compounds; absent means monthly (rate / 12 a month). */
+  compounding?: 'monthly' | 'semiannual';
 }
 
 export interface CategoryGroup extends Row {

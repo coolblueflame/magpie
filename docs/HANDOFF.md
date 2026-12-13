@@ -29,8 +29,16 @@ This file records where the project stands and what is left, so work can resume 
 
 - Magpie keeps the shared expense sheet in step with the ledger through a small script pasted into the sheet (`scripts/sheet-link.js`, set up with `docs/SHEET-LINK-SETUP.md`). Shared bank rows are written to the sheet. The partner's rows come back as claims or person-account rows. Review lists what only the user can settle, including rows typed into the sheet that Magpie can't read.
 - Design: `docs/superpowers/specs/2026-12-12-sheet-link-design.md`, with its plan beside it. The synced `sheetRows` table bumped the sync schema to 2.
-- Checked live on a copy of the real sheet, with the script at version 2: placement in the sheet's pre-filled default rows, sorting, formulas, totals, text kept as text, writes skipped when the row changed since Magpie read it, and the unreadable-row flag. It is not connected to the real sheet yet; that setup comes first after the push.
+- Checked live on a copy of the real sheet, with the script at version 2: placement in the sheet's pre-filled default rows, sorting, formulas, totals, text kept as text, writes skipped when the row changed since Magpie read it, and the unreadable-row flag. Connected to the real sheet on 2026-12-13 and checked there: a shared bank row written in date order, a percent change rewriting the same row, the partner's rows arriving in the person account, and no duplicates of rows the CSV import had brought in.
 - `private/verify-sheet-live.ts` runs Magpie's reader over a live sheet without writing: `SHEET_URL=… SHEET_SECRET=… npx vite-node private/verify-sheet-live.ts 2026`.
+
+## Loan statement import (2026-12-12)
+
+- A loan now imports from its lender's QFX. A payment that states "Interest Payment <amount>" gains an interest row, so the loan moves by principal only. The label is set per loan on the Loans screen.
+- The import compares the loan with the file's balance (what is owed, sign flipped), and on a mismatch offers an adjustment you can tick into the same import. Set balance also shows on loans.
+- Projections follow a two-week schedule and semi-annual compounding when a loan's terms say so. Design and evidence: `docs/superpowers/specs/2026-12-12-loan-statement-import-design.md`. Plan: `docs/superpowers/plans/2026-12-12-loan-statement-import.md`.
+- The owner's mortgage migration is a checklist in `private/mortgage-migration.md`, with real numbers, never committed. `private/verify-loan.ts` replays the shipped code on a real file: `npx vite-node private/verify-loan.ts <file.qfx> <openingCents> <preFileCents> <ratePct>`.
+- e2e: `reuseExistingServer` lets Playwright test another worktree's preview server if one holds port 4173. Run `CI=1 npx playwright test` whenever more than one worktree is active.
 
 ## Picking it up on another machine
 

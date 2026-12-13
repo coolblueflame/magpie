@@ -5,7 +5,7 @@
 import { accountBalances, lineEffect, needsCategory } from './ledger';
 import { addMonths, monthOf, monthsBetween } from './month';
 import { projectLoan } from './loans';
-import { RTA, type Account, type Cents, type MonthKey, type Transaction } from './types';
+import { RTA, type Account, type Cents, type IsoDate, type MonthKey, type Transaction } from './types';
 
 export interface MonthPoint { month: MonthKey; value: Cents }
 
@@ -75,7 +75,7 @@ export function investmentIncomeSeries(accounts: Account[], transactions: Transa
 }
 
 /** A loan's balance owed at each month end, then the projection (and a what-if) continuing from now. */
-export function loanSeries(account: Account, transactions: Transaction[], currentMonth: MonthKey, lumpSum = 0): { history: MonthPoint[]; projected: MonthPoint[]; whatIf: MonthPoint[] } {
+export function loanSeries(account: Account, transactions: Transaction[], currentMonth: MonthKey, lumpSum = 0, today?: IsoDate): { history: MonthPoint[]; projected: MonthPoint[]; whatIf: MonthPoint[] } {
   const own = transactions.filter((t) => !t.deleted && (t.accountId === account.id || t.lines.some((l) => l.transferAccountId === account.id)));
   if (!own.length) return { history: [], projected: [], whatIf: [] };
   const first = own.reduce((m, t) => (monthOf(t.date) < m ? monthOf(t.date) : m), monthOf(own[0]!.date));
@@ -84,9 +84,17 @@ export function loanSeries(account: Account, transactions: Transaction[], curren
     return { month, value: -(accountBalances([account], upTo).get(account.id)?.working ?? 0) };
   });
   const owed = history[history.length - 1]?.value ?? 0;
-  const proj = (lump: number) => account.loan && owed > 0
-    ? projectLoan(owed, account.loan, addMonths(currentMonth, 1), { lumpSum: lump, maxMonths: 360 }).steps.map((s) => ({ month: s.month, value: s.owed }))
-    : [];
+  // Projected points start the month after the history ends. A two-week loan pays two or three
+  // times a month; a month's point is what is owed after its last payment. Given `today`, the
+  // payments still due this month count toward next month's point.
+  const nextMonth = addMonths(currentMonth, 1);
+  const proj = (lump: number) => {
+    if (!account.loan || owed <= 0) return [];
+    const steps = projectLoan(owed, account.loan, nextMonth, { lumpSum: lump, maxMonths: 360, ...(today ? { today } : {}) }).steps;
+    const byMonth = new Map<MonthKey, Cents>();
+    for (const s of steps) if (s.month > currentMonth) byMonth.set(s.month, s.owed);
+    return [...byMonth].map(([month, value]) => ({ month, value }));
+  };
   return { history, projected: proj(0), whatIf: lumpSum > 0 ? proj(lumpSum) : [] };
 }
 
