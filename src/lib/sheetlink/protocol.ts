@@ -34,16 +34,17 @@ export interface ReadRequest { secret: string; op: 'read'; years: string[] }
 export interface ApplyRequest { secret: string; op: 'apply'; changes: { year: string; ops: SheetOp[] }[] }
 
 /**
- * One year tab as the script sees it. `rows` are row 2 down, holding only rows with a
- * date or an ID; `row` is the 1-based sheet row; `cells` are display values across the
- * full width; `idCol` is 0-based, -1 before the ID column exists.
+ * One year tab as the script sees it. `rows` are row 2 down, holding only rows with a date,
+ * an ID or something typed; `row` is the 1-based sheet row; `cells` are display values across
+ * the full width; `typed` lists the 0-based columns holding a value someone entered rather
+ * than a formula's output; `idCol` is 0-based, -1 before the ID column exists.
  */
 export interface TabState {
   year: string;
   exists: boolean;
   header: string[];
   idCol: number;
-  rows: { row: number; id: string; cells: string[] }[];
+  rows: { row: number; id: string; cells: string[]; typed: number[] }[];
 }
 
 export type ScriptResponse =

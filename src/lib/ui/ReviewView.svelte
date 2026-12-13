@@ -6,6 +6,7 @@
   import { payeeLastCategories, suggestPayee } from '../domain/payees';
   import { formatMoney } from '../domain/money';
   import type { LineTarget } from '../domain/transactions';
+  import type { SheetFlag } from '../domain/sheetLink';
   import CategoryPicker from './CategoryPicker.svelte';
 
   const accountsById = $derived(new Map(app.state.accounts.map((a) => [a.id, a])));
@@ -65,6 +66,20 @@
   }
   // Shared sheet decisions (design D§4.6): recomputed by every sheet cycle, settled here.
   const flags = $derived(app.sheetFlags);
+
+  /** What is wrong with a sheet row Magpie cannot read, as the end of a sentence. */
+  function unreadableText(f: Extract<SheetFlag, { kind: 'unreadable' }>): string {
+    switch (f.problem) {
+      case 'noDate': return 'has no date';
+      case 'badDate': return `has a date Magpie can't read: "${f.cell}"`;
+      case 'badAmount': return `has an amount Magpie can't read: "${f.cell}"`;
+      case 'noAmount': return 'has no amount in either Paid column';
+      case 'badPercent': return `has a percent Magpie can't read: "${f.cell}"`;
+      case 'noPercent': return 'has no percent';
+    }
+  }
+  /** Unreadable rows may have no ID yet, so they are keyed by tab and row. */
+  const flagKey = (f: SheetFlag) => (f.kind === 'noTab' ? `noTab-${f.year}` : f.kind === 'unreadable' ? `unreadable-${f.year}-${f.row}` : `${f.kind}-${f.rowId}`);
   const txOf = (id: string) => app.state.transactions.find((t) => t.id === id);
   const sheetLine = (r: { date: string; mine: number; theirs: number; percent: number; where: string; what: string }) =>
     `${r.date} · ${formatMoney(r.mine + r.theirs)} · ${r.percent}% · ${r.where}${r.what ? ` · ${r.what}` : ''}`;
@@ -116,7 +131,7 @@
   {#if flags.length}
     <h3>Shared sheet <span class="dim" data-testid="flag-count">{flags.length} to settle</span></h3>
     <ul class="flags">
-      {#each flags as f (f.kind === 'noTab' ? `noTab-${f.year}` : `${f.kind}-${f.rowId}`)}
+      {#each flags as f (flagKey(f))}
         {#if f.kind === 'changedInSheet'}
           <li data-testid={`flag-changedInSheet-${f.rowId}`}>
             <b>Changed in the sheet</b>
@@ -148,6 +163,12 @@
           </li>
         {:else if f.kind === 'noTab'}
           <li data-testid={`flag-notab-${f.year}`}>No {f.year} tab in the sheet yet. Add it, and Magpie will write the waiting rows.</li>
+        {:else if f.kind === 'unreadable'}
+          <li data-testid={`flag-unreadable-${f.year}-${f.row}`}>
+            <b>Needs fixing in the sheet</b>
+            <span>Row {f.row} of the {f.year} tab{f.where ? ` (${f.where})` : ''} {unreadableText(f)}.</span>
+            <span class="dim">Magpie skips the row until it's fixed in the sheet.</span>
+          </li>
         {/if}
       {/each}
     </ul>

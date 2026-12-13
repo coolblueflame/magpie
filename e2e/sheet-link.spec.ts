@@ -140,3 +140,21 @@ test('a wrong secret is refused at connect, and a rotated one shows in the nav',
   await expect(page.getByTestId('nav-sheet')).toContainText('Sheet error');
   await expect(page.getByTestId('nav-sheet')).toHaveAttribute('title', /refused the secret/);
 });
+
+test("a row typed with a date Magpie can't read shows in Review until it is fixed", async ({ page, context }) => {
+  const sheet = await connected(page, context);
+  sheet.type(YEAR, ['Sept 29', '$0.00', '$162.96', '35', 'Vet', '']);
+  await page.getByTestId('sheet-refresh').click();
+  await page.getByTestId('nav-review').click();
+  const flag = page.getByTestId(`flag-unreadable-${YEAR}-3`);
+  await expect(flag).toContainText(`Row 3 of the ${YEAR} tab (Vet) has a date Magpie can't read: "Sept 29".`);
+
+  // Fixed in the sheet: the flag clears and the row comes in like any other.
+  sheet.tab(YEAR)[1]![0] = `${MON} 5, ${YEAR}`;
+  await page.goto('./#/settings');
+  await page.getByTestId('sheet-refresh').click();
+  await expect(page.getByTestId('sheet-status')).toContainText('idle');
+  await page.getByTestId('nav-review').click();
+  await expect(flag).toHaveCount(0);
+  await expect(page.locator('tr', { hasText: 'Vet' })).toContainText('Partner');
+});

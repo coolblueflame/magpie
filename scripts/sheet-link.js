@@ -91,15 +91,26 @@ function tabState(ss, year) {
   var idCol = header.indexOf(ID_HEADER);
   var rows = [];
   if (last >= 2 && width) {
-    var values = sheet.getRange(2, 1, last - 1, width).getDisplayValues();
+    var range = sheet.getRange(2, 1, last - 1, width);
+    var values = range.getDisplayValues();
+    var formulas = range.getFormulas();
     for (var i = 0; i < values.length; i++) {
       var id = idCol >= 0 ? values[i][idCol] : '';
-      // Undated, unlinked rows are formula padding: nothing to report.
-      if (!values[i][0] && !id) continue;
-      rows.push({ row: i + 2, id: id, cells: values[i] });
+      var typed = typedColumns(values[i], formulas[i], idCol);
+      // Rows of formula output only are padding: nothing to report. A row with anything typed
+      // is reported even undated, so Magpie can say it cannot read it.
+      if (!values[i][0] && !id && !typed.length) continue;
+      rows.push({ row: i + 2, id: id, cells: values[i], typed: typed });
     }
   }
   return { year: year, exists: true, header: header, idCol: idCol, rows: rows };
+}
+
+/** 0-based columns showing a value someone entered, not a formula's output; the ID column excluded. */
+function typedColumns(values, formulas, idCol) {
+  var out = [];
+  for (var c = 0; c < values.length; c++) if (c !== idCol && values[c] !== '' && !formulas[c]) out.push(c);
+  return out;
 }
 
 /** 1-based row carrying `id`, or 0. */
@@ -112,17 +123,21 @@ function findRow(sheet, idCol, id) {
 }
 
 /**
- * First data row blank in every column in `cols` (1-based) and in the ID column, so a row
- * someone has started typing is never taken; else a new row below the last, with its
- * formulas copied down.
+ * First data row with no ID and nothing typed in any column in `cols` (1-based), so a row
+ * someone has started typing is never taken; formula output there is written over, as typing
+ * into the row would. Else a new row below the last, with its formulas copied down.
  */
 function freeRow(sheet, idCol, cols) {
   var last = sheet.getLastRow();
   if (last >= FIRST_DATA_ROW) {
-    var values = sheet.getRange(FIRST_DATA_ROW, 1, last - FIRST_DATA_ROW + 1, sheet.getLastColumn()).getDisplayValues();
+    var range = sheet.getRange(FIRST_DATA_ROW, 1, last - FIRST_DATA_ROW + 1, sheet.getLastColumn());
+    var values = range.getDisplayValues();
+    var formulas = range.getFormulas();
     for (var i = 0; i < values.length; i++) {
-      var blank = !values[i][idCol - 1];
-      for (var c = 0; blank && c < cols.length; c++) if (values[i][cols[c] - 1]) blank = false;
+      if (values[i][idCol - 1]) continue;
+      var typed = typedColumns(values[i], formulas[i], idCol - 1);
+      var blank = true;
+      for (var c = 0; blank && c < cols.length; c++) if (typed.indexOf(cols[c] - 1) >= 0) blank = false;
       if (blank) return i + FIRST_DATA_ROW;
     }
   }

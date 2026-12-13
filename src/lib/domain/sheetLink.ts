@@ -8,6 +8,7 @@
 import type { CellValue, SheetOp, TabState } from '../sheetlink/protocol';
 import { foldEdits, planImport, type ImportCandidate, type PlanEdit } from './importPlan';
 import { matchTransactions } from './matcher';
+import { parseCents } from './money';
 import { isSheetHeader, money, parseDate, planClaims, type SheetColumns, type SheetRow } from './sheet';
 import { sharedLines, shareSplit } from './shares';
 import type { Account, Cents, IsoDate, MonthKey, Payee, ShareClaim, SheetRowLink, Transaction } from './types';
@@ -37,36 +38,89 @@ export function cellsHash(c: RowContent): string {
   return fnv1a([c.date, c.mine, c.theirs, c.percent, c.where.trim(), c.what.trim()].join('|'));
 }
 
+/** Why a row someone typed into cannot be read; `cell` holds the offending display value. */
+export type RowProblem = 'noDate' | 'badDate' | 'badAmount' | 'noAmount' | 'badPercent' | 'noPercent';
+
+/** A data row with something typed in its input columns that Magpie cannot read, so it acts on nothing in it. */
+export interface UnreadableRow {
+  year: string;
+  /** 1-based sheet row. */
+  row: number;
+  id: string;
+  problem: RowProblem;
+  cell: string;
+  where: string;
+  /** The row's date when that part reads, so rows before the cutover can be left alone. */
+  date?: IsoDate;
+}
+
+/** A percent as the sheet shows it: a number, optionally with a percent sign. */
+const PERCENT = /^-?\d+(?:\.\d+)?\s*%?$/;
+
+/**
+ * What is wrong with a dated row's amounts and percent, or null when they all read. Both Paid
+ * cells empty or zero means nothing was entered; an empty percent is never read as 0.
+ */
+function amountProblem(cells: string[], cols: SheetColumns): { problem: RowProblem; cell: string } | null {
+  for (const c of cols.paid) {
+    const v = (cells[c] ?? '').trim();
+    if (v && parseCents(v) === null) return { problem: 'badAmount', cell: v };
+  }
+  if (!money(cells[cols.paid[0]]) && !money(cells[cols.paid[1]])) return { problem: 'noAmount', cell: '' };
+  const pct = (cells[cols.percent] ?? '').trim();
+  if (!pct) return { problem: 'noPercent', cell: '' };
+  if (!PERCENT.test(pct)) return { problem: 'badPercent', cell: pct };
+  return null;
+}
+
 /**
  * The dated rows of one tab, row 2 down (the carry-over row is returned flagged, so callers
  * can ignore it explicitly). A repeated ID (a row copied by hand) keeps its ID on the first
  * occurrence only; later ones read as unstamped and are listed in `duplicateIds`.
+ *
+ * A data row with something typed in one of its input columns that does not read (no date, a
+ * date, amount or percent in a shape Magpie does not know, no amount at all) is listed in
+ * `problems` instead of `rows`. Rows holding only formula output, or typed only outside the
+ * input columns, are padding.
  */
-export function readTab(tab: TabState, mineFirst: boolean): { rows: LinkedSheetRow[]; cols: SheetColumns; duplicateIds: string[] } {
+export function readTab(tab: TabState, mineFirst: boolean): { rows: LinkedSheetRow[]; cols: SheetColumns; duplicateIds: string[]; problems: UnreadableRow[] } {
   const cols = isSheetHeader(tab.header);
   if (!cols) throw new Error(`The ${tab.year} tab does not look like the shared expense sheet.`);
+  const inputCols = [cols.date, cols.paid[0], cols.paid[1], cols.percent, cols.where, cols.what];
   const rows: LinkedSheetRow[] = [];
+  const problems: UnreadableRow[] = [];
   const seen = new Set<string>();
   const duplicateIds: string[] = [];
   for (const r of tab.rows) {
-    const date = parseDate((r.cells[cols.date] ?? '').trim());
-    if (!date) continue;
+    const shownDate = (r.cells[cols.date] ?? '').trim();
+    const date = parseDate(shownDate);
+    const where = (r.cells[cols.where] ?? '').trim();
+    const carryOver = /carry.?over/i.test(where);
+    // Row 2 is the carry-over row, whatever it holds; it is never an expense.
+    const isData = r.row >= 3 && !carryOver;
+    if (!date) {
+      if (isData && r.typed.some((c) => inputCols.includes(c))) {
+        problems.push({ year: tab.year, row: r.row, id: r.id, problem: shownDate ? 'badDate' : 'noDate', cell: shownDate, where });
+      }
+      continue;
+    }
     let id = r.id;
     if (id && seen.has(id)) { duplicateIds.push(id); id = ''; }
     if (id) seen.add(id);
+    const bad = isData ? amountProblem(r.cells, cols) : null;
+    if (bad) { problems.push({ year: tab.year, row: r.row, id, ...bad, where, date }); continue; }
     const first = money(r.cells[cols.paid[0]]);
     const second = money(r.cells[cols.paid[1]]);
     const pctRaw = parseFloat((r.cells[cols.percent] ?? '').replace('%', '').trim() || '0');
     const secondPct = Number.isFinite(pctRaw) ? pctRaw : 0;
-    const where = (r.cells[cols.where] ?? '').trim();
     const what = (r.cells[cols.what] ?? '').trim();
     const content: RowContent = {
       date, mine: mineFirst ? first : second, theirs: mineFirst ? second : first,
       percent: mineFirst ? secondPct : 100 - secondPct, where, what,
     };
-    rows.push({ ...content, id, year: tab.year, row: r.row, hash: cellsHash(content), carryOver: /carry.?over/i.test(where), shown: r.cells });
+    rows.push({ ...content, id, year: tab.year, row: r.row, hash: cellsHash(content), carryOver, shown: r.cells });
   }
-  return { rows, cols, duplicateIds };
+  return { rows, cols, duplicateIds, problems };
 }
 
 /** The content Magpie writes for a transaction it owns: the user paid the bank amount, the partner nothing. */
@@ -100,7 +154,9 @@ export type SheetFlag =
   | { kind: 'stillInSheet'; rowId: string; sheet: LinkedSheetRow }
   | { kind: 'possibleDuplicate'; rowId: string; claimId: string; transactionId: string }
   | { kind: 'partnerRowDeleted'; rowId: string; transactionId: string }
-  | { kind: 'noTab'; year: string };
+  | { kind: 'noTab'; year: string }
+  /** A row someone typed into that Magpie cannot read; it stays until the row is fixed in the sheet. */
+  | ({ kind: 'unreadable' } & Omit<UnreadableRow, 'date'>);
 
 export interface SheetLinkInput {
   /** The tabs read this cycle; a year not listed is unknown, not empty, and nothing in it is judged. */
@@ -180,16 +236,23 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
   // Each read tab, parsed once: rows by ID, its columns, and whether it needs IDs stamped.
   interface Tab { exists: boolean; rows: LinkedSheetRow[]; byId: Map<string, LinkedSheetRow>; cols?: SheetColumns; needsStamp: boolean }
   const tabs = new Map<string, Tab>();
+  // IDs of rows present but unreadable: their links are left exactly as they are, neither
+  // missing nor changed, until the row reads again.
+  const unreadable = new Set<string>();
+  const unreadableRows: UnreadableRow[] = [];
   for (const t of input.tabs) {
     if (!t.exists) { tabs.set(t.year, { exists: false, rows: [], byId: new Map(), needsStamp: false }); continue; }
-    const { rows, cols } = readTab(t, mineFirst);
+    const { rows, cols, problems } = readTab(t, mineFirst);
     const byId = new Map(rows.filter((r) => r.id).map((r) => [r.id, r]));
     tabs.set(t.year, { exists: true, rows, byId, cols, needsStamp: rows.some((r) => !r.carryOver && !r.id) });
+    for (const p of problems) { if (p.id) unreadable.add(p.id); unreadableRows.push(p); }
   }
   const noTab = (year: string) => { if (!flags.some((f) => f.kind === 'noTab' && f.year === year)) flags.push({ kind: 'noTab', year }); };
   const clearCols = (c: SheetColumns) => [c.date, c.paid[0], c.paid[1], c.percent, c.where, c.what];
   const isShared = (tx: Transaction | undefined): tx is Transaction => !!tx && tx.shared?.accountId === personAccountId;
   const afterCutover = (date: IsoDate) => !cutoverMonth || date.slice(0, 7) >= cutoverMonth;
+  // An undated row's month is unknown, so it is flagged whatever the cutover.
+  for (const { date, ...p } of unreadableRows) if (!date || afterCutover(date)) flags.push({ kind: 'unreadable', ...p });
 
   // ── rows Magpie owns ──
   const upserted: Record<string, string> = {};
@@ -219,6 +282,7 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
     patchLink(link, { ...extra, pushed: row.hash, wrote: justWritten[link.id] ?? (row.hash === desired ? desired : link.wrote) });
 
   for (const link of links.filter((l) => l.owner === 'magpie')) {
+    if (unreadable.has(link.id)) continue;
     const tab = tabs.get(link.year);
     if (!tab) continue;                       // not read this cycle: nothing known
     const tx = link.transactionId ? txById.get(link.transactionId) : undefined;
@@ -259,6 +323,7 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
 
   // ── rows the sheet owns, already linked ──
   for (const link of links.filter((l) => l.owner === 'sheet')) {
+    if (unreadable.has(link.id)) continue;
     const tab = tabs.get(link.year);
     if (!tab || !tab.exists) continue;
     const row = tab.byId.get(link.id);

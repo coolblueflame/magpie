@@ -6,7 +6,7 @@
  */
 import type { SheetClientLike } from './client';
 import { SCRIPT_VERSION, type ApplyRequest, type CellValue, type ReadRequest, type ScriptResponse, type SheetOp, type TabState } from './protocol';
-import { CARRY_OVER, ID_COL, LINK_HEADER } from '../domain/sheetLinkFixture';
+import { CARRY_OVER, ID_COL, LINK_HEADER, typedCols } from '../domain/sheetLinkFixture';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -36,7 +36,7 @@ export function fakeScript(opts: { version?: number; secret?: string; expected?:
   };
   const read = (year: string): TabState => ({
     year, exists: true, header: LINK_HEADER, idCol: ID_COL,
-    rows: tab(year).map((c, i) => ({ row: i + 2, id: c[ID_COL] ?? '', cells: c.slice() })).filter((r) => r.cells[0] || r.id),
+    rows: tab(year).map((c, i) => ({ row: i + 2, id: c[ID_COL] ?? '', cells: c.slice(), typed: typedCols(c) })).filter((r) => r.cells[0] || r.id || r.typed.length),
   });
   const time = (s: string) => { const t = Date.parse(s); return Number.isNaN(t) ? Infinity : t; };
   /** Applies one op; false when it was skipped because the row no longer shows what Magpie read. */

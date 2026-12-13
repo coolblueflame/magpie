@@ -391,3 +391,56 @@ describe('planSheetLink: a Magpie row this device has no link for', () => {
     expect(p.changes).toEqual([]);
   });
 });
+
+describe('rows Magpie cannot read', () => {
+  const problemsOf = (rows: string[][]) => readTab(tab('2026', rows), true).problems.map((p) => [p.row, p.problem, p.cell]);
+  test('a row typed with a date Magpie cannot read is reported, not dropped as padding', () => {
+    expect(problemsOf([cells('Sept 29', '$0.00', '$162.96', '35', 'Vet', '', 'sh_v')])).toEqual([[3, 'badDate', 'Sept 29']]);
+  });
+  test('a row with no date but something typed in it is reported', () => {
+    expect(problemsOf([cells('', '', '$12.00', '35', 'Bakery', '')])).toEqual([[3, 'noDate', '']]);
+  });
+  test('amounts and percents that do not read are reported', () => {
+    expect(problemsOf([
+      cells('Dec 3, 2026', '$12.5o', '$0.00', '35', 'A', ''),
+      cells('Dec 4, 2026', '', '', '35', 'B', ''),
+      cells('Dec 5, 2026', '$5.00', '$0.00', '35ish', 'C', ''),
+      cells('Dec 6, 2026', '$5.00', '$0.00', '', 'D', ''),
+    ])).toEqual([[3, 'badAmount', '$12.5o'], [4, 'noAmount', ''], [5, 'badPercent', '35ish'], [6, 'noPercent', '']]);
+  });
+  test('a reported row is left out of the rows Magpie acts on', () => {
+    expect(readTab(tab('2026', [cells('Dec 3, 2026', '$12.5o', '$0.00', '35', 'A', '', 'sh_a')]), true).rows.filter((r) => !r.carryOver)).toEqual([]);
+  });
+  test('rows that read cleanly, blank rows and rows of formula output only are not reported', () => {
+    const t = tab('2026', [cells('Dec 3, 2026', '$5.00', '$0.00', '35%', 'A', '')]);
+    // Formula output across the input columns, nothing typed: padding.
+    t.rows.push({ row: 4, id: '', cells: cells('', '$0.00', '$0.00', '35', '', ''), typed: [] });
+    // Something typed only outside the six input columns: not an expense row.
+    t.rows.push({ row: 5, id: '', cells: cells('', '', '', '', '', ''), typed: [14] });
+    expect(readTab(t, true).problems).toEqual([]);
+  });
+  test('rows dated before the cutover are not flagged; undated ones are, since their month is unknown', () => {
+    const p = planSheetLink(input({ cutoverMonth: '2026-06', tabs: [tab('2026', [cells('Mar 3, 2026', '', '', '35', 'Old', ''), cells('', '$4.00', '', '', 'New', '')])] }));
+    expect(p.flags).toEqual([{ kind: 'unreadable', year: '2026', row: 4, id: '', problem: 'noDate', cell: '', where: 'New' }]);
+  });
+  test('the planner raises one flag per row, naming the tab, row and what is wrong', () => {
+    const p = planSheetLink(input({ tabs: [tab('2026', [cells('Sept 29', '$0.00', '$162.96', '35', 'Vet', '', 'sh_v')])] }));
+    expect(p.flags).toEqual([{ kind: 'unreadable', year: '2026', row: 3, id: 'sh_v', problem: 'badDate', cell: 'Sept 29', where: 'Vet' }]);
+    expect(p.edits).toEqual([]);
+  });
+  test('a linked row that stops reading is left alone: not missing, not deleted, not rewritten', () => {
+    const broken = (id: string) => cells('Dec 3, 2026', '$28.99', '$0.00', 'abc', 'Grocer', '', id);
+    const D = hashOf(desiredRow());
+    const magpie = planSheetLink(input({ tabs: [tab('2026', [broken('mg_t1')])], transactions: [sharedTx({ shared: { accountId: 'partner', percent: 50 } })], links: [magpieLink({ pushed: D, wrote: D })] }));
+    expect(magpie.changes).toEqual([]);
+    expect(magpie.flags.map((f) => f.kind)).toEqual(['unreadable']);
+    const claimLink = { ...st, id: 'sh_a', year: '2026', owner: 'sheet' as const, claimId: 'claim_sh_a', seen: 'h' };
+    const openClaim: ShareClaim = { ...st, id: 'claim_sh_a', date: '2026-12-03', total: 2899, paid: 2899, percent: 35, description: 'Grocer', status: 'open' };
+    const claimed = planSheetLink(input({ tabs: [tab('2026', [broken('sh_a')])], claims: [openClaim], links: [claimLink] }));
+    expect(claimed.edits).toEqual([]);
+    const partnerLink = { ...st, id: 'sh_p', year: '2026', owner: 'sheet' as const, transactionId: 'x1', seen: 'h' };
+    const partner = planSheetLink(input({ tabs: [tab('2026', [broken('sh_p')])], transactions: [tx({ id: 'x1', accountId: 'partner', shared: undefined })], links: [partnerLink] }));
+    expect(partner.flags.map((f) => f.kind)).toEqual(['unreadable']);
+    expect(partner.edits).toEqual([]);
+  });
+});
