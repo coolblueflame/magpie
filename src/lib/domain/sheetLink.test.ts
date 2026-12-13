@@ -444,3 +444,34 @@ describe('rows Magpie cannot read', () => {
     expect(partner.edits).toEqual([]);
   });
 });
+
+describe("the sheet's default rows", () => {
+  /** The padding row the sheet is pre-filled with: both Paid columns $0.00, the percent typed in. */
+  const DEFAULT_ROW = () => cells('', '$0.00', '$0.00', '35', '', '');
+  test('are padding, not rows that need fixing', () => {
+    expect(readTab(tab('2026', [DEFAULT_ROW(), DEFAULT_ROW()]), true).problems).toEqual([]);
+  });
+  test('an undated row with an amount, a Where or a What is an entry that needs fixing; a percent alone is not', () => {
+    const t = tab('2026', [cells('', '$0.00', '$12.00', '35', '', ''), cells('', '$0.00', '$0.00', '35', 'Bakery', ''), cells('', '$0.00', '$0.00', '50', '', '')]);
+    expect(readTab(t, true).problems.map((p) => p.row)).toEqual([3, 4]);
+  });
+  test('are offered as free rows, as are rows the read skipped for holding nothing typed', () => {
+    const t = tab('2026', [cells('Dec 1, 2026', '$5.00', '$0.00', '35', 'A', '', 'sh_1'), DEFAULT_ROW()]);
+    t.rows.push({ row: 6, id: '', cells: cells('Dec 2, 2026', '$5.00', '$0.00', '35', 'B', '', 'sh_2'), typed: [0, 1, 2, 3, 4] });
+    // Row 5 was not reported: no date, no ID, nothing typed.
+    expect(readTab(t, true).free).toEqual([{ row: 4, shows: [[0, ''], [1, '$0.00'], [2, '$0.00'], [3, '35'], [4, ''], [5, '']] }, { row: 5 }]);
+  });
+  test('a new Magpie row names the first free row; two new rows take two different ones', () => {
+    const t2 = sharedTx({ id: 't2' });
+    const p = planSheetLink(input({ tabs: [tab('2026', [DEFAULT_ROW(), DEFAULT_ROW()])], transactions: [sharedTx(), t2], links: [magpieLink(), magpieLink({ id: 'mg_t2', transactionId: 't2' })] }));
+    const into = opsFor(p).flatMap((o) => (o.op === 'upsert' ? [o.into] : []));
+    expect(into).toEqual([
+      { row: 3, shows: [[0, ''], [1, '$0.00'], [2, '$0.00'], [3, '35'], [4, ''], [5, '']] },
+      { row: 4, shows: [[0, ''], [1, '$0.00'], [2, '$0.00'], [3, '35'], [4, ''], [5, '']] },
+    ]);
+  });
+  test('with no free row a new Magpie row names none, and the script adds one', () => {
+    const p = planSheetLink(input({ transactions: [sharedTx()], links: [magpieLink()] }));
+    expect(opsFor(p)[0]).not.toHaveProperty('into');
+  });
+});

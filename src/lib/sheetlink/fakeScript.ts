@@ -56,7 +56,11 @@ export function fakeScript(opts: { version?: number; secret?: string; expected?:
       const found = data.find((x) => x[ID_COL] === op.id);
       if (op.expect && (!found || op.expect.some(([c, v]) => (found[c] ?? '') !== v))) return false;
       if (op.op === 'delete') { if (found) { for (const c of op.clearCols) found[c] = ''; found[ID_COL] = ''; } return true; }
-      let r = found ?? data.find((x) => !x[ID_COL] && op.cells.every(([c]) => !x[c]));
+      // Fixture rows hold no formulas, so "nothing typed" is "empty".
+      const free = (x: string[] | undefined) => !!x && !x[ID_COL] && op.cells.every(([c]) => !x[c]);
+      const named = op.into ? rows[op.into.row - 2] : undefined;
+      const namedOk = !!named && !named[ID_COL] && (op.into!.shows ? op.into!.shows.every(([c, v]) => (named[c] ?? '') === v) : free(named));
+      let r = found ?? (namedOk ? named : undefined) ?? data.find(free);
       if (!r) { r = Array<string>(LINK_HEADER.length).fill(''); rows.push(r); }
       for (const [col, v] of op.cells) r[col] = display(col, v);
       r[ID_COL] = op.id;

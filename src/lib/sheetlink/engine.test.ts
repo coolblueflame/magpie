@@ -184,3 +184,16 @@ describe('scriptProblem', () => {
     expect(scriptProblem({ ok: false, error: 'busy' })).toBe('The shared sheet is busy with another write. Magpie tries again on the next sync.');
   });
 });
+
+describe('new rows and the sheet\'s default rows', () => {
+  test("a new Magpie row fills the first default row instead of adding one, and nothing is flagged", async () => {
+    const script = fakeScript();
+    for (let i = 0; i < 3; i++) script.rows.push(['', '$0.00', '$0.00', '35', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+    const store = fakeStore([link()]);
+    const engine = new SheetLinkEngine({ client: script.client, input: store.input, write: store.write, today: () => '2026-12-12' });
+    await engine.syncNow();
+    expect(script.rows.length).toBe(4);
+    expect(script.rows.filter((r) => r[ID_COL] === 'mg_t1')).toHaveLength(1);
+    expect(engine.flags).toEqual([]);
+  });
+});

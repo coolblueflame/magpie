@@ -21,10 +21,12 @@ export type SheetOp =
    * Write `cells` into the row carrying `id`. With `expect` (the row's display values as Magpie
    * read them), the row must still show exactly those, else the op is skipped and reported: an
    * edit made in the sheet since the read is never written over. Without `expect` (a new row),
-   * a row carrying `id` is written as found; none, the first row blank in every column written
-   * and in the ID column, else a new row below the last with its formulas copied down.
+   * a row carrying `id` is written as found. None: `into.row`, if it has no ID and still shows
+   * `into.shows` (or, without `shows`, has nothing typed in the columns written); else the first
+   * row with no ID and nothing typed in the columns written; else a new row below the last with
+   * its formulas copied down.
    */
-  | { op: 'upsert'; id: string; cells: [col: number, value: CellValue][]; expect?: [col: number, shown: string][] }
+  | { op: 'upsert'; id: string; cells: [col: number, value: CellValue][]; expect?: [col: number, shown: string][]; into?: { row: number; shows?: [col: number, shown: string][] } }
   /** Clear `clearCols` and the ID of the row carrying `id`, skipped like an upsert when `expect` no longer holds. Never deletes a sheet row, so formulas stay. */
   | { op: 'delete'; id: string; clearCols: number[]; expect?: [col: number, shown: string][] }
   /** Sort the data rows (row 3 down) by `dateCol` ascending; undated rows end up last. */

@@ -73,6 +73,22 @@ function amountProblem(cells: string[], cols: SheetColumns): { problem: RowProbl
   return null;
 }
 
+/** A row Magpie may write a new row into: shown as read when `shows` is given, else a row the read skipped for holding nothing. */
+export interface FreeRow { row: number; shows?: [col: number, shown: string][] }
+
+/**
+ * Whether an undated row holds an entry someone made, beyond the sheet's default row: a date,
+ * an amount other than zero (or one that does not read), a Where or a What. The percent is
+ * pre-filled on the default row, so a percent alone is not an entry.
+ */
+function isEntry(r: TabState['rows'][number], cols: SheetColumns): boolean {
+  return r.typed.some((c) => {
+    const v = (r.cells[c] ?? '').trim();
+    if (c === cols.paid[0] || c === cols.paid[1]) return parseCents(v) !== 0;
+    return c === cols.date || c === cols.where || c === cols.what;
+  });
+}
+
 /**
  * The dated rows of one tab, row 2 down (the carry-over row is returned flagged, so callers
  * can ignore it explicitly). A repeated ID (a row copied by hand) keeps its ID on the first
@@ -80,15 +96,17 @@ function amountProblem(cells: string[], cols: SheetColumns): { problem: RowProbl
  *
  * A data row with something typed in one of its input columns that does not read (no date, a
  * date, amount or percent in a shape Magpie does not know, no amount at all) is listed in
- * `problems` instead of `rows`. Rows holding only formula output, or typed only outside the
- * input columns, are padding.
+ * `problems` instead of `rows`. Rows holding only formula output, the sheet's default row
+ * (zero amounts, a percent) or something typed only outside the input columns are padding;
+ * those without an ID are listed in `free`, top first.
  */
-export function readTab(tab: TabState, mineFirst: boolean): { rows: LinkedSheetRow[]; cols: SheetColumns; duplicateIds: string[]; problems: UnreadableRow[] } {
+export function readTab(tab: TabState, mineFirst: boolean): { rows: LinkedSheetRow[]; cols: SheetColumns; duplicateIds: string[]; problems: UnreadableRow[]; free: FreeRow[] } {
   const cols = isSheetHeader(tab.header);
   if (!cols) throw new Error(`The ${tab.year} tab does not look like the shared expense sheet.`);
   const inputCols = [cols.date, cols.paid[0], cols.paid[1], cols.percent, cols.where, cols.what];
   const rows: LinkedSheetRow[] = [];
   const problems: UnreadableRow[] = [];
+  const free: FreeRow[] = [];
   const seen = new Set<string>();
   const duplicateIds: string[] = [];
   for (const r of tab.rows) {
@@ -99,8 +117,10 @@ export function readTab(tab: TabState, mineFirst: boolean): { rows: LinkedSheetR
     // Row 2 is the carry-over row, whatever it holds; it is never an expense.
     const isData = r.row >= 3 && !carryOver;
     if (!date) {
-      if (isData && r.typed.some((c) => inputCols.includes(c))) {
+      if (isData && isEntry(r, cols)) {
         problems.push({ year: tab.year, row: r.row, id: r.id, problem: shownDate ? 'badDate' : 'noDate', cell: shownDate, where });
+      } else if (isData && !r.id) {
+        free.push({ row: r.row, shows: inputCols.map((c) => [c, r.cells[c] ?? '']) });
       }
       continue;
     }
@@ -120,7 +140,12 @@ export function readTab(tab: TabState, mineFirst: boolean): { rows: LinkedSheetR
     };
     rows.push({ ...content, id, year: tab.year, row: r.row, hash: cellsHash(content), carryOver, shown: r.cells });
   }
-  return { rows, cols, duplicateIds, problems };
+  // A data row the read left out held no date, no ID and nothing typed: blank or formula output.
+  const reported = new Set(tab.rows.map((r) => r.row));
+  const last = Math.max(0, ...reported);
+  for (let row = 3; row < last; row++) if (!reported.has(row)) free.push({ row });
+  free.sort((a, b) => a.row - b.row);
+  return { rows, cols, duplicateIds, problems, free };
 }
 
 /** The content Magpie writes for a transaction it owns: the user paid the bank amount, the partner nothing. */
@@ -234,17 +259,17 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
   const linkById = new Map(input.links.map((l) => [l.id, l]));
 
   // Each read tab, parsed once: rows by ID, its columns, and whether it needs IDs stamped.
-  interface Tab { exists: boolean; rows: LinkedSheetRow[]; byId: Map<string, LinkedSheetRow>; cols?: SheetColumns; needsStamp: boolean }
+  interface Tab { exists: boolean; rows: LinkedSheetRow[]; byId: Map<string, LinkedSheetRow>; cols?: SheetColumns; needsStamp: boolean; free: FreeRow[] }
   const tabs = new Map<string, Tab>();
   // IDs of rows present but unreadable: their links are left exactly as they are, neither
   // missing nor changed, until the row reads again.
   const unreadable = new Set<string>();
   const unreadableRows: UnreadableRow[] = [];
   for (const t of input.tabs) {
-    if (!t.exists) { tabs.set(t.year, { exists: false, rows: [], byId: new Map(), needsStamp: false }); continue; }
-    const { rows, cols, problems } = readTab(t, mineFirst);
+    if (!t.exists) { tabs.set(t.year, { exists: false, rows: [], byId: new Map(), needsStamp: false, free: [] }); continue; }
+    const { rows, cols, problems, free } = readTab(t, mineFirst);
     const byId = new Map(rows.filter((r) => r.id).map((r) => [r.id, r]));
-    tabs.set(t.year, { exists: true, rows, byId, cols, needsStamp: rows.some((r) => !r.carryOver && !r.id) });
+    tabs.set(t.year, { exists: true, rows, byId, cols, needsStamp: rows.some((r) => !r.carryOver && !r.id), free });
     for (const p of problems) { if (p.id) unreadable.add(p.id); unreadableRows.push(p); }
   }
   const noTab = (year: string) => { if (!flags.some((f) => f.kind === 'noTab' && f.year === year)) flags.push({ kind: 'noTab', year }); };
@@ -264,7 +289,10 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
   /** The cells a write may only change if the sheet still shows them as read. */
   const expectOf = (row: LinkedSheetRow, cs: number[]): [number, string][] => cs.map((c) => [c, row.shown[c] ?? '']);
   const upsert = (year: string, id: string, cells: [number, CellValue][], hash: string, row?: LinkedSheetRow) => {
-    opsFor(year).push({ op: 'upsert', id, cells, ...(row ? { expect: expectOf(row, cells.map(([c]) => c)) } : {}) });
+    // A row already carrying the ID is rewritten in place; a new one goes into the tab's next free
+    // row, each free row offered once per plan. Sort runs last, so row numbers hold until then.
+    const into = row ? undefined : tabs.get(year)?.free.shift();
+    opsFor(year).push({ op: 'upsert', id, cells, ...(row ? { expect: expectOf(row, cells.map(([c]) => c)) } : {}), ...(into ? { into } : {}) });
     touchedYears.add(year);
     upserted[id] = hash;
   };

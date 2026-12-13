@@ -160,6 +160,21 @@ function cellValue(v) {
   return v;
 }
 
+/**
+ * Whether the row Magpie named for a new row is still free: no ID, and either still showing
+ * what Magpie read there (`into.shows`) or, without that, nothing typed in the written columns.
+ */
+function intoIsFree(sheet, idCol, into, written) {
+  if (into.row < FIRST_DATA_ROW || into.row > sheet.getLastRow()) return false;
+  var range = sheet.getRange(into.row, 1, 1, sheet.getLastColumn());
+  var values = range.getDisplayValues()[0];
+  if (values[idCol - 1]) return false;
+  if (into.shows) return stillShows(sheet, into.row, into.shows);
+  var typed = typedColumns(values, range.getFormulas()[0], idCol - 1);
+  for (var c = 0; c < written.length; c++) if (typed.indexOf(written[c] - 1) >= 0) return false;
+  return true;
+}
+
 /** True when the row still shows every [col, display value] pair in `expect` (0-based columns). */
 function stillShows(sheet, row, expect) {
   var shown = sheet.getRange(row, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
@@ -190,7 +205,9 @@ function applyOp(sheet, op) {
   } else if (op.op === 'upsert') {
     var row = findRow(sheet, idCol, op.id);
     if (op.expect && (!row || !stillShows(sheet, row, op.expect))) return false;
-    if (!row) row = freeRow(sheet, idCol, op.cells.map(function (cell) { return cell[0] + 1; }));
+    var written = op.cells.map(function (cell) { return cell[0] + 1; });
+    if (!row && op.into && intoIsFree(sheet, idCol, op.into, written)) row = op.into.row;
+    if (!row) row = freeRow(sheet, idCol, written);
     op.cells.forEach(function (cell) { sheet.getRange(row, cell[0] + 1).setValue(cellValue(cell[1])); });
     sheet.getRange(row, idCol).setValue(op.id);
   } else if (op.op === 'delete') {
