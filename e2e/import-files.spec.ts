@@ -209,7 +209,8 @@ test('the shared sheet: one claim applies to the matching card row, one partner-
   await expect(page.getByTestId('panel')).toHaveCount(0);
 
   await page.getByTestId('nav-accounts').click();
-  await page.locator('tr', { hasText: 'Card' }).first().click();
+  // By the name button: every row's menu also says "Card endings".
+  await page.getByRole('button', { name: 'Card', exact: true }).click();
   const shared = page.locator('tr', { hasText: 'Grocer' }).filter({ hasText: '2026-09-03' });
   await expect(shared).toContainText('Split (2)');
   await expect(shared).toContainText('shared 35%');

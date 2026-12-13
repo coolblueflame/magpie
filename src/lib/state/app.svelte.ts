@@ -723,6 +723,23 @@ export class AppStore {
   }
 
   /**
+   * The last four digits of cards that pay from this account; quick add picks the account from
+   * them. Blanks and repeats drop out; an empty list clears them. Throws unless each is four
+   * digits and on no other open account, since one ending must lead to one account.
+   */
+  async setCards(id: string, endings: string[]): Promise<void> {
+    const a = this.state.accounts.find((x) => x.id === id && !x.deleted);
+    if (!a) throw new Error('No such account.');
+    const cards = [...new Set(endings.map((e) => e.trim()).filter((e) => e))];
+    if (cards.some((c) => !/^\d{4}$/.test(c))) throw new Error('A card ending is four digits.');
+    for (const c of cards) {
+      const other = this.state.accounts.find((x) => x.id !== id && !x.deleted && !x.closed && x.cards?.includes(c));
+      if (other) throw new Error(`${c} is already on ${other.name}.`);
+    }
+    return this.patchRow<Account>('accounts', id, { cards: cards.length ? cards : undefined }, `change card endings for ${a.name}`);
+  }
+
+  /**
    * Start earmarking a tracking account from `start`, with each goal's amount as it stands that
    * day; the rest is Unassigned. Replaces any earlier earmarks on the account.
    */

@@ -295,6 +295,20 @@ describe('AppStore', () => {
     expect(s.lowBalances()).toEqual([]);
   });
 
+  test('card endings: four digits each, one account per ending, tidied, and one undo entry', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    await s.setCards('acc_chq', [' 1234 ', '5678', '1234', '']);
+    expect(s.state.accounts.find((a) => a.id === 'acc_chq')!.cards).toEqual(['1234', '5678']);
+    await expect(s.setCards('acc_chq', ['12a4'])).rejects.toThrow('A card ending is four digits.');
+    await expect(s.setCards('acc_card', ['5678'])).rejects.toThrow('5678 is already on Chequing.');
+    expect(await undoStack.undo()).toBe('change card endings for Chequing');
+    expect(s.state.accounts.find((a) => a.id === 'acc_chq')!.cards).toBeUndefined();
+    await s.setCards('acc_card', ['5678']);
+    await s.setCards('acc_card', []);
+    expect(s.state.accounts.find((a) => a.id === 'acc_card')!.cards).toBeUndefined();
+  });
+
   test('an asset account revalues with a plain adjustment and leaves the investment memory alone', async () => {
     const s = await fresh();
     await s.loadSeed();

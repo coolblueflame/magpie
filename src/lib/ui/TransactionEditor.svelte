@@ -3,13 +3,20 @@
   import { app } from '../state/app.svelte';
   import { formatCents, formatMoney, parseCents } from '../domain/money';
   import type { LineTarget, TxDraft } from '../domain/transactions';
+  import type { Transaction } from '../domain/types';
+  import { alreadyEntered, cardAccount, NEARBY_DAYS } from '../domain/receipts';
+  import { shareSplit } from '../domain/shares';
   import CategoryPicker from './CategoryPicker.svelte';
   import { focusOnMount } from './focusOnMount';
 
-  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', onSave, onCancel, onDelete }: {
+  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', receiptPercent = $bindable(''), onSkip, onSave, onCancel, onDelete }: {
     draft: TxDraft; txId?: string; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
-    /** Show an account select as the first field, for an editor not opened from a ledger. */
+    /** Show a card-ending field and an account select as the first fields, for an editor not opened from a ledger. */
     chooseAccount?: boolean;
+    /** With chooseAccount, the person account's share of a receipt they paid, as typed; kept by the caller between receipts. */
+    receiptPercent?: string;
+    /** With chooseAccount: list the chosen account's rows near this date, each with a button that calls this instead of saving. */
+    onSkip?: (tx: Transaction, accountId: string, date: string) => void;
     /** The field that takes the keyboard on mount. */
     focus?: 'date' | 'payee';
     /** shared: undefined = unchanged (keep the stored split as edited), an object = re-derive, null = clear. */
@@ -57,6 +64,28 @@
     t.type === 'transfer' && accountsById.get(d.accountId)?.onBudget !== accountsById.get(t.accountId)?.onBudget;
 
   function focusWhen(node: HTMLElement, on: boolean) { if (on) focusOnMount(node); }
+
+  // A card ending picks the account it is listed on.
+  let card = $state('');
+  const cardKnown = $derived(cardAccount(app.state.accounts, card.trim()));
+  function onCard() { if (cardKnown) d.accountId = cardKnown.id; }
+
+  // A receipt the person paid: the row holds the user's share of its total.
+  const paidByPerson = $derived(chooseAccount && accountsById.get(d.accountId)?.kind === 'person');
+  let receiptTotal = $state('');
+  const receiptCents = $derived(parseCents(receiptTotal || '0') ?? 0);
+  function applyReceipt() {
+    const p = Number(receiptPercent);
+    if (receiptCents <= 0 || receiptPercent.trim() === '' || !Number.isFinite(p) || p < 0 || p > 100) return;
+    outflow = formatCents(shareSplit(receiptCents, p).mine);
+    inflow = '';
+  }
+
+  // Rows already near this date in the chosen account: the partner may have entered this receipt.
+  const nearby = $derived(onSkip && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && accountsById.get(d.accountId)
+    ? alreadyEntered(app.transactionsSnap, accountsById.get(d.accountId)!, d.date, paidByPerson ? -receiptCents : total)
+    : []);
+  const payeeOf = (t: Transaction) => (t.payeeId ? app.state.payees.find((p) => p.id === t.payeeId)?.name ?? '' : '');
 
   // The category last pre-filled from the payee, so a later payee may replace it but never one the person picked.
   let prefilled = $state<string | null>(null);
@@ -113,11 +142,24 @@
   {#if note}<p class="note">{note}</p>{/if}
   <div class="grid">
     {#if chooseAccount}
-      <label class="account">Account
-        <select data-testid="ed-account" bind:value={d.accountId} onkeydown={onKey}>
-          {#each openAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
-        </select>
-      </label>
+      <div class="account">
+        <label>Card <input data-testid="ed-card" class="card" inputmode="numeric" maxlength="4" placeholder="Last 4" bind:value={card} oninput={onCard} onkeydown={onKey} /></label>
+        <label>Account
+          <select data-testid="ed-account" bind:value={d.accountId} onkeydown={onKey}>
+            {#each openAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+          </select>
+        </label>
+        {#if /^\d{4}$/.test(card.trim()) && !cardKnown}
+          <span class="hint" data-testid="ed-card-unknown">No account has a card ending {card.trim()}. Add it from the account's "…" menu on Accounts.</span>
+        {/if}
+      </div>
+      {#if paidByPerson}
+        <div class="account">
+          <label>Receipt total <input data-testid="ed-receipt-total" class="money" bind:value={receiptTotal} oninput={applyReceipt} onkeydown={onKey} /></label>
+          <label>Their share % <input data-testid="ed-receipt-percent" class="money" bind:value={receiptPercent} oninput={applyReceipt} onkeydown={onKey} /></label>
+          <span class="hint">{accountsById.get(d.accountId)?.name} paid. This row holds your share (the outflow), so it says what you owe them.</span>
+        </div>
+      {/if}
     {/if}
     <label>Date <input type="date" data-testid="ed-date" bind:value={d.date} use:focusWhen={focus === 'date'} onkeydown={onKey} /></label>
     <label>Payee <input data-testid="ed-payee" list="payee-list" bind:value={payee} use:focusWhen={focus === 'payee'} oninput={prefillCategory} onkeydown={onKey} /></label>
@@ -181,6 +223,23 @@
       {/if}
     </div>
   {/if}
+  {#if nearby.length}
+    <div class="nearby">
+      <span class="hint">Already entered? {accountsById.get(d.accountId)?.name} within {NEARBY_DAYS} days of {d.date}:</span>
+      <ul data-testid="ed-nearby">
+        {#each nearby as n (n.tx.id)}
+          <li data-testid={`ed-nearby-${n.tx.id}`}>
+            <span class="date">{n.tx.date}</span>
+            <span>{payeeOf(n.tx)}</span>
+            <span class="hint">{n.tx.memo}</span>
+            <span class="money">{formatMoney(n.tx.amount)}</span>
+            <span class="fits">{n.fits ? 'amount fits' : ''}</span>
+            <button onclick={() => onSkip?.(n.tx, d.accountId, d.date)}>Already entered</button>
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
   <div class="actions">
     <button data-testid="ed-split" onclick={toggleSplit}>{d.split ? 'Unsplit' : 'Split'}</button>
     <span class="spacer"></span>
@@ -198,8 +257,15 @@
   label { display: grid; gap: 3px; color: var(--dim); min-width: 0; }
   .grid input { width: 100%; min-width: 0; }
   label.wide { grid-column: 1 / 3; }
-  label.account { grid-column: 1 / -1; max-width: 320px; }
-  label.account select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
+  .account { grid-column: 1 / -1; display: flex; gap: 14px; align-items: end; flex-wrap: wrap; }
+  .account input.card { width: 80px; font-family: var(--font-mono); }
+  .account input.money { width: 110px; }
+  .hint { color: var(--dim); font-size: 0.85rem; }
+  .nearby ul { list-style: none; margin: 4px 0 0; padding: 0; }
+  .nearby li { display: grid; grid-template-columns: 100px 1fr 1fr 100px 100px auto; gap: 10px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); }
+  .nearby .date { color: var(--dim); font-family: var(--font-mono); }
+  .fits { color: var(--teal); font-size: 0.85rem; }
+  .account select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
   label.check { display: flex; align-items: center; gap: 6px; }
   .money { text-align: right; font-family: var(--font-mono); }
   .target { display: flex; gap: 14px; }

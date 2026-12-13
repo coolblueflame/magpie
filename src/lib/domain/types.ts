@@ -41,6 +41,8 @@ export interface Account extends Row {
   minBalance?: Cents;
   /** A tracking account's balance split across goals (budget categories); amounts are derived by `earmarkBuckets`. */
   earmarks?: Earmarks;
+  /** Last four digits of cards that pay from this account (a person account: cards the partner pays with); quick add picks the account from them. */
+  cards?: string[];
 }
 
 /** Earmarking from `start` on: history before it is one opening balance in Unassigned. */

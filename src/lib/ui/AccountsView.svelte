@@ -60,7 +60,7 @@
     await app.setAccountKind(a.id, kindDraft, onBudgetDraft);
     undoToast(`Changed ${a.name}`);
   }
-  // Minimum balance: below it, the row and Review warn until the balance is back up.
+  // Minimum balance: below it, the row and the alerts bell warn until the balance is back up.
   let editingMin = $state<string | null>(null);
   let minDraft = $state('');
   let minError = $state('');
@@ -75,11 +75,24 @@
     undoToast(cents === null ? `Stopped watching ${a.name}` : `Minimum for ${a.name} set to ${formatMoney(cents)}`);
   }
   const low = $derived(new Map(app.lowBalances().map((l) => [l.accountId, l])));
+  // Card endings: quick add picks this account when one is typed.
+  let editingCards = $state<string | null>(null);
+  let cardsDraft = $state('');
+  let cardsError = $state('');
+  function startCards(a: Account) { editingCards = a.id; cardsDraft = (a.cards ?? []).join(', '); cardsError = ''; }
+  async function saveCards(a: Account) {
+    try {
+      await app.setCards(a.id, cardsDraft.split(/[\s,]+/));
+      editingCards = null;
+      undoToast(`Card endings for ${a.name} saved`);
+    } catch (e) { cardsError = (e as Error).message; }
+  }
 
   const items = (a: Account) => [
     { label: 'Rename', testid: `acct-menu-${a.id}-rename`, run: () => { renaming = a.id; renameDraft = a.name; } },
     { label: 'Change kind', testid: `acct-menu-${a.id}-kind`, run: () => startKind(a) },
     { label: 'Minimum balance', testid: `acct-menu-${a.id}-minimum`, run: () => startMin(a) },
+    { label: 'Card endings', testid: `acct-menu-${a.id}-cards`, run: () => startCards(a) },
     { label: 'Move up', testid: `acct-menu-${a.id}-up`, run: () => void app.moveAccount(a.id, -1) },
     { label: 'Move down', testid: `acct-menu-${a.id}-down`, run: () => void app.moveAccount(a.id, 1) },
     { label: a.closed ? 'Reopen' : 'Close', testid: `acct-menu-${a.id}-close`, run: () => void toggleClosed(a) },
@@ -165,13 +178,25 @@
                     onkeydown={(e) => { if (e.key === 'Enter') void saveMin(a); if (e.key === 'Escape') editingMin = null; }} />
                   <button data-testid={`acct-min-save-${a.id}`} onclick={() => void saveMin(a)}>Save</button>
                   <button onclick={() => (editingMin = null)}>Cancel</button>
-                  <span class="small">Below this working balance, this row and Review warn. Leave it empty to stop watching.</span>
+                  <span class="small">Below this working balance, this row and the alerts bell warn. Leave it empty to stop watching.</span>
                   {#if minError}<span class="warn" data-testid={`acct-min-error-${a.id}`}>{minError}</span>{/if}
                 </span>
               {:else if under}
                 <span class="lowtext" data-testid={`acct-low-${a.id}`}>{formatMoney(under.short)} under its minimum</span>
               {:else if a.minBalance !== undefined}
                 <span class="dim" data-testid={`acct-minimum-${a.id}`}>· min {formatMoney(a.minBalance)}</span>
+              {/if}
+              {#if editingCards === a.id}
+                <span class="kindform">
+                  <input data-testid={`acct-cards-${a.id}`} class="min" placeholder="1234, 5678" bind:value={cardsDraft} use:focusOnMount
+                    onkeydown={(e) => { if (e.key === 'Enter') void saveCards(a); if (e.key === 'Escape') editingCards = null; }} />
+                  <button data-testid={`acct-cards-save-${a.id}`} onclick={() => void saveCards(a)}>Save</button>
+                  <button onclick={() => (editingCards = null)}>Cancel</button>
+                  <span class="small">The last four digits of each card that pays from here{a.kind === 'person' ? ` (cards ${a.name} pays with)` : ''}. Quick add picks this account when you type one.</span>
+                  {#if cardsError}<span class="warn" data-testid={`acct-cards-error-${a.id}`}>{cardsError}</span>{/if}
+                </span>
+              {:else if a.cards?.length}
+                <span class="dim" data-testid={`acct-cards-show-${a.id}`}>· cards {a.cards.join(', ')}</span>
               {/if}
             </td>
             <td class={`money ${tone(b?.working ?? 0)}`} data-testid={`acct-working-${a.id}`}>{formatMoney(b?.working ?? 0)}</td>

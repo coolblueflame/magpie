@@ -11,6 +11,8 @@
   type Share = { accountId: string; percent: number } | null;
   /** Remembers the account across visits on this device; it is a convenience, not budget data. */
   const ACCOUNT_KEY = 'magpie:quickadd-account';
+  /** The share last typed for a receipt someone else paid, kept the same way. */
+  const PERCENT_KEY = 'magpie:quickadd-percent';
 
   const open = $derived(app.state.accounts.filter((a) => !a.closed));
   function startAccount(): string {
@@ -27,6 +29,25 @@
   let entry = $state(0);
   /** This visit's entries, newest first; undone ones drop out because their rows go. */
   let addedIds = $state<string[]>([]);
+  let percent = $state(localStorage.getItem(PERCENT_KEY) ?? '');
+  /** Receipts skipped this visit as already entered, newest first: the rows they matched. */
+  let skippedIds = $state<string[]>([]);
+  const skipped = $derived(skippedIds
+    .map((id) => app.state.transactions.find((t) => t.id === id && !t.deleted))
+    .filter((t) => t !== undefined));
+
+  /** Carry the batch's account, date and percent to the next receipt. */
+  function keep(nextAccount: string, nextDate: string) {
+    accountId = nextAccount;
+    date = nextDate;
+    localStorage.setItem(ACCOUNT_KEY, accountId);
+    if (percent.trim()) localStorage.setItem(PERCENT_KEY, percent.trim());
+  }
+  function skip(tx: Transaction, nextAccount: string, nextDate: string) {
+    keep(nextAccount, nextDate);
+    skippedIds = [tx.id, ...skippedIds.filter((id) => id !== tx.id)];
+    entry++;
+  }
 
   const added = $derived(addedIds
     .map((id) => app.state.transactions.find((t) => t.id === id && !t.deleted))
@@ -45,10 +66,8 @@
     // The editor reports an untouched share as undefined, meaning "as handed in": the kept one.
     const nextShare = shared === undefined ? share : shared;
     const tx = await app.addTransaction(draft, payee, nextShare);
-    accountId = draft.accountId;
-    date = draft.date;
+    keep(draft.accountId, draft.date);
     share = nextShare;
-    localStorage.setItem(ACCOUNT_KEY, accountId);
     addedIds = [tx.id, ...addedIds];
     entry++;
     undoToast(`Added ${payee || 'transaction'}`);
@@ -60,11 +79,26 @@
   {#if !accountId}
     <p class="dim">Add an account first, on the Accounts screen.</p>
   {:else}
-    <p class="dim small">Enter saves and starts the next one. Account, date and share stay as you left them.</p>
+    <p class="dim small">Enter saves and starts the next one. Account, date and share stay as you left them. A card's last four digits pick its account.</p>
     {#key entry}
       <TransactionEditor draft={emptyDraft(accountId, date)} shared={share} chooseAccount focus="payee"
-        onSave={save} onCancel={() => entry++} />
+        bind:receiptPercent={percent} onSkip={skip} onSave={save} onCancel={() => entry++} />
     {/key}
+    {#if skipped.length}
+      <h3>Already entered, skipped</h3>
+      <ul data-testid="qa-skipped">
+        {#each skipped as t (t.id)}
+          <li>
+            <span class="date">{t.date}</span>
+            <span>{accountName(t.accountId)}</span>
+            <span class="payee">{payeeName(t.payeeId)}</span>
+            <span class="dim">{categoryLabel(t)}</span>
+            <span class="money">{formatMoney(t.amount)}</span>
+            <span></span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
     {#if added.length}
       <h3>Added this visit</h3>
       <ul data-testid="qa-added">

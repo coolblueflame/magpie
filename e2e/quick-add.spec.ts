@@ -23,6 +23,69 @@ test('N opens quick add; typing n in a field does not', async ({ page }) => {
   await expect(page.getByTestId('ed-payee')).toBeFocused();
 });
 
+test('a card ending picks the account; a partner card takes a receipt total and lists nearby rows to skip as already entered', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('Roomie');
+  await page.getByTestId('new-account-kind').selectOption('person');
+  await page.getByTestId('new-account-save').click();
+  const row = page.locator('tr', { hasText: 'Roomie' });
+  const id = (await row.getAttribute('data-testid'))!.slice('acct-'.length);
+
+  // Card endings live on the account.
+  await page.getByTestId(`acct-menu-${id}`).locator('summary').click();
+  await page.getByTestId(`acct-menu-${id}-cards`).click();
+  await page.getByTestId(`acct-cards-${id}`).fill('1111, 2222');
+  await page.getByTestId(`acct-cards-${id}`).press('Enter');
+  await expect(page.getByTestId(`acct-cards-show-${id}`)).toHaveText('· cards 1111, 2222');
+
+  // What the partner already entered: one purchase at their 60%, one for something else nearby, one too far off.
+  await row.locator('button.name').click();
+  for (const [date, payee, amount] of [['2026-03-10', 'Grocer', '16.84'], ['2026-03-12', 'Pharmacy', '5.00'], ['2026-03-20', 'Later', '16.84']]) {
+    await page.getByTestId('add-tx').click();
+    await page.getByTestId('ed-date').fill(date!);
+    await page.getByTestId('ed-payee').fill(payee!);
+    await page.getByTestId('ed-outflow').fill(amount!);
+    await page.getByTestId('ed-save').click();
+  }
+
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-card').fill('9999');
+  await expect(page.getByTestId('ed-card-unknown')).toBeVisible();
+  await page.getByTestId('ed-card').fill('2222');
+  await expect(page.getByTestId('ed-card-unknown')).toHaveCount(0);
+  await expect(page.getByTestId('ed-account')).toHaveValue(id);
+  await page.getByTestId('ed-date').fill('2026-03-11');
+  await page.getByTestId('ed-receipt-total').fill('42.10');
+  await page.getByTestId('ed-receipt-percent').fill('60');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('16.84');
+
+  // Every row within four days shows; the one whose amount fits the receipt comes first.
+  const nearby = page.getByTestId('ed-nearby').locator('li');
+  await expect(nearby).toHaveCount(2);
+  await expect(nearby.first()).toContainText('Grocer');
+  await expect(nearby.first()).toContainText('amount fits');
+  await expect(nearby.nth(1)).toContainText('Pharmacy');
+  await expect(nearby.nth(1)).not.toContainText('amount fits');
+  await nearby.first().getByRole('button', { name: 'Already entered' }).click();
+
+  // Skipping adds nothing and starts the next receipt with the batch's account, date and percent.
+  await expect(page.getByTestId('qa-added')).toHaveCount(0);
+  await expect(page.getByTestId('ed-receipt-total')).toHaveValue('');
+  await expect(page.getByTestId('ed-account')).toHaveValue(id);
+  await expect(page.getByTestId('ed-date')).toHaveValue('2026-03-11');
+  await expect(page.getByTestId('ed-receipt-percent')).toHaveValue('60');
+
+  // A receipt nobody entered yet is added at your share.
+  await page.getByTestId('ed-payee').fill('Bakery');
+  await page.getByTestId('ed-receipt-total').fill('10.00');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('4.00');
+  await page.getByTestId('ed-outflow').press('Enter');
+  await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(1);
+  await expect(page.getByTestId('qa-added')).toContainText('-$4.00');
+});
+
 test('quick add keeps account, date and share between receipts, and prefills a known payee category', async ({ page }) => {
   await resetWithSeed(page);
   await page.goto('./#/accounts');
