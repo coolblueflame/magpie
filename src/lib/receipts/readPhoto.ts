@@ -13,8 +13,14 @@ import type { IsoDate } from '../domain/types';
 /** What one photo gave: the fields (null when it could not be read) and a JPEG to show. */
 export interface PhotoRead { read: ReceiptRead | null; previewUrl: string; error?: string }
 
-/** A 24-megapixel photo is far more than OCR needs, and slower; receipt print stays legible at this size. */
-const MAX_SIDE = 3000;
+/**
+ * The whole photo is read at this size: larger only slows OCR down and lets wood grain and
+ * shadows read as text. The paper alone is cut from the full-resolution photo, where the print of
+ * a long receipt is still large enough to read. Both sizes are what the receipt rules were tuned on.
+ */
+const WHOLE_SIDE = 1600;
+/** The photo shown beside the form: enough to zoom into a long receipt's print. */
+const SHOW_SIDE = 3000;
 /** Paper is found on a small copy: the search samples cells anyway. */
 const FIND_SIDE = 600;
 /** Below this page confidence a read is mostly noise, often because the photo is upside down. */
@@ -35,7 +41,7 @@ function scaled(source: CanvasImageSource & { width: number; height: number }, m
   return c;
 }
 
-/** The photo as a canvas at most MAX_SIDE on its longer side. */
+/** The photo at full resolution. */
 async function decode(file: File): Promise<HTMLCanvasElement> {
   if (/\.(heic|heif)$/i.test(file.name)) {
     // Loaded on first use: the decoder is 2 MB that nothing else in the app needs.
@@ -49,13 +55,13 @@ async function decode(file: File): Promise<HTMLCanvasElement> {
       const pixels = ctx.createImageData(full.width, full.height);
       await new Promise<void>((resolve, reject) => image.display(pixels, (r) => (r ? resolve() : reject(new Error('Could not decode this HEIC file')))));
       ctx.putImageData(pixels, 0, 0);
-      return scaled(full, MAX_SIDE);
+      return full;
     } finally {
       for (const i of images) i.free?.();
     }
   }
   const bitmap = await createImageBitmap(file);
-  try { return scaled(bitmap, MAX_SIDE); } finally { bitmap.close(); }
+  try { return scaled(bitmap, Infinity); } finally { bitmap.close(); }
 }
 
 /** The receipt alone, in grey with its tones stretched. */
@@ -95,7 +101,8 @@ export function createPhotoReader(cards: () => string[], today: () => IsoDate) {
     const w = await ocr();
     const lines = (page: { blocks: { paragraphs: { lines: { text: string; confidence: number }[] }[] }[] | null }) =>
       (page.blocks ?? []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.map((l) => ({ text: l.text.trim(), confidence: Math.round(l.confidence) }))));
-    let { data } = await w.recognize(image, {}, { text: true, blocks: true });
+    // rotateAuto straightens a photo taken at a slight angle; without it tilted lines break apart.
+    let { data } = await w.recognize(image, { rotateAuto: true }, { text: true, blocks: true });
     if (data.confidence < TURN_BELOW) {
       const turned = (await w.recognize(image, { rotateRadians: Math.PI }, { text: true, blocks: true })).data;
       if (turned.confidence > data.confidence) data = turned;
@@ -109,9 +116,9 @@ export function createPhotoReader(cards: () => string[], today: () => IsoDate) {
       let previewUrl = '';
       try {
         const photo = await decode(file);
-        previewUrl = await toJpegUrl(photo);
+        previewUrl = await toJpegUrl(scaled(photo, SHOW_SIDE));
         const reads = [];
-        for (const image of [photo, paperOnly(photo)]) reads.push(readReceipt(await recognise(image), cards(), today()));
+        for (const image of [scaled(photo, WHOLE_SIDE), paperOnly(photo)]) reads.push(readReceipt(await recognise(image), cards(), today()));
         return { read: mergeReads(reads), previewUrl };
       } catch (e) {
         return { read: null, previewUrl, error: (e as Error).message || 'Could not read this photo' };

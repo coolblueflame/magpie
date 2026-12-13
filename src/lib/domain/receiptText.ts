@@ -154,7 +154,7 @@ export function readDate(lines: OcrLine[], today: IsoDate): Field<IsoDate> {
   // often, and nothing on the receipt was misread.
   const plain = readings.some((r) => r.dates.length === 1 && r.dates[0] === best && !r.fuzzy);
   const rival = ranked.length > 1 && votes.get(ranked[1]!)! >= votes.get(best)! * 0.75;
-  const why = !plain ? `could be ${[best, ...alternatives].sort().join(' or ')}`
+  const why = !plain ? (alternatives.length ? `could be ${[best, ...alternatives].sort().join(' or ')}` : 'part of the date was unclear')
     : rival ? 'two dates printed' : misread ? 'a date on it was misread' : 'read';
   return { value: best, sure: plain && !rival && !misread, why, alternatives };
 }

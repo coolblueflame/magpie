@@ -53,6 +53,10 @@ describe('date', () => {
     expect(d.why).toBe('could be 2026-07-11 or 2026-11-07');
   });
 
+  it('says the print was unclear when a pieced-together date has no rival', () => {
+    expect(read(['DATE 2026-0806 12:01']).date).toMatchObject({ value: '2026-08-06', sure: false, why: 'part of the date was unclear' });
+  });
+
   it('puts month first ahead of day first, as Canadian card terminals print it', () => {
     expect(read(['11/07/2026']).date).toMatchObject({ value: '2026-11-07', sure: false, alternatives: ['2026-07-11'] });
   });
