@@ -8,7 +8,7 @@ import type { YnabImport } from '../domain/ynab';
 import { fillPatches, type AssignmentPatch } from '../domain/goals';
 import { movePatches, type MoveEnd } from '../domain/moves';
 import { formatMoney } from '../domain/money';
-import { normalisePayeeKey } from '../domain/payees';
+import { autoPayeeId, normalisePayeeKey } from '../domain/payees';
 import { needsCategory } from '../domain/ledger';
 import { emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
 import { dueInterest } from '../domain/loans';
@@ -382,14 +382,46 @@ export class AppStore {
     return t;
   }
 
-  /** An existing payee by name or alias, or the edit that creates one. Empty names resolve to no payee. */
+  /** The living payee whose name or alias has this key. */
+  private payeeByKey(key: string): Payee | undefined {
+    return this.state.payees.find((p) => normalisePayeeKey(p.name) === key || p.aliases.includes(key));
+  }
+
+  /**
+   * An existing payee by name or alias, or the edit that creates one. Empty names resolve to no payee.
+   * For names a person typed: the new payee gets a random id, because an undo tombstones it and
+   * a later create under the same id would be skipped. Background writers use autoPayee.
+   */
   ensurePayee(name: string): { id?: string; edits: Edit[] } {
     const key = normalisePayeeKey(name);
     if (!key) return { edits: [] };
-    const existing = this.state.payees.find((p) => normalisePayeeKey(p.name) === key || p.aliases.includes(key));
+    const existing = this.payeeByKey(key);
     if (existing) return { id: existing.id, edits: [] };
     const id = nanoid();
     return { id, edits: [{ table: 'payees', id, create: { name: name.trim(), aliases: [], note: '' } }] };
+  }
+
+  /**
+   * The payee a background writer books its rows to: an existing one by name or alias, else
+   * the row with autoPayeeId(name), so two devices that each run the writer before syncing
+   * create the same payee instead of two.
+   * @param name The payee name; empty resolves to no payee.
+   * @returns The id, and the edits to apply before the rows that reference it: a create, a
+   *   revive of the tombstoned row, or nothing when the row is already live (perhaps renamed).
+   *   Undoable through commitEdits; toBatchOp turns them into plain writes.
+   */
+  private async autoPayee(name: string): Promise<{ id?: string; edits: Edit[] }> {
+    const key = normalisePayeeKey(name);
+    if (!key) return { edits: [] };
+    const existing = this.payeeByKey(key);
+    if (existing) return { id: existing.id, edits: [] };
+    const id = autoPayeeId(name);
+    if (this.state.payees.some((p) => p.id === id)) return { id, edits: [] };
+    // Not live, but on disk: a tombstone. applyBatch skips a create over an existing row,
+    // which would leave the new rows pointing at a payee no list shows, so bring it back.
+    const tomb = (await this.repo.rowsOnDisk('payees', [id])).get(id) as Payee | undefined;
+    if (tomb) return { id, edits: [{ table: 'payees', id, revive: { name: name.trim() } as Partial<Row>, prior: { name: tomb.name } as Partial<Row> }] };
+    return { id, edits: [{ table: 'payees', id, create: { name: name.trim(), aliases: [], note: '' } as Omit<Payee, keyof Row> }] };
   }
 
   /**
@@ -611,7 +643,7 @@ export class AppStore {
       const due = candidates.filter((d) => !onDisk.has(d.id));
       if (!due.length) continue;
       if (!payeeId) {
-        const p = this.ensurePayee('Interest');
+        const p = await this.autoPayee('Interest');
         payeeId = p.id;
         ops.push(...p.edits.map(toBatchOp));
       }
@@ -680,12 +712,17 @@ export class AppStore {
     const prices = await this.priceFetcher(coins);
     // The mirror holds living rows only; a day row the owner deleted is still on disk. Read
     // before planning, so the plan below runs from the mirror with no await in between.
-    const ids = this.state.accounts.filter(isPriced).map((a) => priceRowId(a.id, today));
-    const onDisk = await this.repo.rowsOnDisk('transactions', ids);
-    const adjustments = priceAdjustments(this.accountsSnap, this.transactionsSnap, prices, today);
-    // One resolution per payee name: ensurePayee mints a fresh id for an unknown name on
-    // every call, so two holdings naming the same new payee would otherwise create two.
+    const priced = this.state.accounts.filter(isPriced);
+    const onDisk = await this.repo.rowsOnDisk('transactions', priced.map((a) => priceRowId(a.id, today)));
+    // Payees resolve by a name-derived id so two devices write one payee; resolved up front,
+    // once per name, because autoPayee reads the disk and the planning below must not wait.
     const payees = new Map<string, { id?: string; edits: Edit[] }>();
+    for (const acc of priced) {
+      const key = normalisePayeeKey(acc.crypto!.payeeName);
+      if (!payees.has(key)) payees.set(key, await this.autoPayee(acc.crypto!.payeeName));
+    }
+    const adjustments = priceAdjustments(this.accountsSnap, this.transactionsSnap, prices, today);
+    const used = new Set<string>();
     const accounts = new Map(this.state.accounts.map((acc) => [acc.id, acc]));
     const edits: Edit[] = [];
     for (const a of adjustments) {
@@ -696,7 +733,7 @@ export class AppStore {
         continue;
       }
       const key = normalisePayeeKey(payeeName);
-      if (!payees.has(key)) payees.set(key, this.ensurePayee(payeeName));
+      used.add(key);
       const payee = payees.get(key)!;
       const fields: Partial<Transaction> = {
         memo: a.memo, amount: a.amount, payeeId: payee.id,
@@ -712,7 +749,8 @@ export class AppStore {
         ...fields, accountId: a.accountId, date: a.date, cleared: 'cleared', status: 'ok', source: { kind: 'manual', batchId: 'prices' },
       } as Omit<Transaction, keyof Row> });
     }
-    edits.unshift(...[...payees.values()].flatMap((p) => p.edits));
+    // Only payees a written row points at; the rest would be created or revived for nothing.
+    edits.unshift(...[...used].flatMap((k) => payees.get(k)!.edits));
     return { edits, updated: adjustments.length, missing: coins.filter((c) => !prices.has(c)) };
   }
 

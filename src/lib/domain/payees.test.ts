@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { normalisePayeeKey, payeeLastCategories, payeeLastCategory, payeeUsage, suggestPayee } from './payees';
+import { autoPayeeId, normalisePayeeKey, payeeLastCategories, payeeLastCategory, payeeUsage, suggestPayee } from './payees';
 import { seedData } from './seed';
 
 describe('payees', () => {
@@ -7,6 +7,13 @@ describe('payees', () => {
   const accountsById = new Map(s.accounts.map((a) => [a.id, a]));
   test('normalisePayeeKey folds case and whitespace', () => {
     expect(normalisePayeeKey('  SQ *Coffee   Co ')).toBe('sq *coffee co');
+  });
+  test('autoPayeeId is one id per key, distinct across keys, with no spaces or colons', () => {
+    expect(autoPayeeId('Interest')).toBe('pay_auto_interest');
+    expect(autoPayeeId('  BALANCE   adjustment ')).toBe(autoPayeeId('Balance adjustment'));
+    expect(autoPayeeId('Balance adjustment')).not.toBe(autoPayeeId('Balance-adjustment'));
+    expect(autoPayeeId('Balance adjustment')).not.toBe(autoPayeeId('Balance%20adjustment'));
+    expect(autoPayeeId('Gains: crypto')).not.toMatch(/[\s:]/);
   });
   test('payeeLastCategory takes the newest confirmed single-line budget row', () => {
     expect(payeeLastCategory('pay_grocer', s.transactions, accountsById)).toBe('cat_groc');

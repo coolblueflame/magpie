@@ -362,6 +362,68 @@ describe('AppStore', () => {
     expect(client.puts.length).toBe(putsAfter);
   });
 
+  test('sync: two devices that each sweep interest before syncing end with one Interest payee', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 20, 12));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const client = new FakeClient();
+    const device = async () => {
+      const s = await fresh();
+      s.clientFactory = () => client;
+      // Long enough that no write syncs on its own: each device sweeps, then syncs when told.
+      s.syncDebounceMs = 60_000;
+      onTestFinished(() => s.disconnectSync());
+      return s;
+    };
+    const a = await device();
+    await a.loadSeed();
+    const loan = await a.addAccount('Family loan', 'loan', false);
+    await a.addTransaction({ ...emptyDraft(loan.id, '2026-06-01'), outflow: 100000, cleared: 'cleared' }, 'Opening');
+    const terms = { annualRatePct: 12, standardPayment: 10000, generateInterest: false, interestDay: 15 };
+    await a.setLoanTerms(loan.id, terms);
+    await a.connectSync({ owner: 'o', repo: 'magpie-data', token: 'tok' });
+    const b = await device();
+    await b.connectSync({ owner: 'o', repo: 'magpie-data', token: 'tok' });
+    expect(b.state.accounts.some((x) => x.id === loan.id)).toBe(true);
+    expect(b.state.payees.some((p) => p.name === 'Interest')).toBe(false);
+
+    // Both devices turn interest on and sweep before either has seen the other's rows.
+    await a.setLoanTerms(loan.id, { ...terms, generateInterest: true });
+    await b.setLoanTerms(loan.id, { ...terms, generateInterest: true });
+    expect(a.state.payees.filter((p) => p.name === 'Interest')).toHaveLength(1);
+    expect(b.state.payees.filter((p) => p.name === 'Interest')).toHaveLength(1);
+    await a.syncNow();
+    await b.syncNow();
+    await a.syncNow();
+
+    for (const s of [a, b]) {
+      const interest = s.state.payees.filter((p) => p.name === 'Interest');
+      expect(interest).toHaveLength(1);
+      const rows = s.state.transactions.filter((t) => t.accountId === loan.id && t.memo === 'Interest');
+      expect(rows).toHaveLength(3);
+      expect(rows.every((t) => t.payeeId === interest[0]!.id)).toBe(true);
+    }
+  });
+
+  test('the interest sweep brings its tombstoned payee back rather than pointing rows at it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 7, 20, 12));
+    onTestFinished(() => { vi.useRealTimers(); });
+    const s = await fresh();
+    await s.loadSeed();
+    const loan = await s.addAccount('Family loan', 'loan', false);
+    await s.addTransaction({ ...emptyDraft(loan.id, '2026-06-01'), outflow: 100000, cleared: 'cleared' }, 'Opening');
+    await s.setLoanTerms(loan.id, { annualRatePct: 12, standardPayment: 10000, generateInterest: true, interestDay: 15 });
+    const payee = s.state.payees.find((p) => p.name === 'Interest')!;
+    await s.applyEdits([{ table: 'payees', id: payee.id, patch: { deleted: true } }], 'delete payee');
+    expect(s.state.payees.some((p) => p.name === 'Interest')).toBe(false);
+
+    expect(await s.runInterestSweep('2026-09-20')).toBe(1);
+    const september = s.state.transactions.find((t) => t.accountId === loan.id && t.date === '2026-09-15')!;
+    expect(september.payeeId).toBe(payee.id);
+    expect(s.state.payees.find((p) => p.id === payee.id)).toMatchObject({ name: 'Interest' });
+  });
+
   test('sync: a rejected token never saves a config', async () => {
     const s = await fresh();
     s.clientFactory = () => Object.assign(new FakeClient(), { checkAuth: async () => ({ ok: false, error: 'Token rejected' }) });
@@ -459,6 +521,51 @@ describe('AppStore', () => {
       const otherRow = s.state.transactions.find((t) => t.id === `px_${other.id}_${TODAY}`)!;
       expect(s.state.payees.filter((p) => p.name === 'Coin drift').map((p) => p.id)).toEqual([otherRow.payeeId]);
       expect(otherRow.lines[0]!.categoryId).toBeUndefined();
+    });
+
+    test('two devices that each update prices before syncing end with one payee for the price rows', async () => {
+      const client = new FakeClient();
+      const device = async () => {
+        const d = await fresh();
+        d.clientFactory = () => client;
+        d.syncDebounceMs = 60_000;
+        d.priceFetcher = async (ids) => new Map(ids.map((id) => [id, 50000]));
+        onTestFinished(() => d.disconnectSync());
+        return d;
+      };
+      const a = await device();
+      await a.loadSeed();
+      await a.setCrypto('acc_inv', hold(0.5));
+      await a.connectSync({ owner: 'o', repo: 'magpie-data', token: 'tok' });
+      const b = await device();
+      await b.connectSync({ owner: 'o', repo: 'magpie-data', token: 'tok' });
+      expect(b.state.payees.some((p) => p.name === 'The Ether')).toBe(false);
+
+      await a.updatePrices(TODAY);
+      await b.updatePrices(TODAY);
+      await a.syncNow();
+      await b.syncNow();
+      await a.syncNow();
+      for (const d of [a, b]) {
+        const ether = d.state.payees.filter((p) => p.name === 'The Ether');
+        expect(ether).toHaveLength(1);
+        expect(d.state.transactions.find((t) => t.id === `px_acc_inv_${TODAY}`)!.payeeId).toBe(ether[0]!.id);
+      }
+    });
+
+    test('a price payee removed by undo comes back as the same row on the next update', async () => {
+      const { s, dayRows } = await cryptoStore();
+      await s.updatePrices(TODAY);
+      const payeeId = dayRows()[0]!.payeeId!;
+      await undoStack.undo();
+      expect(s.state.payees.some((p) => p.id === payeeId)).toBe(false);
+      await s.updatePrices(TODAY);
+      expect(dayRows()[0]!.payeeId).toBe(payeeId);
+      expect(s.state.payees.find((p) => p.id === payeeId)).toMatchObject({ name: 'The Ether' });
+      await undoStack.undo();
+      expect(s.state.payees.some((p) => p.id === payeeId)).toBe(false);
+      await undoStack.redo();
+      expect(s.state.payees.find((p) => p.id === payeeId)).toMatchObject({ name: 'The Ether' });
     });
 
     test('undo of a revived day row restores what was deleted, and redo revives it again', async () => {
