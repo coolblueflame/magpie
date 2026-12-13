@@ -105,6 +105,44 @@ test('a partner row appears in the person account and in Review', async ({ page,
   await expect(row).toContainText('-$39.00');
 });
 
+test("merging a receipt into a partner row writes the receipt's total and percent back to their row", async ({ page, context }) => {
+  const sheet = await installSheet(context);
+  sheet.type(YEAR, [`${MON} 5, ${YEAR}`, '$0.00', '$60.00', '35', 'Pet Store', 'Pets']);
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('Partner');
+  await page.getByTestId('new-account-kind').selectOption('person');
+  await page.getByTestId('new-account-save').click();
+  await page.goto('./#/settings');
+  await page.getByTestId('sheet-person').selectOption({ label: 'Partner' });
+  await page.getByTestId('sheet-url').fill(SCRIPT_URL);
+  await page.getByTestId('sheet-secret').fill('test-secret');
+  await page.getByTestId('sheet-connect').click();
+  await expect(page.getByTestId('sheet-status')).toContainText('idle');
+
+  // The receipt: a total of 80.00 at 50%, with a memo, a day after the partner's row.
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-account').selectOption({ label: 'Partner' });
+  await page.getByTestId('ed-date').fill(`${YEAR}-${MONTH}-06`);
+  await page.getByTestId('ed-receipt-total').fill('80.00');
+  await page.getByTestId('ed-receipt-percent').fill('50');
+  await page.getByTestId('ed-memo').fill('Food and treats');
+  const nearby = page.getByTestId('ed-nearby').locator('li', { hasText: 'Pet Store' });
+  await nearby.getByRole('button', { name: 'Merge' }).click();
+  await expect(page.getByTestId('qa-skipped')).toContainText('merged');
+
+  // The partner's row now holds the receipt's total and percent; their date and text stay.
+  await expect.poll(() => sheet.tab(YEAR)[1]!.slice(0, 6), { timeout: 10000 }).toEqual([`${MON} 5, ${YEAR}`, '$0.00', '$80.00', '50', 'Pet Store', 'Pets']);
+  // And the merged row keeps what was typed once the sheet settles: the user's share and the memo.
+  await page.getByTestId('nav-accounts').click();
+  await page.getByRole('button', { name: 'Partner', exact: true }).click();
+  const row = page.locator('tr', { hasText: 'Pet Store' });
+  await expect(row).toContainText('-$40.00');
+  await expect(row).toContainText('Food and treats');
+  await expect(page.getByTestId('nav-sheet')).not.toContainText('error');
+});
+
 test("a sheet-side edit shows Changed in the sheet, and Keep Magpie's writes Magpie's back", async ({ page, context }) => {
   const sheet = await connected(page, context);
   await shareGrocer(page, '40');

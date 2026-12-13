@@ -84,6 +84,16 @@ test('a card ending picks the account; a partner card takes a receipt total and 
   await page.getByTestId('ed-outflow').press('Enter');
   await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(1);
   await expect(page.getByTestId('qa-added')).toContainText('-$4.00');
+
+  // The card stays for the rest of the visit, until an account it is not on is picked by hand.
+  await expect(page.getByTestId('ed-card')).toHaveValue('2222');
+  await page.getByTestId('ed-account').selectOption('acc_card');
+  await expect(page.getByTestId('ed-card')).toHaveValue('');
+  // A new visit starts blank.
+  await page.getByTestId('ed-card').fill('1111');
+  await page.getByTestId('nav-accounts').click();
+  await page.getByTestId('nav-add').click();
+  await expect(page.getByTestId('ed-card')).toHaveValue('');
 });
 
 test('quick add keeps account, date and share between receipts, and prefills a known payee category', async ({ page }) => {

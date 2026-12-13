@@ -212,6 +212,21 @@ row creates a `new` person-account transaction (today's `planSheet` rule). A cha
 updates its transaction and sets it back to `new` so the user sees it in Review. A deleted
 row flags its transaction in Review rather than deleting it.
 
+**Merging a receipt (added 2026-12-13, decided with Ben).** In quick add, "Merge" on one of the
+partner's rows puts what the user typed onto it: payee, memo, category or split, and, given the
+receipt's total and the partner's percent, the user's share of that total (a typed amount that
+differs is refused, so the transaction always agrees with what the sheet is sent). The row's
+link then carries `want: { total, percent }`; its year's tab is read whatever the year, and the
+cycle writes the partner's Paid cell and the percent to their row, guarded by the whole row as
+last read. A percent cell that showed a % sign gets the fraction (0.5), because Sheets formats
+it as a percent. Whenever a read shows the merge (that cycle's write, a write whose reply was
+lost, another device's), the read is the new baseline (`seen`) and the merged lines stay; the
+percent compares within half a point, since a cell may show whole percents. If the partner
+changed the row first, their edit wins: `want` is dropped and the row updates as any sheet edit
+does. The merge's undo entry also restores `seen`, so undoing after the write landed brings the
+sheet's numbers back as a sheet edit in Review rather than leaving the two sides apart. This is
+the one write Magpie makes to a row it does not own, and only on that explicit action.
+
 ### 4.8 Screens
 
 - **Settings → Shared sheet**: paste the web app URL and secret, Test (shows script version

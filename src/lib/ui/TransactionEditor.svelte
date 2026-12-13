@@ -9,14 +9,18 @@
   import CategoryPicker from './CategoryPicker.svelte';
   import { focusOnMount } from './focusOnMount';
 
-  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', receiptPercent = $bindable(''), onSkip, onSave, onCancel, onDelete }: {
+  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', card = $bindable(''), receiptPercent = $bindable(''), onSkip, onMerge, onSave, onCancel, onDelete }: {
     draft: TxDraft; txId?: string; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
     /** Show a card-ending field and an account select as the first fields, for an editor not opened from a ledger. */
     chooseAccount?: boolean;
+    /** With chooseAccount, the card ending as typed; kept by the caller between receipts. */
+    card?: string;
     /** With chooseAccount, the person account's share of a receipt they paid, as typed; kept by the caller between receipts. */
     receiptPercent?: string;
     /** With chooseAccount: list the chosen account's rows near this date, each with a button that calls this instead of saving. */
     onSkip?: (tx: Transaction, accountId: string, date: string) => void;
+    /** With onSkip: a second button that puts what was typed onto that row; `receipt` is set when a person paid. */
+    onMerge?: (tx: Transaction, draft: TxDraft, payeeName: string, receipt: { total: number; percent: number } | null) => Promise<void>;
     /** The field that takes the keyboard on mount. */
     focus?: 'date' | 'payee';
     /** shared: undefined = unchanged (keep the stored split as edited), an object = re-derive, null = clear. */
@@ -66,9 +70,10 @@
   function focusWhen(node: HTMLElement, on: boolean) { if (on) focusOnMount(node); }
 
   // A card ending picks the account it is listed on.
-  let card = $state('');
   const cardKnown = $derived(cardAccount(app.state.accounts, card.trim()));
   function onCard() { if (cardKnown) d.accountId = cardKnown.id; }
+  // A card kept from the last receipt must not sit beside an account picked by hand that it is not on.
+  function onAccountPicked() { if (cardKnown && cardKnown.id !== d.accountId) card = ''; }
 
   // A receipt the person paid: the row holds the user's share of its total.
   const paidByPerson = $derived(chooseAccount && accountsById.get(d.accountId)?.kind === 'person');
@@ -86,6 +91,17 @@
     ? alreadyEntered(app.transactionsSnap, accountsById.get(d.accountId)!, d.date, paidByPerson ? -receiptCents : total)
     : []);
   const payeeOf = (t: Transaction) => (t.payeeId ? app.state.payees.find((p) => p.id === t.payeeId)?.name ?? '' : '');
+  /** A split must add up before its lines can go onto another row. */
+  const canMerge = $derived(!d.split || (remainder === 0 && d.lines.length > 0));
+  async function merge(tx: Transaction) {
+    error = '';
+    const p = Number(receiptPercent);
+    const receipt = paidByPerson && receiptCents > 0 && receiptPercent.trim() !== '' && Number.isFinite(p) && p >= 0 && p <= 100
+      ? { total: receiptCents, percent: p } : null;
+    try {
+      await onMerge?.(tx, { ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), receipt);
+    } catch (e) { error = (e as Error).message; }
+  }
 
   // The category last pre-filled from the payee, so a later payee may replace it but never one the person picked.
   let prefilled = $state<string | null>(null);
@@ -145,7 +161,7 @@
       <div class="account">
         <label>Card <input data-testid="ed-card" class="card" inputmode="numeric" maxlength="4" placeholder="Last 4" bind:value={card} oninput={onCard} onkeydown={onKey} /></label>
         <label>Account
-          <select data-testid="ed-account" bind:value={d.accountId} onkeydown={onKey}>
+          <select data-testid="ed-account" bind:value={d.accountId} onchange={onAccountPicked} onkeydown={onKey}>
             {#each openAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
           </select>
         </label>
@@ -234,7 +250,12 @@
             <span class="hint">{n.tx.memo}</span>
             <span class="money">{formatMoney(n.tx.amount)}</span>
             <span class="fits">{n.fits ? 'amount fits' : ''}</span>
-            <button onclick={() => onSkip?.(n.tx, d.accountId, d.date)}>Already entered</button>
+            <span class="row-actions">
+              <button onclick={() => onSkip?.(n.tx, d.accountId, d.date)}>Already entered</button>
+              {#if onMerge}
+                <button disabled={!canMerge} title="Put what you typed here (payee, memo, category or split) onto this row" onclick={() => void merge(n.tx)}>Merge</button>
+              {/if}
+            </span>
           </li>
         {/each}
       </ul>
@@ -265,6 +286,7 @@
   .nearby li { display: grid; grid-template-columns: 100px 1fr 1fr 100px 100px auto; gap: 10px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); }
   .nearby .date { color: var(--dim); font-family: var(--font-mono); }
   .fits { color: var(--teal); font-size: 0.85rem; }
+  .row-actions { display: flex; gap: 6px; }
   .account select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
   label.check { display: flex; align-items: center; gap: 6px; }
   .money { text-align: right; font-family: var(--font-mono); }

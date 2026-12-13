@@ -222,8 +222,8 @@ const yearOf = (date: IsoDate) => date.slice(0, 4);
 const categoryOf = (tx: Transaction) => tx.lines.find((l) => l.categoryId)?.categoryId;
 
 /**
- * Years the next read must cover: the current year, every year a Magpie-owned link lives
- * in, and every year its transaction now falls in (a re-dated row moves tabs). In January
+ * Years the next read must cover: the current year, every year a Magpie-owned link or a
+ * waiting merge lives in, and every year its transaction now falls in (a re-dated row moves tabs). In January
  * last year is read too, so late entries for December still arrive.
  */
 export function yearsToRead(transactions: Transaction[], links: SheetRowLink[], today: IsoDate): string[] {
@@ -231,6 +231,8 @@ export function yearsToRead(transactions: Transaction[], links: SheetRowLink[], 
   if (today.slice(5, 7) === '01') years.add(String(Number(yearOf(today)) - 1));
   const txById = new Map(transactions.map((t) => [t.id, t]));
   for (const l of links) {
+    // A partner's row with a merge waiting is read wherever it lives, so the write does not wait for its year.
+    if (!l.deleted && l.want) years.add(l.year);
     if (l.deleted || l.owner !== 'magpie') continue;
     years.add(l.year);
     const tx = l.transactionId ? txById.get(l.transactionId) : undefined;
@@ -390,6 +392,32 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
     const tx = link.transactionId ? txById.get(link.transactionId) : undefined;
     if (!tx) { edits.push({ table: 'sheetRows', id: link.id, patch: { deleted: true } }); continue; }
     if (!row) { flags.push({ kind: 'partnerRowDeleted', rowId: link.id, transactionId: tx.id }); continue; }
+    if (link.want && tab.cols) {
+      // Whenever the row shows the merge (this cycle's write, a write whose reply was lost, or
+      // another device's), that read is the new baseline and the merged lines stay. The percent
+      // is compared within half a point: a cell showing whole percents, or 100 minus a fraction
+      // read back, does not match exactly.
+      const shows = row.mine + row.theirs === link.want.total && Math.abs(row.percent - link.want.percent) < 0.5;
+      if (shows) {
+        patchLink(link, row.hash === link.seen ? { want: undefined } : { seen: row.hash, want: undefined });
+        continue;
+      }
+      if (link.id in justWritten || row.hash !== link.seen) {
+        // Changed in the sheet before the merge got there (or after it): the sheet wins, as for every sheet edit.
+        patchLink(link, { want: undefined });
+      } else {
+        const content: RowContent = { date: row.date, mine: row.mine, theirs: link.want.total - row.mine, percent: link.want.percent, where: row.where, what: row.what };
+        // Only the partner's Paid cell and the percent change; the whole row must still read as it did.
+        const theirsCol = mineFirst ? tab.cols.paid[1] : tab.cols.paid[0];
+        const pct = mineFirst ? content.percent : 100 - content.percent;
+        // A cell typed as "35%" has percent format, where 50 would show as 5000%: write the fraction.
+        const asFraction = (row.shown[tab.cols.percent] ?? '').trim().endsWith('%');
+        const cells: [number, CellValue][] = [[theirsCol, content.theirs / 100], [tab.cols.percent, asFraction ? pct / 100 : pct]];
+        opsFor(link.year).push({ op: 'upsert', id: link.id, cells: cells.sort((a, b) => a[0] - b[0]), expect: expectOf(row, clearCols(tab.cols)) });
+        upserted[link.id] = cellsHash(content);
+        continue;
+      }
+    }
     if (row.hash === link.seen) continue;
     const amount = -shareSplit(row.mine + row.theirs, row.percent).mine;
     const categoryId = categoryOf(tx);

@@ -314,6 +314,63 @@ describe('planSheetLink: rows the sheet owns', () => {
     expect(edit(p, 'transactions', 't8')).toEqual({ table: 'transactions', id: 't8', patch: { date: '2026-12-06', amount: -5200, lines: [{ amount: -5200, memo: '', categoryId: 'c9' }], status: 'new' } });
     expect(edit(p, 'sheetRows', 'sh_p')).toEqual({ table: 'sheetRows', id: 'sh_p', patch: { seen: hashOf(after) } });
   });
+  describe('a receipt merged into a partner row', () => {
+    const before = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
+    const written = cells('Dec 5, 2026', '$0.00', '$80.00', '50', 'Pet Store', 'Pets', 'sh_p');
+    // What the merge left: the user's share of the new total, split as typed.
+    const merged = tx({ id: 't8', accountId: 'partner', date: '2026-12-05', amount: -4000, status: 'ok', shared: undefined,
+      lines: [{ amount: -3000, memo: '', categoryId: 'c1' }, { amount: -1000, memo: '', categoryId: 'c9' }] });
+    const wanting = (seen: string[], over: Partial<SheetRowLink> = {}): SheetRowLink =>
+      ({ ...st, id: 'sh_p', year: '2026', owner: 'sheet', transactionId: 't8', seen: hashOf(seen), want: { total: 8000, percent: 50 }, ...over });
+
+    test('writes the new total and percent to the row once, only if it still shows what was read', () => {
+      const p = planSheetLink(input({ tabs: [tab('2026', [before])], transactions: [merged], links: [wanting(before)] }));
+      expect(opsFor(p)).toEqual([{ op: 'upsert', id: 'sh_p', cells: [[2, 80], [3, 50]], expect: INPUT_COLS.map((c) => [c, before[c]]) }]);
+      expect(p.upserted).toEqual({ sh_p: hashOf(written) });
+      expect(p.edits).toEqual([]);
+    });
+    test('with the user named second, the partner paid the first column and the percent flips', () => {
+      const flipped = cells('Dec 5, 2026', '$60.00', '$0.00', '65', 'Pet Store', 'Pets', 'sh_p');
+      const seen = readTab(tab('2026', [flipped]), false).rows[1]!.hash;
+      const p = planSheetLink(input({ mineFirst: false, tabs: [tab('2026', [flipped])], transactions: [merged], links: [wanting(flipped, { seen, want: { total: 8000, percent: 30 } })] }));
+      expect(opsFor(p)).toEqual([{ op: 'upsert', id: 'sh_p', cells: [[1, 80], [3, 70]], expect: INPUT_COLS.map((c) => [c, flipped[c]]) }]);
+    });
+    test('once written, the row is the new baseline and the merged split stays', () => {
+      const p = planSheetLink(input({ tabs: [tab('2026', [written])], transactions: [merged], links: [wanting(before)], justWritten: { sh_p: hashOf(written) } }));
+      expect(opsFor(p)).toEqual([]);
+      expect(p.edits).toEqual([{ table: 'sheetRows', id: 'sh_p', patch: { seen: hashOf(written), want: undefined } }]);
+    });
+    test('a row the partner changed first keeps their edit: the merge is dropped and the row updates as any sheet edit does', () => {
+      const theirs = cells('Dec 6, 2026', '$0.00', '$70.00', '35', 'Pet Store', 'Pets', 'sh_p');
+      const p = planSheetLink(input({ tabs: [tab('2026', [theirs])], transactions: [merged], links: [wanting(before)] }));
+      expect(opsFor(p)).toEqual([]);
+      expect(edit(p, 'transactions', 't8')).toEqual({ table: 'transactions', id: 't8', patch: { date: '2026-12-06', amount: -4550, lines: [{ amount: -4550, memo: '', categoryId: 'c1' }], status: 'new' } });
+      expect(p.edits.filter((e) => e.table === 'sheetRows')).toEqual([{ table: 'sheetRows', id: 'sh_p', patch: { want: undefined } }, { table: 'sheetRows', id: 'sh_p', patch: { seen: hashOf(theirs) } }]);
+    });
+    test('a merge the sheet already shows, seen without this cycle\'s write (a lost reply, another device), is adopted and the merged lines stay', () => {
+      const p = planSheetLink(input({ tabs: [tab('2026', [written])], transactions: [merged], links: [wanting(before)] }));
+      expect(opsFor(p)).toEqual([]);
+      expect(p.edits).toEqual([{ table: 'sheetRows', id: 'sh_p', patch: { seen: hashOf(written), want: undefined } }]);
+    });
+    test('a fractional percent with the user named second is recognised when it reads back', () => {
+      const flipped = cells('Dec 5, 2026', '$60.00', '$0.00', '65', 'Pet Store', 'Pets', 'sh_p');
+      const back = cells('Dec 5, 2026', '$80.00', '$0.00', '87.9', 'Pet Store', 'Pets', 'sh_p');
+      const read = (c: string[]) => readTab(tab('2026', [c]), false).rows[1]!.hash;
+      const p = planSheetLink(input({ mineFirst: false, tabs: [tab('2026', [back])], transactions: [merged], links: [wanting(flipped, { seen: read(flipped), want: { total: 8000, percent: 12.1 } })] }));
+      expect(p.edits).toEqual([{ table: 'sheetRows', id: 'sh_p', patch: { seen: read(back), want: undefined } }]);
+    });
+    test('a percent cell typed with a % sign is written as a fraction, which the sheet shows as a percent', () => {
+      const typed = cells('Dec 5, 2026', '$0.00', '$60.00', '35%', 'Pet Store', 'Pets', 'sh_p');
+      const p = planSheetLink(input({ tabs: [tab('2026', [typed])], transactions: [merged], links: [wanting(typed)] }));
+      expect(opsFor(p)).toEqual([{ op: 'upsert', id: 'sh_p', cells: [[2, 80], [3, 0.5]], expect: INPUT_COLS.map((c) => [c, typed[c]]) }]);
+      expect(p.upserted).toEqual({ sh_p: hashOf(cells('Dec 5, 2026', '$0.00', '$80.00', '50%', 'Pet Store', 'Pets', 'sh_p')) });
+    });
+    test('a total and percent the row already shows need no write', () => {
+      const p = planSheetLink(input({ tabs: [tab('2026', [before])], transactions: [merged], links: [wanting(before, { want: { total: 6000, percent: 35 } })] }));
+      expect(opsFor(p)).toEqual([]);
+      expect(p.edits).toEqual([{ table: 'sheetRows', id: 'sh_p', patch: { want: undefined } }]);
+    });
+  });
   test('partner row deleted flags', () => {
     const old = tx({ id: 't8', accountId: 'partner', amount: -3900, shared: undefined });
     const p = planSheetLink(input({ transactions: [old], links: [{ ...st, id: 'sh_p', year: '2026', owner: 'sheet', transactionId: 't8', seen: 'h' }] }));
@@ -356,6 +413,14 @@ describe('planSheetLink: housekeeping', () => {
     const created = <T>(table: string) => p1.edits.filter((e) => e.table === table && 'create' in e).map((e) => ({ ...st, id: e.id, ...(e as { create: object }).create }) as T);
     const second = { ...first, transactions: created<Transaction>('transactions'), claims: created<ShareClaim>('claims'), links: created<SheetRowLink>('sheetRows'), payees: [...payees, ...created<Payee>('payees')] };
     expect(planSheetLink(second)).toEqual({ changes: [], edits: [], flags: [], upserted: {} });
+  });
+});
+
+describe('yearsToRead: a merge waiting to be written', () => {
+  test('reads the tab of a partner row with a merge waiting, whatever the year', () => {
+    const link: SheetRowLink = { ...st, id: 'sh_p', year: '2025', owner: 'sheet', transactionId: 't8', seen: 'h', want: { total: 8000, percent: 50 } };
+    expect(yearsToRead([], [link], '2026-02-02')).toEqual(['2025', '2026']);
+    expect(yearsToRead([], [{ ...link, want: undefined }], '2026-02-02')).toEqual(['2026']);
   });
 });
 

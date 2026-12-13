@@ -229,6 +229,12 @@ export interface SheetRowLink extends Row {
   wrote?: string;
   /** Hash of the cells last read, to notice an edit made in the sheet. */
   seen?: string;
+  /**
+   * A partner's row the user merged a receipt into: the total and the partner's percent to write
+   * to it once. Cleared when the sheet shows them, or when the partner changed the row first,
+   * whose edit then wins as any sheet edit does.
+   */
+  want?: { total: Cents; percent: number };
 }
 
 export interface CsvProfile extends Row {

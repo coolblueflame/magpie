@@ -5,7 +5,7 @@ import { seedData } from '../domain/seed';
 import { computeBudget } from '../domain/budget';
 import { accountBalances } from '../domain/ledger';
 import { RTA, type Category, type Transaction } from '../domain/types';
-import { draftFromTransaction, emptyDraft } from '../domain/transactions';
+import { draftFromTransaction, emptyDraft, type TxDraft } from '../domain/transactions';
 import { autoPayeeId } from '../domain/payees';
 import type { RemoteFile, RemoteFileEntry } from '../sync/githubClient';
 import type { SyncClient } from './app.svelte';
@@ -1077,6 +1077,69 @@ describe('AppStore: shared sheet link', () => {
     await s.resolvePartnerDeleted('sh_p', false);
     expect(linkOf(s, 'sh_p')).toBeUndefined();
     expect(s.state.transactions.find((t) => t.id === ptx.id)).toBeDefined();
+  });
+
+  test('mergeReceipt onto a partner row from the sheet takes the share of the new total, the typed split and memo, and marks the row to update, in one undo entry', async () => {
+    const { s, partner } = await sheetStore(false);
+    const ptx = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 3900 }, 'Pet Store');
+    await s.applyEdits([{ table: 'sheetRows', id: 'sh_p', create: { year: '2026', owner: 'sheet', transactionId: ptx.id, seen: 'h' } as Omit<Row, keyof Row> }], 'setup');
+    undoStack.clear();
+    const draft: TxDraft = { ...emptyDraft(partner.id, '2026-12-07'), memo: 'Food and treats', outflow: 4000, split: true, lines: [
+      { target: { type: 'category', categoryId: 'cat_groc' }, amount: -3000, memo: '' },
+      { target: { type: 'category', categoryId: 'cat_util' }, amount: -1000, memo: 'treats' },
+    ] };
+    await s.mergeReceipt(ptx.id, draft, 'Pet Shop', { total: 8000, percent: 50 });
+    const t = s.state.transactions.find((x) => x.id === ptx.id)!;
+    // The date is the sheet's: the partner's row keeps it.
+    expect(t).toMatchObject({ date: '2026-12-05', amount: -4000, memo: 'Food and treats', status: 'ok' });
+    expect(t.lines.map((l) => [l.categoryId, l.amount, l.memo])).toEqual([['cat_groc', -3000, ''], ['cat_util', -1000, 'treats']]);
+    expect(s.state.payees.find((p) => p.id === t.payeeId)!.name).toBe('Pet Shop');
+    expect(linkOf(s, 'sh_p')!.want).toEqual({ total: 8000, percent: 50 });
+    expect(undoStack.entries).toHaveLength(1);
+    await undoStack.undo();
+    expect(s.state.transactions.find((x) => x.id === ptx.id)!.amount).toBe(-3900);
+    expect(linkOf(s, 'sh_p')!.want).toBeUndefined();
+  });
+
+  test('mergeReceipt onto a partner row: the amount is the share of the total, and a different typed amount is refused', async () => {
+    const { s, partner } = await sheetStore(false);
+    const ptx = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 3900 }, 'Pet Store');
+    await s.applyEdits([{ table: 'sheetRows', id: 'sh_p', create: { year: '2026', owner: 'sheet', transactionId: ptx.id, seen: 'h' } as Omit<Row, keyof Row> }], 'setup');
+    const draft = emptyDraft(partner.id, '2026-12-05');
+    await expect(s.mergeReceipt(ptx.id, { ...draft, outflow: 4500 }, '', { total: 8000, percent: 50 }))
+      .rejects.toThrow('Your share of $80.00 at their 50% is -$40.00, but the outflow says -$45.00. Clear the outflow or fix it.');
+    // No amount typed: the share is worked out from the total.
+    await s.mergeReceipt(ptx.id, draft, '', { total: 8000, percent: 25 });
+    expect(s.state.transactions.find((x) => x.id === ptx.id)!.amount).toBe(-6000);
+  });
+
+  test('undoing a merge after the sheet took it puts back what Magpie last read, so the sheet\'s numbers return as a change to review', async () => {
+    const { s, partner } = await sheetStore(false);
+    const ptx = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 3900 }, 'Pet Store');
+    await s.applyEdits([{ table: 'sheetRows', id: 'sh_p', create: { year: '2026', owner: 'sheet', transactionId: ptx.id, seen: 'h' } as Omit<Row, keyof Row> }], 'setup');
+    await s.mergeReceipt(ptx.id, { ...emptyDraft(partner.id, '2026-12-05'), outflow: 4000 }, '', { total: 8000, percent: 50 });
+    const mergeEntry = undoStack.latest!;
+    // What the sheet sync does once the row shows the merge.
+    await s.applyEdits([{ table: 'sheetRows', id: 'sh_p', patch: { seen: 'h2', want: undefined } as Partial<Row> }], 'sheet');
+    await undoStack.undoEntry(mergeEntry.id);
+    expect(linkOf(s, 'sh_p')).toMatchObject({ seen: 'h' });
+    expect(s.state.transactions.find((x) => x.id === ptx.id)!.amount).toBe(-3900);
+  });
+
+  test('mergeReceipt onto any other row keeps its amount and date, fills in what was typed, and refuses a different total', async () => {
+    const { s, card } = await sheetStore(false);
+    const row = await s.addTransaction({ ...emptyDraft(card.id, '2026-03-10'), outflow: 4210 }, 'Grocer');
+    const base = emptyDraft(card.id, '2026-03-11');
+    await expect(s.mergeReceipt(row.id, { ...base, outflow: 5000 }, '', null))
+      .rejects.toThrow('This row is -$42.10 and you entered -$50.00. Make them match, or choose Already entered.');
+    // Nothing but a memo typed: the row keeps its lines.
+    await s.mergeReceipt(row.id, { ...base, memo: 'Week shop' }, '', null);
+    expect(s.state.transactions.find((x) => x.id === row.id)).toMatchObject({ date: '2026-03-10', amount: -4210, memo: 'Week shop' });
+    await s.mergeReceipt(row.id, { ...base, outflow: 4210, target: { type: 'category', categoryId: 'cat_util' } }, '', null);
+    const t = s.state.transactions.find((x) => x.id === row.id)!;
+    expect(t).toMatchObject({ date: '2026-03-10', amount: -4210, memo: 'Week shop', status: 'ok' });
+    expect(t.lines).toEqual([{ amount: -4210, memo: '', categoryId: 'cat_util' }]);
+    expect(s.state.payees.find((p) => p.id === t.payeeId)!.name).toBe('Grocer');
   });
 
   test('unshareTransaction folds the split back into one line on its category, in one undo entry', async () => {

@@ -8,9 +8,10 @@ import type { YnabImport } from '../domain/ynab';
 import { fillPatches, type AssignmentPatch } from '../domain/goals';
 import { movePatches, type MoveEnd } from '../domain/moves';
 import { formatMoney } from '../domain/money';
+import { shareSplit } from '../domain/shares';
 import { autoPayeeId, normalisePayeeKey, payeeLastCategory } from '../domain/payees';
 import { needsCategory } from '../domain/ledger';
-import { emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
+import { draftFromTransaction, emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
 import { dueInterest } from '../domain/loans';
 import { repaymentAlerts, repaymentYears, SHORTFALL_BATCH, type RepaymentAlert } from '../domain/repayment';
 import { lowBalances, type LowBalance } from '../domain/minimum';
@@ -693,6 +694,52 @@ export class AppStore {
     const { fields, edits } = this.resolveDraft(draft, payeeName, shared, existing, sheet.claim);
     edits.push({ table: 'transactions', id, patch: fields as Partial<Row> }, ...sheet.edits);
     await this.commitEdits(edits, 'edit transaction');
+  }
+
+  /**
+   * Fill an existing row in from a receipt typed in quick add, in one undo entry. The row keeps
+   * its date; a typed payee, memo, category or split replace its own. A partner's row from the
+   * sheet, with the receipt's total and their percent, takes the user's share of that total and
+   * is marked so the next sheet sync writes the total and percent to the partner's row. Any
+   * other row keeps its amount, so a typed total must equal it; throws when it does not.
+   */
+  async mergeReceipt(id: string, draft: TxDraft, payeeName: string, receipt: { total: Cents; percent: number } | null): Promise<void> {
+    // Plain copies: a patch built from the live proxies cannot be stored by IndexedDB.
+    const existing = this.transactionsSnap.find((t) => t.id === id && !t.deleted);
+    if (!existing) throw new Error('That row is gone.');
+    const link = $state.snapshot(this.state.sheetRows).find((l) => !l.deleted && l.owner === 'sheet' && !l.claimId && l.transactionId === id);
+    const toSheet = !!link && !!receipt && receipt.total > 0;
+    const typed = draft.inflow - draft.outflow;
+    // On a partner's row the amount is always the user's share of the receipt, so it agrees with what the sheet is sent.
+    const share = toSheet ? -shareSplit(receipt!.total, receipt!.percent).mine : 0;
+    if (toSheet && typed !== 0 && typed !== share) {
+      throw new Error(`Your share of ${formatMoney(receipt!.total)} at their ${receipt!.percent}% is ${formatMoney(share)}, but the outflow says ${formatMoney(typed)}. Clear the outflow or fix it.`);
+    }
+    if (!toSheet && typed !== 0 && typed !== existing.amount) {
+      throw new Error(`This row is ${formatMoney(existing.amount)} and you entered ${formatMoney(typed)}. Make them match, or choose Already entered.`);
+    }
+    const amount = toSheet ? share : existing.amount;
+    const base = draftFromTransaction(existing);
+    const typedLines = draft.split || draft.target.type !== 'none';
+    // A split kept as it was cannot hold a new amount: it falls back to one line on its first category.
+    const first = existing.lines.find((l) => l.categoryId)?.categoryId;
+    const lines: Pick<TxDraft, 'split' | 'target' | 'lines'> = typedLines
+      ? { split: draft.split, target: draft.target, lines: draft.lines }
+      : base.split && amount !== existing.amount
+        ? { split: false, target: first ? { type: 'category', categoryId: first } : { type: 'none' }, lines: [] }
+        : { split: base.split, target: base.target, lines: base.lines };
+    const merged: TxDraft = {
+      ...base, ...lines,
+      memo: draft.memo.trim() ? draft.memo.trim() : base.memo,
+      outflow: amount < 0 ? -amount : 0, inflow: amount > 0 ? amount : 0,
+    };
+    const typedPayee = payeeName.trim() ? payeeName : undefined;
+    const { fields, edits } = this.resolveDraft(merged, typedPayee, undefined, existing);
+    edits.push({ table: 'transactions', id, patch: fields as Partial<Row> });
+    // `seen` rides along unchanged so that undo, after the sheet took the write, puts back the
+    // last read: the sheet's new numbers then come back as a sheet edit to review, not silently kept.
+    if (toSheet) edits.push({ table: 'sheetRows', id: link!.id, patch: { want: { total: receipt!.total, percent: receipt!.percent }, seen: link!.seen } as Partial<Row> });
+    await this.commitEdits(edits, `merge a receipt into ${typedPayee?.trim() || this.state.payees.find((p) => p.id === existing.payeeId)?.name || 'a row'}`);
   }
 
   /** The fields of a draft the claim matcher compares, before any share is applied. */

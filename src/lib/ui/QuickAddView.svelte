@@ -30,11 +30,13 @@
   /** This visit's entries, newest first; undone ones drop out because their rows go. */
   let addedIds = $state<string[]>([]);
   let percent = $state(localStorage.getItem(PERCENT_KEY) ?? '');
-  /** Receipts skipped this visit as already entered, newest first: the rows they matched. */
-  let skippedIds = $state<string[]>([]);
-  const skipped = $derived(skippedIds
-    .map((id) => app.state.transactions.find((t) => t.id === id && !t.deleted))
-    .filter((t) => t !== undefined));
+  /** The card ending stays for this visit only: receipts come in piles by card, and a new visit starts a new pile. */
+  let card = $state('');
+  /** Receipts this visit found already entered, newest first: the rows they matched, and whether what was typed went onto them. */
+  let matched = $state<{ id: string; merged: boolean }[]>([]);
+  const skipped = $derived(matched
+    .map((m) => ({ t: app.state.transactions.find((t) => t.id === m.id && !t.deleted), merged: m.merged }))
+    .filter((m): m is { t: Transaction; merged: boolean } => m.t !== undefined));
 
   /** Carry the batch's account, date and percent to the next receipt. */
   function keep(nextAccount: string, nextDate: string) {
@@ -43,10 +45,19 @@
     localStorage.setItem(ACCOUNT_KEY, accountId);
     if (percent.trim()) localStorage.setItem(PERCENT_KEY, percent.trim());
   }
+  function note(id: string, merged: boolean) { matched = [{ id, merged }, ...matched.filter((m) => m.id !== id)]; }
   function skip(tx: Transaction, nextAccount: string, nextDate: string) {
     keep(nextAccount, nextDate);
-    skippedIds = [tx.id, ...skippedIds.filter((id) => id !== tx.id)];
+    note(tx.id, false);
     entry++;
+  }
+  /** Throws to the editor, which shows why the merge was refused. */
+  async function merge(tx: Transaction, draft: TxDraft, payee: string, receipt: { total: number; percent: number } | null) {
+    await app.mergeReceipt(tx.id, draft, payee, receipt);
+    keep(draft.accountId, draft.date);
+    note(tx.id, true);
+    entry++;
+    undoToast(`Merged into ${payeeName(tx.payeeId) || 'the row'}`);
   }
 
   const added = $derived(addedIds
@@ -79,22 +90,22 @@
   {#if !accountId}
     <p class="dim">Add an account first, on the Accounts screen.</p>
   {:else}
-    <p class="dim small">Enter saves and starts the next one. Account, date and share stay as you left them. A card's last four digits pick its account.</p>
+    <p class="dim small">Enter saves and starts the next one. Account, date, card and share stay as you left them. A card's last four digits pick its account.</p>
     {#key entry}
       <TransactionEditor draft={emptyDraft(accountId, date)} shared={share} chooseAccount focus="payee"
-        bind:receiptPercent={percent} onSkip={skip} onSave={save} onCancel={() => entry++} />
+        bind:card bind:receiptPercent={percent} onSkip={skip} onMerge={merge} onSave={save} onCancel={() => entry++} />
     {/key}
     {#if skipped.length}
-      <h3>Already entered, skipped</h3>
+      <h3>Already entered</h3>
       <ul data-testid="qa-skipped">
-        {#each skipped as t (t.id)}
+        {#each skipped as { t, merged } (t.id)}
           <li>
             <span class="date">{t.date}</span>
             <span>{accountName(t.accountId)}</span>
             <span class="payee">{payeeName(t.payeeId)}</span>
             <span class="dim">{categoryLabel(t)}</span>
             <span class="money">{formatMoney(t.amount)}</span>
-            <span></span>
+            <span class="dim">{merged ? 'merged' : 'skipped'}</span>
           </li>
         {/each}
       </ul>

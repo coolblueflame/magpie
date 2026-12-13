@@ -69,7 +69,8 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   a script bound to the sheet. Decisions live in TypeScript; the script only reads tabs and
   applies writes, and skips any write to a row that changed since Magpie read it. Edits made in
   the sheet are flagged in Review, never overwritten; rows Magpie can't read are flagged, never
-  ignored. The sheet's pre-filled default rows ($0.00, $0.00, a percent) are padding.
+  ignored. Magpie writes to a row the partner typed only when the user merges a receipt into it
+  in quick add (the total and the partner's percent, once); a partner's edit made first wins. The sheet's pre-filled default rows ($0.00, $0.00, a percent) are padding.
 - Investment accounts track a CAD total only; the drift is a transaction with a designated
   payee and a reporting-only category. Loans carry terms; loans without statements get
   generated monthly interest (spec §4.8).
