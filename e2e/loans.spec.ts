@@ -191,6 +191,25 @@ test('a missed repayment year records as added to income, and undo brings the al
   await expect(page.getByTestId('nav-review-count')).toHaveText(String(seeded + 1));
 });
 
+test('an asset account is valued with Set balance and counts toward net worth', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  const worth = Number((await page.getByTestId('net-worth').textContent())!.replace(/[$,]/g, ''));
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('House');
+  await page.getByTestId('new-account-kind').selectOption('asset');
+  await page.getByTestId('new-account-onbudget').uncheck();
+  await page.getByTestId('new-account-save').click();
+  await page.locator('tr', { hasText: 'House' }).click();
+  await page.getByTestId('set-balance').click();
+  await expect(page.getByTestId('sb-payee')).toHaveValue('Balance adjustment');
+  await page.getByTestId('sb-amount').fill('450000');
+  await page.getByTestId('sb-save').click();
+  await expect(page.getByTestId('ledger-working')).toHaveText('$450,000.00');
+  await page.goto('./#/accounts');
+  await expect(page.getByTestId('net-worth')).toHaveText(`$${(worth + 450000).toLocaleString('en-US', { minimumFractionDigits: 2 })}`);
+});
+
 test('set balance on a tracking account writes the difference with a remembered payee', async ({ page }) => {
   await resetWithSeed(page);
   await page.goto('./#/account/acc_inv');

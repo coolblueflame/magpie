@@ -18,10 +18,10 @@
     buildYnabImport, defaultCutoverMonth, inferAccounts, isYnabPlan, isYnabRegister, readYnabPlan, readYnabRegister,
     type InferredAccount, type YnabAccountChoice, type YnabImport, type YnabPlanRow, type YnabRegisterRow,
   } from '../domain/ynab';
-  import type { AccountKind, CsvProfile, Transaction } from '../domain/types';
+  import { ACCOUNT_KINDS, type AccountKind, type CsvProfile, type Transaction } from '../domain/types';
   import { PERSON_HELP } from './help';
 
-  const KINDS: AccountKind[] = ['chequing', 'savings', 'credit', 'cash', 'person', 'loan', 'investment', 'other'];
+  const KINDS = ACCOUNT_KINDS;
 
   // ── statements, CSVs, the sheet ────────────────────────────────────────
   type Entry =

@@ -4,7 +4,7 @@
   import { accountBalances } from '../domain/ledger';
   import { formatMoney } from '../domain/money';
   import { navigate } from './router.svelte';
-  import type { Account, AccountKind } from '../domain/types';
+  import { ACCOUNT_KINDS, type Account, type AccountKind } from '../domain/types';
   import { toast, undoToast } from './toast.svelte';
   import { focusOnMount } from './focusOnMount';
   import RowMenu from './RowMenu.svelte';
@@ -68,7 +68,7 @@
     { label: a.closed ? 'Reopen' : 'Close', testid: `acct-menu-${a.id}-close`, run: () => void toggleClosed(a) },
   ];
 
-  const KINDS: AccountKind[] = ['chequing', 'savings', 'credit', 'cash', 'person', 'loan', 'investment', 'other'];
+  const KINDS = ACCOUNT_KINDS;
   let showClosed = $state(false);
   let adding = $state(false);
   let newName = $state('');

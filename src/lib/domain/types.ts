@@ -16,8 +16,12 @@ export interface Row {
   deleted: boolean;
 }
 
+/** `asset`: something owned and valued by hand (a house, a vehicle, a collection), revalued with Set balance. */
 export type AccountKind =
-  | 'chequing' | 'savings' | 'credit' | 'cash' | 'person' | 'loan' | 'investment' | 'other';
+  | 'chequing' | 'savings' | 'credit' | 'cash' | 'person' | 'loan' | 'investment' | 'asset' | 'other';
+
+/** Every account kind, in the order the kind pickers list them. */
+export const ACCOUNT_KINDS: AccountKind[] = ['chequing', 'savings', 'credit', 'cash', 'person', 'loan', 'investment', 'asset', 'other'];
 
 export interface Account extends Row {
   name: string;

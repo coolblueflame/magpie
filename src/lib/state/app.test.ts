@@ -253,6 +253,19 @@ describe('AppStore', () => {
     expect(s.state.assignments.some((a) => a.month === '2026-08' && a.amount === 100)).toBe(false);
   });
 
+  test('an asset account revalues with a plain adjustment and leaves the investment memory alone', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    await s.setBalance('acc_inv', 60000, 'The Ether', 'cat_save');
+    const house = await s.addAccount('House', 'asset', false);
+    expect(s.adjustmentMemory(house.id)).toEqual({ payeeName: 'Balance adjustment' });
+    const adj = await s.setBalance(house.id, 45000000, 'Balance adjustment');
+    expect(adj).toMatchObject({ accountId: house.id, amount: 45000000, status: 'ok' });
+    expect(adj!.lines[0]!.categoryId).toBeUndefined();
+    expect(s.state.settings.adjustment).toEqual({ payeeName: 'The Ether', categoryId: 'cat_save' });
+    expect(s.adjustmentMemory('acc_inv')).toEqual({ payeeName: 'The Ether', categoryId: 'cat_save' });
+  });
+
   test('retargetAll points single-line rows at one target in one undo entry, skipping splits and the target account', async () => {
     const s = await fresh();
     await s.loadSeed();

@@ -903,12 +903,18 @@ export class AppStore {
 
   /**
    * The payee and category a balance adjustment on this account starts from: the remembered
-   * ones for tracking accounts (investment drift), a plain "Balance adjustment" for a loan,
-   * whose corrections are not income of any kind.
+   * ones for tracking accounts (investment drift), a plain "Balance adjustment" for a loan or
+   * an asset, whose corrections and revaluations are not investment income.
    */
   adjustmentMemory(accountId: string): { payeeName: string; categoryId?: string } {
-    if (this.state.accounts.find((a) => a.id === accountId)?.kind === 'loan') return { payeeName: 'Balance adjustment' };
+    if (this.plainAdjustment(accountId)) return { payeeName: 'Balance adjustment' };
     return this.state.settings.adjustment ?? { payeeName: 'Balance adjustment' };
+  }
+
+  /** A loan or an asset adjusts with a plain row and never touches the investment memory. */
+  private plainAdjustment(accountId: string): boolean {
+    const kind = this.state.accounts.find((a) => a.id === accountId)?.kind;
+    return kind === 'loan' || kind === 'asset';
   }
 
   /**
@@ -965,8 +971,8 @@ export class AppStore {
     if (loan) target = -Math.abs(target);
     const working = accountBalances(this.accountsSnap, this.transactionsSnap).get(accountId)?.working ?? 0;
     const delta = target - working;
-    // The memory serves investment drift; a loan's adjustment must not replace it.
-    if (!loan) await this.updateSettings({ adjustment: { payeeName, ...(categoryId ? { categoryId } : {}) } });
+    // The memory serves investment drift; a loan's or an asset's adjustment must not replace it.
+    if (!this.plainAdjustment(accountId)) await this.updateSettings({ adjustment: { payeeName, ...(categoryId ? { categoryId } : {}) } });
     if (!delta) return null;
     const draft: TxDraft = {
       ...emptyDraft(accountId, todayKey()), cleared: 'cleared',
