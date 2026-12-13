@@ -304,6 +304,26 @@ describe('AppStore', () => {
     expect([...s.state.groups].sort((a, b) => a.sortOrder - b.sortOrder).map((g) => g.id)).toEqual(['grp_bills', 'grp_every']);
   });
 
+  test('accounts move within their own list, past closed ones, in one undo entry', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const sav = (await s.addAccount('Savings', 'savings', true)).id;
+    const old = (await s.addAccount('Old', 'chequing', true)).id;
+    await s.setAccountClosed(old, true);
+    const order = (closedToo = false) => s.state.accounts.filter((a) => a.onBudget && (closedToo || !a.closed)).sort((a, b) => a.sortOrder - b.sortOrder).map((a) => a.id);
+    expect(order()).toEqual(['acc_chq', 'acc_card', sav]);
+    await s.moveAccount(sav, -1);
+    expect(order()).toEqual(['acc_chq', sav, 'acc_card']);
+    await s.moveAccount('acc_chq', -1);         // already first: nothing happens, no entry
+    await s.moveAccount('acc_card', 1);         // last open one: the closed account is no neighbour
+    expect(order(true)).toEqual(['acc_chq', sav, 'acc_card', old]);
+    const invBefore = s.state.accounts.find((a) => a.id === 'acc_inv')!.sortOrder;
+    await s.moveAccount('acc_inv', -1);         // alone in the tracking list: never jumps into budget accounts
+    expect(s.state.accounts.find((a) => a.id === 'acc_inv')!.sortOrder).toBe(invBefore);
+    expect(await undoStack.undo()).toBe('move Savings');
+    expect(order()).toEqual(['acc_chq', 'acc_card', sav]);
+  });
+
   test('mergePayees repoints transactions, keeps aliases, and undoes as one', async () => {
     const s = await fresh();
     await s.loadSeed();

@@ -66,6 +66,21 @@ test('accounts and the card ledger: far transfer row, add, split, cleared, delet
   await expect(page.getByTestId('ledger-working')).toHaveText('-$813.00');
 });
 
+test('accounts move up and down within their list, with undo', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  const budgetRows = () => page.locator('table').first().locator('tbody tr').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-testid')));
+  expect(await budgetRows()).toEqual(['acct-acc_chq', 'acct-acc_card']);
+  await page.getByTestId('acct-menu-acc_card').locator('summary').click();
+  await page.getByTestId('acct-menu-acc_card-up').click();
+  await expect.poll(budgetRows).toEqual(['acct-acc_card', 'acct-acc_chq']);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(budgetRows).toEqual(['acct-acc_chq', 'acct-acc_card']);
+  await page.getByTestId('acct-menu-acc_chq').locator('summary').click();
+  await page.getByTestId('acct-menu-acc_chq-down').click();
+  await expect.poll(budgetRows).toEqual(['acct-acc_card', 'acct-acc_chq']);
+});
+
 test('rename and close an account; Import from a ledger preselects that account', async ({ page }) => {
   await resetWithSeed(page);
   await page.goto('./#/accounts');

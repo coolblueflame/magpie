@@ -63,6 +63,8 @@
   const items = (a: Account) => [
     { label: 'Rename', testid: `acct-menu-${a.id}-rename`, run: () => { renaming = a.id; renameDraft = a.name; } },
     { label: 'Change kind', testid: `acct-menu-${a.id}-kind`, run: () => startKind(a) },
+    { label: 'Move up', testid: `acct-menu-${a.id}-up`, run: () => void app.moveAccount(a.id, -1) },
+    { label: 'Move down', testid: `acct-menu-${a.id}-down`, run: () => void app.moveAccount(a.id, 1) },
     { label: a.closed ? 'Reopen' : 'Close', testid: `acct-menu-${a.id}-close`, run: () => void toggleClosed(a) },
   ];
 

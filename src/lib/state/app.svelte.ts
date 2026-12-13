@@ -502,6 +502,18 @@ export class AppStore {
     return this.reorder('groups', this.state.groups, id, direction, `move ${this.group(id).name}`);
   }
 
+  /**
+   * Swap an account with its neighbour in its own list (budget or tracking); one undo entry.
+   * An open account steps past closed ones, which the list hides by default, so every click
+   * visibly moves it; a closed account moves among all accounts of its list.
+   */
+  moveAccount(id: string, direction: -1 | 1): Promise<void> {
+    const a = this.state.accounts.find((x) => x.id === id);
+    if (!a) return Promise.resolve();
+    const siblings = this.state.accounts.filter((x) => x.onBudget === a.onBudget && (a.closed || !x.closed));
+    return this.reorder('accounts', siblings, id, direction, `move ${a.name}`);
+  }
+
   addAccount(name: string, kind: AccountKind, onBudget: boolean): Promise<Account> {
     const sortOrder = Math.max(-1, ...this.state.accounts.map((a) => a.sortOrder)) + 1;
     return this.createRow<Account>('accounts', { name: name.trim(), kind, onBudget: kind === 'person' ? true : onBudget, closed: false, sortOrder, note: '' }, `add account ${name.trim()}`);
