@@ -61,10 +61,11 @@ private GitHub repository you own.
 
 ## Privacy, plainly
 
-Everything stays on your machine unless you connect sync. With sync on, the only network
-destination is api.github.com; GitHub can read a private repository; git history keeps
+Everything stays on your machine unless you connect sync. Sync talks only to
+api.github.com; GitHub can read a private repository; git history keeps
 everything ever synced, including deleted rows; the token is stored unencrypted on the
-device and never synced or exported. Keep the data repository private.
+device and never synced or exported. Keep the data repository private. Once an account
+holds a coin, price updates ask api.coingecko.com for CAD prices, sending coin ids only.
 
 ## Run it
 

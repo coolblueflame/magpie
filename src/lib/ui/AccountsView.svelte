@@ -9,6 +9,32 @@
   import { focusOnMount } from './focusOnMount';
   import RowMenu from './RowMenu.svelte';
   import { PERSON_HELP } from './help';
+  import { undoStack } from '../state/undo.svelte';
+  import { coinLabel, formatUnits, isPriced } from '../domain/crypto';
+
+  // Crypto prices (design 2026-12-12): the button shows once any open tracking account holds a coin.
+  const hasCrypto = $derived(app.state.accounts.some(isPriced));
+  let pricing = $state(false);
+  let priceError = $state('');
+  /** The outcome of an update that wrote nothing; a toast would offer an Undo with nothing behind it. */
+  let priceNote = $state('');
+  async function updatePrices() {
+    pricing = true;
+    priceError = '';
+    priceNote = '';
+    const before = undoStack.latest;
+    try {
+      const { updated, missing } = await app.updatePrices();
+      const msg = `Priced ${updated} account${updated === 1 ? '' : 's'}.${missing.length ? ` No price for ${missing.join(', ')}.` : ''}`;
+      // Balances already at units × price write nothing, so there may be nothing to undo.
+      if (undoStack.latest !== before) undoToast(msg);
+      else priceNote = `${msg} Nothing changed.`;
+    } catch (e) {
+      priceError = (e as Error).message;
+    } finally {
+      pricing = false;
+    }
+  }
 
   let renaming = $state<string | null>(null);
   let renameDraft = $state('');
@@ -77,6 +103,12 @@
       <button data-testid="add-account" onclick={() => (adding = true)}>Add account</button>
     {/if}
     <span class="spacer"></span>
+    {#if hasCrypto}
+      <button data-testid="update-prices" disabled={pricing} onclick={() => void updatePrices()}>{pricing ? 'Updating…' : 'Update prices'}</button>
+      <a class="dim small" data-testid="coingecko-credit" href="https://www.coingecko.com" target="_blank" rel="noopener noreferrer">Prices from CoinGecko</a>
+      {#if priceError}<span class="warn" data-testid="price-error">{priceError}</span>{/if}
+      {#if priceNote}<span class="dim small" data-testid="price-note">{priceNote}</span>{/if}
+    {/if}
     <span class="dim">Net worth</span> <span class={`money big ${tone(total(app.state.accounts))}`} data-testid="net-worth">{formatMoney(total(app.state.accounts))}</span>
   </header>
   {#each [{ key: 'budget', title: 'Budget accounts', on: true }, { key: 'tracking', title: 'Tracking accounts', on: false }] as sec (sec.key)}
@@ -106,7 +138,7 @@
                   {#if (onBudgetDraft || kindDraft === 'person') !== a.onBudget}<span class="warn">Moves this balance {a.onBudget ? 'out of' : 'into'} Ready to Assign.</span>{/if}
                   {#if kindDraft === 'person'}<span class="small">{PERSON_HELP}</span>{/if}
                 </span>
-              {:else}{a.kind}{/if}
+              {:else}{a.kind}{#if a.crypto} <span class="dim" data-testid={`acct-crypto-${a.id}`}>· {formatUnits(a.crypto.units)} {coinLabel(a.crypto.coinId)}</span>{/if}{/if}
             </td>
             <td class={`money ${tone(b?.working ?? 0)}`} data-testid={`acct-working-${a.id}`}>{formatMoney(b?.working ?? 0)}</td>
             <td class={`money ${tone(b?.cleared ?? 0)}`} data-testid={`acct-cleared-${a.id}`}>{formatMoney(b?.cleared ?? 0)}</td>

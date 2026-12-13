@@ -3,6 +3,7 @@ import { AppStore } from './app.svelte';
 import { undoStack } from './undo.svelte';
 import { seedData } from '../domain/seed';
 import { computeBudget } from '../domain/budget';
+import { accountBalances } from '../domain/ledger';
 import { RTA, type Category } from '../domain/types';
 import { draftFromTransaction, emptyDraft } from '../domain/transactions';
 import type { RemoteFile, RemoteFileEntry } from '../sync/githubClient';
@@ -377,5 +378,194 @@ describe('AppStore', () => {
     expect(find()!.amount).toBe(5000);
     await undoStack.undo();
     expect(find()).toBeUndefined();
+  });
+
+  describe('crypto prices', () => {
+    const TODAY = '2026-12-12';
+    /** A seeded store whose Brokerage holds 0.5 bitcoin, with a fetcher that serves `price.cad` and counts calls. */
+    async function cryptoStore() {
+      const s = await fresh();
+      await s.loadSeed();
+      const price = { cad: 50000, calls: 0, fail: false };
+      s.priceFetcher = async (ids) => {
+        price.calls++;
+        if (price.fail) throw new Error('Could not reach CoinGecko.');
+        return new Map(ids.filter((id) => id === 'bitcoin').map((id) => [id, price.cad]));
+      };
+      await s.updateSettings({ adjustment: { payeeName: 'The Ether', categoryId: 'cat_save' } });
+      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 0.5 });
+      undoStack.clear();
+      const balance = () => accountBalances(s.accountsSnap, s.transactionsSnap).get('acc_inv')!.working;
+      const dayRows = () => s.state.transactions.filter((t) => t.id.startsWith('px_acc_inv_'));
+      return { s, price, balance, dayRows };
+    }
+
+    test('setCrypto stores the holding and undoes', async () => {
+      const { s } = await cryptoStore();
+      expect(s.state.accounts.find((a) => a.id === 'acc_inv')!.crypto).toEqual({ coinId: 'bitcoin', units: 0.5 });
+      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 0.75 });
+      await undoStack.undo();
+      expect(s.state.accounts.find((a) => a.id === 'acc_inv')!.crypto!.units).toBe(0.5);
+    });
+
+    test('a second update the same day replaces the day row; undo walks back one update at a time', async () => {
+      const { s, price, balance, dayRows } = await cryptoStore();
+      expect(await s.updatePrices(TODAY)).toEqual({ updated: 1, missing: [] });
+      expect(balance()).toBe(2500000);
+      const [row] = dayRows();
+      expect(row).toMatchObject({ id: 'px_acc_inv_2026-12-12', date: TODAY, memo: '0.5 BTC @ $50,000.00', cleared: 'cleared', status: 'ok' });
+      expect(row!.lines).toEqual([{ amount: row!.amount, memo: '', categoryId: 'cat_save' }]);
+      expect(s.state.payees.find((p) => p.id === row!.payeeId)!.name).toBe('The Ether');
+
+      price.cad = 60000;
+      await s.updatePrices(TODAY);
+      expect(dayRows()).toHaveLength(1);
+      expect(balance()).toBe(3000000);
+      expect(dayRows()[0]!.memo).toBe('0.5 BTC @ $60,000.00');
+
+      await undoStack.undo();
+      expect(balance()).toBe(2500000);
+      await undoStack.undo();
+      expect(dayRows()).toHaveLength(0);
+    });
+
+    test('a deleted day row comes back on the next update; a sale to zero empties the account', async () => {
+      const { s, balance, dayRows } = await cryptoStore();
+      await s.updatePrices(TODAY);
+      await s.deleteTransaction(dayRows()[0]!.id);
+      expect(dayRows()).toHaveLength(0);
+      await s.updatePrices(TODAY);
+      expect(dayRows()).toHaveLength(1);
+      expect(balance()).toBe(2500000);
+
+      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 0 });
+      await s.updatePrices(TODAY);
+      expect(balance()).toBe(0);
+    });
+
+    test('undo of a revived day row restores what was deleted, and redo revives it again', async () => {
+      const { s, price, balance, dayRows } = await cryptoStore();
+      await s.updatePrices(TODAY);                 // $50k row
+      const start = balance();
+      await s.deleteTransaction(dayRows()[0]!.id);
+      price.cad = 60000;
+      await s.updatePrices(TODAY);                 // revives the row at $60k
+      expect(balance()).toBe(3000000);
+      await undoStack.undo();                      // the revival
+      expect(dayRows()).toHaveLength(0);
+      await undoStack.undo();                      // the delete: the $50k row as it was
+      expect(dayRows()[0]!.memo).toBe('0.5 BTC @ $50,000.00');
+      expect(balance()).toBe(start);
+      await undoStack.redo();
+      await undoStack.redo();
+      expect(dayRows()[0]!.memo).toBe('0.5 BTC @ $60,000.00');
+      expect(balance()).toBe(3000000);
+    });
+
+    test('undo of a day row removed for being $0 brings it back', async () => {
+      const { s, balance, dayRows } = await cryptoStore();
+      const start = balance();
+      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 1 });
+      await s.updatePrices(TODAY);
+      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: start / 100 / 50000 });
+      await s.updatePrices(TODAY);
+      expect(dayRows()).toHaveLength(0);
+      await undoStack.undo();
+      expect(dayRows()).toHaveLength(1);
+      expect(balance()).toBe(5000000);
+    });
+
+    test('a button press while the daily refresh is in flight waits for it instead of planning against stale rows', async () => {
+      const { s, price, balance, dayRows } = await cryptoStore();
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const real = s.priceFetcher;
+      s.priceFetcher = async (ids) => { await gate; return real(ids); };
+      const daily = s.refreshPricesDaily(TODAY);
+      const button = s.updatePrices(TODAY);
+      release();
+      await Promise.all([daily, button]);
+      expect(dayRows()).toHaveLength(1);
+      expect(balance()).toBe(2500000);
+      expect(price.calls).toBe(2);
+      // Only the button's run is undoable, and undoing it leaves the refresh's row alone.
+      await undoStack.undo();
+      expect(dayRows()).toHaveLength(1);
+      expect(undoStack.latest).toBeNull();
+    });
+
+    test('a loan or on-budget account holding a coin is never priced', async () => {
+      const { s, price, dayRows } = await cryptoStore();
+      await s.setAccountKind('acc_inv', 'loan', false);
+      expect(await s.updatePrices(TODAY)).toEqual({ updated: 0, missing: [] });
+      await s.setAccountKind('acc_inv', 'investment', true);
+      await s.updatePrices(TODAY);
+      expect(dayRows()).toHaveLength(0);
+      expect(price.calls).toBe(0);
+    });
+
+    test('a day row that would be $0 is never created, and an existing one is removed', async () => {
+      const { s, balance, dayRows } = await cryptoStore();
+      const start = balance();
+      // Units × price equal to the balance already: nothing to write.
+      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: start / 100 / 50000 });
+      await s.updatePrices(TODAY);
+      expect(dayRows()).toHaveLength(0);
+      // A row written earlier today goes away once the balance needs no adjustment.
+      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 1 });
+      await s.updatePrices(TODAY);
+      expect(dayRows()).toHaveLength(1);
+      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: start / 100 / 50000 });
+      await s.updatePrices(TODAY);
+      expect(dayRows()).toHaveLength(0);
+      expect(balance()).toBe(start);
+    });
+
+    test('an unknown coin is reported and the others still update', async () => {
+      const { s, balance } = await cryptoStore();
+      const other = await s.addAccount('Odd coin', 'investment', false);
+      await s.setCrypto(other.id, { coinId: 'not-a-coin', units: 3 });
+      expect(await s.updatePrices(TODAY)).toEqual({ updated: 1, missing: ['not-a-coin'] });
+      expect(balance()).toBe(2500000);
+    });
+
+    test('a failed fetch on the button throws and writes nothing', async () => {
+      const { s, price, dayRows } = await cryptoStore();
+      price.fail = true;
+      await expect(s.updatePrices(TODAY)).rejects.toThrow('Could not reach CoinGecko.');
+      expect(dayRows()).toHaveLength(0);
+      expect(undoStack.latest).toBeNull();
+    });
+
+    test('the daily refresh runs once a day, silently, and leaves no undo entry', async () => {
+      const { s, price, balance, dayRows } = await cryptoStore();
+      price.fail = true;
+      await s.refreshPricesDaily(TODAY);
+      expect(price.calls).toBe(1);
+      expect(dayRows()).toHaveLength(0);
+      price.fail = false;
+      await s.refreshPricesDaily(TODAY);   // a failure does not mark the day done
+      expect(price.calls).toBe(2);
+      expect(balance()).toBe(2500000);
+      expect(undoStack.latest).toBeNull();
+      await s.refreshPricesDaily(TODAY);   // done for today
+      expect(price.calls).toBe(2);
+      await s.refreshPricesDaily('2026-12-13');
+      expect(price.calls).toBe(3);
+      expect(s.state.transactions.filter((t) => t.id.startsWith('px_acc_inv_'))).toHaveLength(1);   // the 13th's price matched; no row
+    });
+
+    test('a button update counts as the day\'s refresh; no crypto account means no request', async () => {
+      const { s, price } = await cryptoStore();
+      await s.updatePrices(TODAY);
+      await s.refreshPricesDaily(TODAY);
+      expect(price.calls).toBe(1);
+      const bare = await fresh();
+      await bare.loadSeed();
+      let called = false;
+      bare.priceFetcher = async () => { called = true; return new Map(); };
+      await bare.refreshPricesDaily(TODAY);
+      expect(called).toBe(false);
+    });
   });
 });

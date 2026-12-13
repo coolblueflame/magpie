@@ -13,6 +13,12 @@ This file records where the project stands and what is left, so work can resume 
   - honest before-cutover counts for the shared sheet
   - search across every account, landing on the matching ledger row
 
+## Crypto prices (2026-12-12)
+
+- A tracking account can hold an amount of one coin. Set it from the ledger header with "Hold a coin".
+- "Update prices" on Accounts fetches CAD prices from CoinGecko's keyless API and writes one adjustment row per account per day. The app also refreshes once a day per device on opening.
+- Design: `docs/superpowers/specs/2026-12-12-crypto-prices-design.md`. The fallback, typing one price per coin, is not built. It becomes the plan if CoinGecko drops its keyless tier.
+
 ## Picking it up on another machine
 
 1. Clone the repo and run `npm ci`. Read `CLAUDE.md` and the spec before changing anything.

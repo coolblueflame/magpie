@@ -12,12 +12,14 @@ import { normalisePayeeKey } from '../domain/payees';
 import { needsCategory } from '../domain/ledger';
 import { emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
 import { dueInterest } from '../domain/loans';
+import { isPriced, priceAdjustments, priceRowId } from '../domain/crypto';
+import { fetchCadPrices } from '../prices/coingecko';
 import { accountBalances } from '../domain/ledger';
 import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
 import { nanoid } from 'nanoid';
 import { monthKeyOf } from '../domain/month';
-import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CsvProfile, LoanTerms, MonthKey, Payee, Row, Settings, ShareClaim, Transaction } from '../domain/types';
+import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, IsoDate, LoanTerms, MonthKey, Payee, Row, Settings, ShareClaim, Transaction } from '../domain/types';
 import { assignmentId, DEFAULT_SETTINGS } from '../domain/types';
 import { openDb } from '../storage/db';
 import { Repo, type AppState, type BatchOp, type Snapshot, type TableName } from '../storage/repo';
@@ -36,10 +38,24 @@ const TABLES: TableName[] = ['accounts', 'groups', 'categories', 'assignments', 
 /** Shape of the JSON backup file. */
 export type JsonBackup = Snapshot & { schema: 1; exportedAt: string };
 
-/** One step of an undoable batch: patch an existing row, or create a new one under a pre-minted id. */
+/**
+ * One step of an undoable batch: patch a living row, create a new one under a pre-minted id,
+ * or revive a tombstoned row with new fields (a deterministic id whose row was deleted: a
+ * create would be skipped because the id exists on disk). Undo of a create tombstones the
+ * row; undo of a revival tombstones it with `prior` (the tombstone's own values for the
+ * revived keys) restored, so undoing the deletion before it brings back what was deleted.
+ */
 export type Edit =
   | { table: TableName; id: string; patch: Partial<Row> }
-  | { table: TableName; id: string; create: Omit<Row, keyof Row> };
+  | { table: TableName; id: string; create: Omit<Row, keyof Row> }
+  | { table: TableName; id: string; revive: Partial<Row>; prior: Partial<Row> };
+
+/** The edit as a raw write, for the paths that skip the undo stack. */
+function toBatchOp(e: Edit): BatchOp {
+  if ('create' in e) return { table: e.table, id: e.id, create: e.create };
+  if ('revive' in e) return { table: e.table, id: e.id, patch: { ...e.revive, deleted: false } };
+  return { table: e.table, id: e.id, patch: e.patch };
+}
 
 export class AppStore {
   state: AppState = $state({
@@ -151,7 +167,8 @@ export class AppStore {
   /** Pull first so the sweep sees rows another device posted; sweep regardless if the pull fails or there is no engine. */
   async syncThenSweep(): Promise<void> {
     try { await this.syncNow(); } catch { /* the engine reports its own status */ }
-    await this.runInterestSweep();
+    // Independent sweeps: a failing interest sweep must not also stop the price refresh.
+    try { await this.runInterestSweep(); } finally { await this.refreshPricesDaily(); }
   }
 
   private async hydrate(): Promise<void> {
@@ -308,6 +325,7 @@ export class AppStore {
   async commitEdits(edits: Edit[], label: string): Promise<void> {
     const steps = edits.map((e) => {
       if ('create' in e) return { ...e, prior: undefined };
+      if ('revive' in e) return e;
       const current = this.mirrorOf(e.table).find((r) => r.id === e.id);
       if (!current) throw new Error(`no ${e.table} row ${e.id}`);
       const prior = Object.fromEntries(Object.keys(e.patch).map((k) => [k, $state.snapshot((current as unknown as Record<string, unknown>)[k])])) as Partial<Row>;
@@ -317,12 +335,14 @@ export class AppStore {
     // dozens of edits, and a mirror mutation per row would make every derived
     // view recompute dozens of times.
     const run = (ops: BatchOp[]) => this.writeBatch(ops);
-    const apply = (first: boolean) => run(steps.map((s) => ('create' in s
-      ? (first ? { table: s.table, id: s.id, create: s.create } : { table: s.table, id: s.id, patch: { deleted: false } })
-      : { table: s.table, id: s.id, patch: s.patch })));
-    const revert = () => run([...steps].reverse().map((s) => ('create' in s
-      ? { table: s.table, id: s.id, patch: { deleted: true } }
-      : { table: s.table, id: s.id, patch: s.prior! })));
+    const apply = (first: boolean) => run(steps.map((s) => ('create' in s && !first
+      ? { table: s.table, id: s.id, patch: { deleted: false } }
+      : toBatchOp(s))));
+    const revert = () => run([...steps].reverse().map((s) => {
+      if ('create' in s) return { table: s.table, id: s.id, patch: { deleted: true } };
+      if ('revive' in s) return { table: s.table, id: s.id, patch: { ...s.prior, deleted: true } };
+      return { table: s.table, id: s.id, patch: s.prior! };
+    }));
     undoStack.push(label, revert, () => apply(false));
     await apply(true);
   }
@@ -593,7 +613,7 @@ export class AppStore {
       if (!payeeId) {
         const p = this.ensurePayee('Interest');
         payeeId = p.id;
-        ops.push(...p.edits.map((e) => ('create' in e ? { table: e.table, id: e.id, create: e.create } : { table: e.table, id: e.id, patch: e.patch })));
+        ops.push(...p.edits.map(toBatchOp));
       }
       for (const d of due) {
         ops.push({ table: 'transactions', id: d.id, create: {
@@ -618,6 +638,107 @@ export class AppStore {
       target: categoryId ? { type: 'category', categoryId } : { type: 'none' },
     };
     return this.addTransaction(draft, payeeName);
+  }
+
+  // ── crypto prices (design 2026-12-12) ───────────────────────────────────
+
+  /** Test seam: the CAD price source. */
+  priceFetcher: (coinIds: string[]) => Promise<Map<string, number>> = (coinIds) => fetchCadPrices(coinIds);
+
+  /**
+   * Price runs queue behind each other. A run plans its edits from the rows as they stand
+   * after its fetch; overlapping runs would plan against rows the other is about to write,
+   * and a planned create over a row written meanwhile is silently skipped by the repo.
+   */
+  private priceQueue: Promise<unknown> = Promise.resolve();
+  private queuePriceRun<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.priceQueue.then(work);
+    this.priceQueue = run.catch(() => {});
+    return run;
+  }
+
+  /** Set or clear the coin a tracking account holds. Past rows keep their CAD amounts; the next update uses this. */
+  setCrypto(accountId: string, crypto: CryptoHolding | undefined): Promise<void> {
+    const name = this.state.accounts.find((a) => a.id === accountId)?.name ?? 'account';
+    return this.patchRow<Account>('accounts', accountId, { crypto }, crypto ? `holding in ${name}` : `stop pricing ${name}`);
+  }
+
+  /** Distinct coins held by accounts a price update covers. */
+  private heldCoins(): string[] {
+    return [...new Set(this.state.accounts.filter(isPriced).map((a) => a.crypto!.coinId))];
+  }
+
+  /**
+   * Fetch prices and turn each account's day row into an edit: patch a living row, revive a
+   * tombstoned one, create a missing one, and tombstone a living row the balance no longer
+   * needs. Throws the price client's error.
+   */
+  private async priceEdits(today: IsoDate): Promise<{ edits: Edit[]; updated: number; missing: string[] }> {
+    const coins = this.heldCoins();
+    if (!coins.length) return { edits: [], updated: 0, missing: [] };
+    const prices = await this.priceFetcher(coins);
+    // The mirror holds living rows only; a day row the owner deleted is still on disk. Read
+    // before planning, so the plan below runs from the mirror with no await in between.
+    const ids = this.state.accounts.filter(isPriced).map((a) => priceRowId(a.id, today));
+    const onDisk = await this.repo.rowsOnDisk('transactions', ids);
+    const adjustments = priceAdjustments(this.accountsSnap, this.transactionsSnap, prices, today);
+    const { payeeName = 'Balance adjustment', categoryId } = this.state.settings.adjustment ?? {};
+    let payee: { id?: string; edits: Edit[] } | undefined;
+    const edits: Edit[] = [];
+    for (const a of adjustments) {
+      const live = this.state.transactions.some((t) => t.id === a.id);
+      if (!a.amount) {
+        if (live) edits.push({ table: 'transactions', id: a.id, patch: { deleted: true } as Partial<Row> });
+        continue;
+      }
+      payee ??= this.ensurePayee(payeeName);
+      const fields: Partial<Transaction> = {
+        memo: a.memo, amount: a.amount, payeeId: payee.id,
+        lines: [{ amount: a.amount, memo: '', ...(categoryId ? { categoryId } : {}) }],
+      };
+      if (live) edits.push({ table: 'transactions', id: a.id, patch: fields as Partial<Row> });
+      else if (onDisk.has(a.id)) {
+        const tomb = onDisk.get(a.id) as unknown as Record<string, unknown>;
+        const prior = Object.fromEntries(Object.keys(fields).map((k) => [k, tomb[k]])) as Partial<Row>;
+        edits.push({ table: 'transactions', id: a.id, revive: fields as Partial<Row>, prior });
+      }
+      else edits.push({ table: 'transactions', id: a.id, create: {
+        ...fields, accountId: a.accountId, date: a.date, cleared: 'cleared', status: 'ok', source: { kind: 'manual', batchId: 'prices' },
+      } as Omit<Transaction, keyof Row> });
+    }
+    if (payee) edits.unshift(...payee.edits);
+    return { edits, updated: adjustments.length, missing: coins.filter((c) => !prices.has(c)) };
+  }
+
+  /**
+   * The "Update prices" button: every held coin's CAD price, one day row per account, one
+   * undo entry. Counts as this device's refresh for the day.
+   * @returns How many accounts were priced, and coin ids the source had no price for.
+   * @throws The price client's plain-words error; nothing is written then.
+   */
+  updatePrices(today: IsoDate = todayKey()): Promise<{ updated: number; missing: string[] }> {
+    return this.queuePriceRun(async () => {
+      const { edits, updated, missing } = await this.priceEdits(today);
+      if (edits.length) await this.commitEdits(edits, 'update prices');
+      await this.repo.setDevice('pricesLastRun', today);
+      return { updated, missing };
+    });
+  }
+
+  /**
+   * At most one price update a day per device, on boot and on returning to the tab. A
+   * background refresh, not a user action: no undo entry, and a failed fetch stays quiet
+   * and leaves the day unmarked so the next visit tries again.
+   */
+  refreshPricesDaily(today: IsoDate = todayKey()): Promise<void> {
+    return this.queuePriceRun(async () => {
+      if (!this.repo || !this.heldCoins().length) return;
+      if ((await this.repo.getDevice<string>('pricesLastRun')) === today) return;
+      let result: Awaited<ReturnType<AppStore['priceEdits']>>;
+      try { result = await this.priceEdits(today); } catch { return; }
+      if (result.edits.length) await this.writeBatch(result.edits.map(toBatchOp));
+      await this.repo.setDevice('pricesLastRun', today);
+    });
   }
 
   // ── budget management (phase 3a) ────────────────────────────────────────

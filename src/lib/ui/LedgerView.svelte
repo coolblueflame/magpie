@@ -14,6 +14,7 @@
   import CategoryPicker from './CategoryPicker.svelte';
   import { formatCents, parseCents } from '../domain/money';
   import type { LineTarget } from '../domain/transactions';
+  import { coinLabel, formatUnits, KNOWN_COINS, parseUnits } from '../domain/crypto';
 
   // Balance adjustments for tracking accounts without statements (spec §4.8).
   let settingBalance = $state(false);
@@ -36,6 +37,32 @@
     const tx = await app.setBalance(id, cents, sbPayee.trim() || 'Balance adjustment', categoryId);
     settingBalance = false;
     if (tx) undoToast(`Balance set to ${formatMoney(cents)}`);
+  }
+
+  // The coin a tracking account holds; price updates bring its balance to units × price.
+  let editingCrypto = $state(false);
+  let cCoin = $state('');
+  let cUnits = $state('');
+  let cError = $state('');
+  function startCrypto() {
+    cCoin = account?.crypto?.coinId ?? '';
+    cUnits = account?.crypto ? formatUnits(account.crypto.units) : '';
+    cError = '';
+    editingCrypto = true;
+  }
+  async function saveCrypto() {
+    const coinId = cCoin.trim().toLowerCase();
+    if (!/^[a-z0-9-]+$/.test(coinId)) { cError = 'Enter a CoinGecko coin id, such as bitcoin.'; return; }
+    const units = parseUnits(cUnits);
+    if (units === null) { cError = 'Enter the amount held, such as 0.05.'; return; }
+    await app.setCrypto(id, { coinId, units });
+    editingCrypto = false;
+    undoToast(`Holding set to ${formatUnits(units)} ${coinLabel(coinId)}`);
+  }
+  async function removeCrypto() {
+    await app.setCrypto(id, undefined);
+    editingCrypto = false;
+    undoToast('Stopped pricing this account');
   }
 
   /** `focus` is a row to land on (a transaction id, or a far row's `${txId}:${line}` id), typically from search. */
@@ -108,6 +135,12 @@
       {#if !account.onBudget && account.kind !== 'loan'}
         <button data-testid="set-balance" onclick={startSetBalance}>Set balance</button>
       {/if}
+      <!-- A holding stays reachable after the account moves on-budget or becomes a loan, so it can be cleared. -->
+      {#if account.crypto || (!account.onBudget && account.kind !== 'loan')}
+        <button data-testid="crypto-edit" onclick={startCrypto}>
+          {#if account.crypto}<span data-testid="crypto-summary">{formatUnits(account.crypto.units)} {coinLabel(account.crypto.coinId)}</span>{:else}Hold a coin{/if}
+        </button>
+      {/if}
       <button data-testid="import-here" onclick={() => navigate({ name: 'import', accountId: id })}>Import</button>
       <button data-testid="add-tx" class="primary" onclick={() => (editing = 'new')}>Add transaction</button>
     </header>
@@ -120,6 +153,22 @@
         <button data-testid="sb-save" class="primary" onclick={() => void saveBalance()}>Write adjustment</button>
         <button data-testid="sb-cancel" onclick={() => (settingBalance = false)}>Cancel</button>
         {#if sbError}<span class="error">{sbError}</span>{/if}
+      </div>
+    {/if}
+    {#if editingCrypto}
+      <div class="setbal" data-testid="crypto-form">
+        <label>Coin (CoinGecko id) <input data-testid="crypto-coin" list="coin-list" bind:value={cCoin} /></label>
+        <datalist id="coin-list">{#each KNOWN_COINS as c (c.id)}<option value={c.id}>{c.name} ({c.symbol})</option>{/each}</datalist>
+        <label>Amount held <input data-testid="crypto-units" class="money" bind:value={cUnits} onkeydown={(e) => { if (e.key === 'Enter') void saveCrypto(); if (e.key === 'Escape') editingCrypto = false; }} /></label>
+        <button data-testid="crypto-save" class="primary" onclick={() => void saveCrypto()}>Save</button>
+        {#if account.crypto}<button data-testid="crypto-remove" onclick={() => void removeCrypto()}>Stop pricing</button>{/if}
+        <button data-testid="crypto-cancel" onclick={() => (editingCrypto = false)}>Cancel</button>
+        {#if account.onBudget || account.kind === 'loan'}
+          <span class="error" data-testid="crypto-unpriced">Price updates skip on-budget and loan accounts. Make this a tracking account, or stop pricing it.</span>
+        {:else}
+          <span class="dim">Past rows keep their amounts. The next price update (Accounts) uses this.</span>
+        {/if}
+        {#if cError}<span class="error" data-testid="crypto-error">{cError}</span>{/if}
       </div>
     {/if}
     {#if editing === 'new'}

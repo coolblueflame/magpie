@@ -67,6 +67,10 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
 - Investment accounts track a CAD total only; the drift is a transaction with a designated
   payee and a reporting-only category. Loans carry terms; loans without statements get
   generated monthly interest (spec §4.8).
+- A tracking account can hold an amount of one coin; prices come from CoinGecko's keyless
+  API (coin ids only, no key) and write one adjustment row per account per day
+  (`docs/superpowers/specs/2026-12-12-crypto-prices-design.md`). That is the one network
+  destination besides GitHub for sync; prices are not bank sync and need no file.
 - Nothing personal in the public repo: institution names, card products, merchants, the
   partner's name, real amounts and account digits stay in `private/`. Import adapters are
   keyed by format (OFX/QFX; CSV column profiles stored as user data), never by institution.

@@ -233,6 +233,12 @@ export class Repo {
   }
 
   /** Which of the given ids exist on disk, tombstones included. */
+  /** Rows by id as they are on disk, tombstones included; missing ids are absent from the map. */
+  async rowsOnDisk(table: TableName, ids: string[]): Promise<Map<string, Row>> {
+    const rows = await this.table(table).bulkGet(ids);
+    return new Map(rows.filter((r): r is Row => !!r).map((r) => [r.id, r]));
+  }
+
   async existingIds(table: TableName, ids: string[]): Promise<Set<string>> {
     const rows = await this.table(table).bulkGet(ids);
     return new Set(rows.filter((r): r is Row => !!r).map((r) => r.id));

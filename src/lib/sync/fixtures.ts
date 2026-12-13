@@ -7,7 +7,7 @@ export const stamp = { updatedAt: fresh, editedAt: fresh, deleted: false };
 /** One row per table with every optional field populated, so a field the layout forgot shows up as a diff. */
 export function fullSnapshot(): Snapshot {
   return {
-    accounts: [{ ...stamp, id: 'a1', name: 'Chequing', kind: 'chequing', onBudget: true, closed: false, sortOrder: 0, note: 'n', externalRef: 'deadbeef' }],
+    accounts: [{ ...stamp, id: 'a1', name: 'Chequing', kind: 'chequing', onBudget: true, closed: false, sortOrder: 0, note: 'n', externalRef: 'deadbeef', crypto: { coinId: 'bitcoin', units: 0.5 } }],
     groups: [{ ...stamp, id: 'g1', name: 'Everyday', sortOrder: 0, hidden: false }],
     categories: [{ ...stamp, id: 'c1', groupId: 'g1', name: 'Groceries', goal: 60000, sortOrder: 0, hidden: false, note: 'x', carriedIn: 1234 }],
     assignments: [{ ...stamp, id: 'asg_c1_2026-09', categoryId: 'c1', month: '2026-09', amount: 60000 }],

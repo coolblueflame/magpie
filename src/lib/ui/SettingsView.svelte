@@ -76,9 +76,13 @@
     {#if syncError}<p class="error" data-testid="sync-error">{syncError}</p>{/if}
   {/if}
   <p class="dim small" data-testid="sync-privacy">
-    Plain facts: the only network destination is api.github.com. GitHub can read a private repository. Git history keeps
+    Plain facts: sync talks only to api.github.com. GitHub can read a private repository. Git history keeps
     everything ever synced, including deleted rows. The token is stored unencrypted on this device only and is never
     synced or included in a backup. Never make the data repository public.
+  </p>
+  <p class="dim small" data-testid="prices-privacy">
+    Once an account holds a coin, price updates ask api.coingecko.com for CAD prices. The request carries coin ids only
+    (such as bitcoin), with no key, account or amounts.
   </p>
 
   <h3>Data</h3>

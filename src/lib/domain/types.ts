@@ -31,6 +31,15 @@ export interface Account extends Row {
   externalRef?: string;
   /** Terms for a `loan` account (spec §4.8). */
   loan?: LoanTerms;
+  /** A coin this tracking account holds; price updates bring its balance to units × CAD price. */
+  crypto?: CryptoHolding;
+}
+
+export interface CryptoHolding {
+  /** CoinGecko's id for the coin, e.g. `bitcoin`. The only thing sent to the price source. */
+  coinId: string;
+  /** Amount of the coin held, edited by hand after a buy or sell. */
+  units: number;
 }
 
 export interface LoanTerms {
