@@ -117,6 +117,14 @@ describe('Repo', () => {
     void a;
   });
 
+  test('allRows returns tombstones too; loadState does not', async () => {
+    const live = await repo.create<Account>('accounts', draft);
+    const gone = await repo.create<Account>('accounts', { ...draft, name: 'Old' });
+    await repo.patch('accounts', gone.id, { deleted: true });
+    expect((await repo.allRows('accounts')).map((r) => r.id).sort()).toEqual([live.id, gone.id].sort());
+    expect((await repo.loadState()).accounts.map((r) => r.id)).toEqual([live.id]);
+  });
+
   test('device values are separate from snapshots', async () => {
     await repo.setDevice('syncConfig', { owner: 'o', repo: 'r', token: 't' });
     expect(await repo.getDevice('syncConfig')).toEqual({ owner: 'o', repo: 'r', token: 't' });

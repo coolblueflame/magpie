@@ -164,7 +164,9 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
   const txById = new Map(input.transactions.filter((t) => !t.deleted).map((t) => [t.id, t]));
   const claimById = new Map(input.claims.filter((c) => !c.deleted).map((c) => [c.id, c]));
   const links = input.links.filter((l) => !l.deleted);
-  const linkById = new Map(links.map((l) => [l.id, l]));
+  // Tombstoned links still count as known: a row the user dismissed or un-shared must not
+  // come back as a new one, and the store cannot re-create a tombstoned id anyway.
+  const linkById = new Map(input.links.map((l) => [l.id, l]));
 
   // Each read tab, parsed once: rows by ID, its columns, and whether it needs IDs stamped.
   interface Tab { exists: boolean; rows: LinkedSheetRow[]; byId: Map<string, LinkedSheetRow>; cols?: SheetColumns; needsStamp: boolean }
@@ -280,7 +282,15 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
       if (row.carryOver || (row.mine === 0 && row.theirs === 0)) continue;
       const n = (nth.get(row.hash) ?? 0) + 1;
       nth.set(row.hash, n);
-      if (!row.id || linkById.has(row.id) || !afterCutover(row.date)) continue;
+      const known = row.id ? linkById.get(row.id) : undefined;
+      if (known?.deleted && known.owner === 'magpie' && tab.cols) {
+        // Magpie wrote this row and no longer stands behind it (an undone share, an un-share
+        // that synced in before the clear landed): clear it rather than read it as typed.
+        opsFor(year).push({ op: 'delete', id: row.id, clearCols: clearCols(tab.cols) });
+        wrote.add(year);
+        continue;
+      }
+      if (!row.id || known || !afterCutover(row.date)) continue;
       const legacy = `${row.hash}:${n}`;
       if (row.mine !== 0) {
         const old = claimById.get(`claim_${legacy}`);

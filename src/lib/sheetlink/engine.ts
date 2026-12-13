@@ -19,7 +19,7 @@ export type SheetLinkStatus = 'disabled' | 'idle' | 'working' | 'error' | 'offli
 export interface SheetEngineDeps {
   client: SheetClientLike;
   /** Read from the store at cycle time, and again after each write; null when the link is not set up. */
-  input: () => Omit<SheetLinkInput, 'tabs'> | null;
+  input: () => Promise<Omit<SheetLinkInput, 'tabs'> | null> | Omit<SheetLinkInput, 'tabs'> | null;
   /** The store's non-undoable write path. */
   write: (edits: PlanEdit[]) => Promise<void>;
   debounceMs?: number;
@@ -30,6 +30,17 @@ export interface SheetEngineDeps {
 const MAX_APPLY_ROUNDS = 3;
 
 class ScriptError extends Error {}
+
+/** What is wrong with a script response, in words for the user, or null when it can be used. */
+export function scriptProblem(res: ScriptResponse): string | null {
+  if (!res.ok) {
+    return res.error === 'wrong secret'
+      ? "The sheet's script refused the secret. Check it matches the script's SECRET property."
+      : res.error;
+  }
+  if (res.version < SCRIPT_VERSION) return "The sheet's script is out of date. Re-paste it from docs/SHEET-LINK-SETUP.md.";
+  return null;
+}
 
 export class SheetLinkEngine {
   status: SheetLinkStatus = 'idle';
@@ -87,26 +98,22 @@ export class SheetLinkEngine {
   }
 
   private check(res: ScriptResponse): TabState[] {
-    if (!res.ok) {
-      throw new ScriptError(res.error === 'wrong secret'
-        ? "The sheet's script refused the secret. Check it matches the script's SECRET property."
-        : res.error);
-    }
-    if (res.version < SCRIPT_VERSION) {
-      throw new ScriptError("The sheet's script is out of date. Re-paste it from docs/SHEET-LINK-SETUP.md.");
-    }
+    const problem = scriptProblem(res);
+    if (problem || !res.ok) throw new ScriptError(problem ?? '');
     return res.tabs;
   }
 
   private async cycle(): Promise<void> {
     const gone = () => this.disposed;
-    const first = this.deps.input();
+    const first = await this.deps.input();
+    if (gone()) return;
     if (!first) throw new ScriptError('Choose the partner\'s account for the shared sheet in Settings first.');
     const years = yearsToRead(first.transactions, first.links, (this.deps.today ?? todayKey)());
     const tabs = new Map(this.check(await this.deps.client.send({ op: 'read', years })).map((t) => [t.year, t]));
     if (gone()) return;
     for (let round = 0; ; round++) {
-      const input = this.deps.input();
+      const input = await this.deps.input();
+      if (gone()) return;
       if (!input) return;
       const plan = planSheetLink({ ...input, tabs: [...tabs.values()] });
       this.flags = plan.flags;

@@ -285,3 +285,21 @@ describe('yearsToRead', () => {
 });
 
 void (null as unknown as TabState);
+
+describe('planSheetLink: tombstoned links', () => {
+  test('a row whose Magpie link was tombstoned (an undone share) is cleared, not adopted as a typed row', () => {
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [tx({ id: 't1', payeeId: 'p1' })], links: [magpieLink({ deleted: true, pushed: hashOf(desiredRow()) })] }));
+    expect(opsFor(p)).toEqual([{ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS }, { op: 'sort', dateCol: 0 }]);
+    expect(p.edits).toEqual([]);
+  });
+  test('a live Magpie link does not clear its row', () => {
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink({ pushed: hashOf(desiredRow()) })] }));
+    expect(opsFor(p)).toEqual([]);
+  });
+  test('a partner row whose link was tombstoned stays dismissed: no transaction is created again', () => {
+    const row = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
+    const p = planSheetLink(input({ tabs: [tab('2026', [row])], links: [{ ...st, id: 'sh_p', year: '2026', owner: 'sheet', transactionId: 't8', seen: hashOf(row), deleted: true }] }));
+    expect(p.edits).toEqual([]);
+    expect(opsFor(p)).toEqual([]);
+  });
+});

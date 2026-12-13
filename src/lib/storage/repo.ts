@@ -234,6 +234,11 @@ export class Repo {
     });
   }
 
+  /** Every row of one table, tombstones included. */
+  async allRows(table: TableName): Promise<Row[]> {
+    return this.table(table).toArray();
+  }
+
   /** Which of the given ids exist on disk, tombstones included. */
   /** Rows by id as they are on disk, tombstones included; missing ids are absent from the map. */
   async rowsOnDisk(table: TableName, ids: string[]): Promise<Map<string, Row>> {

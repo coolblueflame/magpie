@@ -714,3 +714,176 @@ describe('AppStore', () => {
     });
   });
 });
+
+// ── the shared sheet link (design D§4.2, §4.6) ───────────────────────────────
+import { fakeScript } from '../sheetlink/fakeScript';
+import type { SheetFlag } from '../domain/sheetLink';
+import type { Row, SheetRowLink } from '../domain/types';
+
+describe('AppStore: shared sheet link', () => {
+  beforeEach(() => undoStack.clear());
+
+  /** A card, a partner, the sheet settings, and one unshared $28.99 card row on 2026-12-03. */
+  async function sheetStore(connect = true) {
+    const s = await fresh();
+    const card = await s.addAccount('Card', 'credit', true);
+    const partner = await s.addAccount('Partner', 'person', true);
+    await s.updateSettings({ sheet: { mineFirst: true, personAccountId: partner.id } });
+    const draft = { ...emptyDraft(card.id, '2026-12-03'), outflow: 2899 };
+    const tx = await s.addTransaction(draft, 'Grocer');
+    const script = fakeScript();
+    s.sheetClientFactory = () => script.client;
+    s.sheetDebounceMs = 5;
+    if (connect) await s.connectSheet({ url: 'https://script.example/exec', secret: 's' });
+    undoStack.clear();
+    onTestFinished(() => s.disconnectSheet());
+    return { s, card, partner, tx, draft, script };
+  }
+  /** Share as the editor does: from the stored row, so the payee and lines it already has stay. */
+  const share = (s: AppStore, id: string, _draft: ReturnType<typeof emptyDraft>, partnerId: string, percent = 35) =>
+    s.updateTransaction(id, draftFromTransaction(s.transactionsSnap.find((t) => t.id === id)!), undefined, { accountId: partnerId, percent });
+  const linkOf = (s: AppStore, id: string) => s.state.sheetRows.find((l) => l.id === id);
+
+  test('sharing with the link on creates an mg_ link in the same undo entry, and undo removes both', async () => {
+    const { s, tx, draft, partner } = await sheetStore();
+    await share(s, tx.id, draft, partner.id);
+    expect(linkOf(s, `mg_${tx.id}`)).toMatchObject({ owner: 'magpie', year: '2026', transactionId: tx.id });
+    expect(undoStack.entries).toHaveLength(1);
+    await undoStack.undo();
+    expect(linkOf(s, `mg_${tx.id}`)).toBeUndefined();
+    expect(s.state.transactions.find((t) => t.id === tx.id)!.shared).toBeUndefined();
+  });
+
+  test('re-sharing after an undo brings the same link back', async () => {
+    const { s, tx, draft, partner } = await sheetStore();
+    await share(s, tx.id, draft, partner.id);
+    await undoStack.undo();
+    await share(s, tx.id, draft, partner.id, 50);
+    expect(linkOf(s, `mg_${tx.id}`)).toMatchObject({ owner: 'magpie', transactionId: tx.id });
+  });
+
+  test('sharing with the link off creates no link', async () => {
+    const { s, tx, draft, partner } = await sheetStore(false);
+    await share(s, tx.id, draft, partner.id);
+    expect(s.state.transactions.find((t) => t.id === tx.id)!.shared).toMatchObject({ percent: 35 });
+    expect(s.state.sheetRows).toEqual([]);
+  });
+
+  test('sharing a row that matches an open claim applies the claim and takes its row over instead of adding a row', async () => {
+    const { s, tx, draft, partner } = await sheetStore();
+    await s.applyEdits([
+      { table: 'claims', id: 'claim_sh_a', create: { date: '2026-12-02', total: 2899, paid: 2899, percent: 35, description: 'Grocer', status: 'open' } as Omit<Row, keyof Row> },
+      { table: 'sheetRows', id: 'sh_a', create: { year: '2026', owner: 'sheet', claimId: 'claim_sh_a', seen: 'h1' } as Omit<Row, keyof Row> },
+    ], 'setup');
+    undoStack.clear();
+    await share(s, tx.id, draft, partner.id, 50);
+    expect(s.state.claims.find((c) => c.id === 'claim_sh_a')).toMatchObject({ status: 'applied', transactionId: tx.id });
+    expect(linkOf(s, 'sh_a')).toMatchObject({ owner: 'magpie', transactionId: tx.id, pushed: 'h1' });
+    expect(linkOf(s, `mg_${tx.id}`)).toBeUndefined();
+    // The percent the user chose stands; Magpie writes it over the typed row on the next cycle.
+    expect(s.state.transactions.find((t) => t.id === tx.id)!.shared).toEqual({ accountId: partner.id, percent: 50, total: 2899 });
+    expect(undoStack.entries).toHaveLength(1);
+  });
+
+  test('a cycle writes the share to the sheet and records pushed without an undo entry', async () => {
+    const { s, tx, draft, partner, script } = await sheetStore();
+    await share(s, tx.id, draft, partner.id);
+    await s.sheetSyncNow();
+    expect(script.rows[1]!.slice(0, 6)).toEqual(['Dec 3, 2026', '$28.99', '$0.00', '35', 'Grocer', '']);
+    expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBeTruthy();
+    expect(s.sheetStatus).toBe('idle');
+    expect(undoStack.entries.map((e) => e.label)).toEqual(['edit transaction']);
+  });
+
+  describe('resolving flags', () => {
+    async function flagged(kind: SheetFlag['kind']) {
+      const env = await sheetStore();
+      await share(env.s, env.tx.id, env.draft, env.partner.id);
+      await env.s.applyEdits([{ table: 'sheetRows', id: `mg_${env.tx.id}`, patch: { pushed: 'old' } as Partial<Row> }], 'setup');
+      const sheet = { row: 3, id: `mg_${env.tx.id}`, year: '2026', carryOver: false, date: '2026-12-03', mine: 2899, theirs: 0, percent: 50, where: 'Grocer', what: '', hash: 'sheethash' };
+      env.s.sheetFlags = kind === 'changedInSheet'
+        ? [{ kind, rowId: sheet.id, transactionId: env.tx.id, sheet, magpie: [] }]
+        : [{ kind: 'vanished', rowId: sheet.id, transactionId: env.tx.id }];
+      undoStack.clear();
+      return { ...env, sheet };
+    }
+    test('keepMagpieVersion records the sheet row as pushed, undoably', async () => {
+      const { s, tx } = await flagged('changedInSheet');
+      await s.keepMagpieVersion(`mg_${tx.id}`);
+      expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBe('sheethash');
+      await undoStack.undo();
+      expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBe('old');
+    });
+    test('useSheetPercent takes the sheet percent, re-derives the split, and records pushed in one entry', async () => {
+      const { s, tx, partner } = await flagged('changedInSheet');
+      await s.useSheetPercent(`mg_${tx.id}`);
+      const t = s.state.transactions.find((x) => x.id === tx.id)!;
+      expect(t.shared).toEqual({ accountId: partner.id, percent: 50, total: 2899 });
+      expect(t.lines.find((l) => l.transferAccountId === partner.id)!.amount).toBe(-1450);
+      expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBe('sheethash');
+      expect(undoStack.entries).toHaveLength(1);
+    });
+    test('writeBackVanished clears pushed so the next cycle writes the row again', async () => {
+      const { s, tx } = await flagged('vanished');
+      await s.writeBackVanished(`mg_${tx.id}`);
+      expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBeUndefined();
+    });
+  });
+
+  test('resolvePartnerDeleted tombstones the link, and the transaction when asked, in one entry', async () => {
+    const { s, partner } = await sheetStore();
+    const ptx = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 3900 });
+    await s.applyEdits([{ table: 'sheetRows', id: 'sh_p', create: { year: '2026', owner: 'sheet', transactionId: ptx.id, seen: 'h' } as Omit<Row, keyof Row> }], 'setup');
+    undoStack.clear();
+    await s.resolvePartnerDeleted('sh_p', true);
+    expect(linkOf(s, 'sh_p')).toBeUndefined();
+    expect(s.state.transactions.find((t) => t.id === ptx.id)).toBeUndefined();
+    expect(undoStack.entries).toHaveLength(1);
+    await undoStack.undo();
+    expect(linkOf(s, 'sh_p')).toBeDefined();
+    await s.resolvePartnerDeleted('sh_p', false);
+    expect(linkOf(s, 'sh_p')).toBeUndefined();
+    expect(s.state.transactions.find((t) => t.id === ptx.id)).toBeDefined();
+  });
+
+  test('canEditShare is false for a both-paid sheet row and true otherwise', async () => {
+    const { s, tx, partner } = await sheetStore();
+    expect(s.canEditShare(tx.id)).toBe(true);
+    await s.applyEdits([
+      { table: 'claims', id: 'k2', create: { date: '2026-12-03', total: 5000, paid: 2899, percent: 50, description: 'Grocer', status: 'applied', transactionId: tx.id } as Omit<Row, keyof Row> },
+      { table: 'sheetRows', id: 'sh_b', create: { year: '2026', owner: 'sheet', claimId: 'k2', seen: 'h' } as Omit<Row, keyof Row> },
+      { table: 'transactions', id: tx.id, patch: { shared: { accountId: partner.id, percent: 50, total: 5000 } } as Partial<Row> },
+    ], 'setup');
+    expect(s.canEditShare(tx.id)).toBe(false);
+  });
+
+  test('disconnectSheet clears the device entry and stops the engine', async () => {
+    const { s } = await sheetStore();
+    expect(s.sheetConnected).toBe(true);
+    await s.disconnectSheet();
+    expect(s.sheetStatus).toBe('disabled');
+    expect(s.sheetConnected).toBe(false);
+    const again = new AppStore();
+    await again.init(s.dbName);
+    expect(again.sheetConnected).toBe(false);
+  });
+
+  test('a link saved on this device starts the engine at init', async () => {
+    const { s, script } = await sheetStore();
+    const again = new AppStore();
+    again.sheetClientFactory = () => script.client;
+    await again.init(s.dbName);
+    expect(again.sheetConnected).toBe(true);
+    await again.disconnectSheet();
+  });
+
+  test('connectSheet refuses a wrong secret and saves nothing', async () => {
+    const { s } = await sheetStore(false);
+    s.sheetClientFactory = () => fakeScript({ secret: 'nope' }).client;
+    await expect(s.connectSheet({ url: 'https://script.example/exec', secret: 'x' })).rejects.toThrow(/secret/);
+    expect(s.sheetConnected).toBe(false);
+  });
+});
+
+// Type-only use so the import is not flagged unused when a test above changes.
+export type _SheetRowLink = SheetRowLink;

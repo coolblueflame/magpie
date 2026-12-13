@@ -19,13 +19,17 @@ import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
 import { nanoid } from 'nanoid';
 import { monthKeyOf } from '../domain/month';
-import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, IsoDate, LoanTerms, MonthKey, Payee, Row, Settings, ShareClaim, Transaction } from '../domain/types';
+import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, IsoDate, LoanTerms, MonthKey, Payee, Row, Settings, ShareClaim, SheetRowLink, Transaction } from '../domain/types';
 import { assignmentId, DEFAULT_SETTINGS } from '../domain/types';
 import { openDb } from '../storage/db';
 import { Repo, type AppState, type BatchOp, type Snapshot, type TableName } from '../storage/repo';
 import { undoStack } from './undo.svelte';
 import { SyncEngine, type ClientLike, type FileCache, type SyncStatus } from '../sync/engine';
 import { GithubClient, type SyncConfig } from '../sync/githubClient';
+import { planClaims } from '../domain/sheet';
+import type { SheetFlag, SheetLinkInput } from '../domain/sheetLink';
+import { SheetLinkClient, type SheetClientLike, type SheetLinkConfig } from '../sheetlink/client';
+import { scriptProblem, SheetLinkEngine, type SheetLinkStatus } from '../sheetlink/engine';
 
 /** What connectSync needs from a client; the default is the real GithubClient, tests inject a fake. */
 export type SyncClient = ClientLike & { checkAuth(): Promise<{ ok: boolean; error?: string }> };
@@ -143,9 +147,168 @@ export class AppStore {
     return this.engine?.syncNow() ?? Promise.resolve();
   }
 
-  /** Called at the end of every write path; the engine debounces. */
-  private touched(): void {
+  /** Called at the end of every write path; the engines debounce. The sheet engine's own writes do not wake it again. */
+  private touched(fromSheet = false): void {
     this.engine?.requestSync();
+    if (!fromSheet) this.sheetEngine?.requestSync();
+  }
+
+  // ── the shared sheet link (design D§4.4) ─────────────────────────────────
+  sheetStatus = $state<SheetLinkStatus>('disabled');
+  sheetDetail = $state('');
+  /** What the last cycle left for the user to settle; recomputed every cycle, never stored. */
+  sheetFlags = $state<SheetFlag[]>([]);
+  /** A script address and secret are saved on this device and the engine runs. */
+  sheetConnected = $state(false);
+  lastSheetSyncAt = $state<number | null>(null);
+  /** Test seam: replaces the real script client. */
+  sheetClientFactory: (cfg: SheetLinkConfig) => SheetClientLike = (cfg) => new SheetLinkClient(cfg);
+  /** Test seam: the debounce after a write. */
+  sheetDebounceMs = 4000;
+  private sheetEngine: SheetLinkEngine | null = null;
+
+  /** Everything a cycle plans from; links come from disk so tombstoned ones count (the mirror drops them). */
+  private async sheetInput(repo: Repo): Promise<Omit<SheetLinkInput, 'tabs'> | null> {
+    const cfg = this.state.settings.sheet;
+    if (!cfg) return null;
+    const payees = this.payeesSnap;
+    const categories = this.categoriesSnap;
+    return {
+      mineFirst: cfg.mineFirst, personAccountId: cfg.personAccountId, cutoverMonth: this.state.settings.cutoverMonth,
+      transactions: this.transactionsSnap, claims: this.claimsSnap, links: (await repo.allRows('sheetRows')) as SheetRowLink[],
+      payees, accountsById: this.accountsById(),
+      payeeName: (id) => payees.find((p) => p.id === id)?.name ?? '',
+      categoryName: (id) => categories.find((c) => c.id === id)?.name ?? '',
+      now: Date.now(), ids: () => nanoid(),
+    };
+  }
+
+  private startSheetEngine(cfg: SheetLinkConfig): void {
+    this.sheetEngine?.dispose();
+    // Held like the GitHub engine's repo: after delete-all a cycle in flight must not reach the new database.
+    const repo = this.repo;
+    const engine: SheetLinkEngine = new SheetLinkEngine({
+      client: this.sheetClientFactory(cfg),
+      input: () => this.sheetInput(repo),
+      write: async (edits) => { if (this.sheetEngine === engine && this.repo === repo) await this.writeBatch(edits as BatchOp[], true); },
+      debounceMs: this.sheetDebounceMs,
+    });
+    engine.onStatus = (status, detail, flags) => {
+      this.sheetStatus = status;
+      this.sheetDetail = detail;
+      this.sheetFlags = flags;
+      if (status === 'idle') this.lastSheetSyncAt = Date.now();
+    };
+    this.sheetEngine = engine;
+    this.sheetConnected = true;
+    this.sheetStatus = 'idle';
+  }
+
+  /** Read the sheet once to prove the address and secret, remember them on this device only, and run a first cycle. */
+  async connectSheet(cfg: SheetLinkConfig): Promise<void> {
+    if (!this.state.settings.sheet) throw new Error("Choose the partner's account and which Paid column is yours first.");
+    const problem = scriptProblem(await this.sheetClientFactory(cfg).send({ op: 'read', years: [todayKey().slice(0, 4)] }));
+    if (problem) throw new Error(problem);
+    await this.repo.setDevice('sheetLink', cfg);
+    this.startSheetEngine(cfg);
+    await this.sheetEngine!.syncNow();
+  }
+
+  async disconnectSheet(): Promise<void> {
+    this.sheetEngine?.dispose();
+    this.sheetEngine = null;
+    await this.repo.setDevice('sheetLink', undefined);
+    this.sheetConnected = false;
+    this.sheetStatus = 'disabled';
+    this.sheetDetail = '';
+    this.sheetFlags = [];
+  }
+
+  sheetSyncNow(): Promise<void> {
+    return this.sheetEngine?.syncNow() ?? Promise.resolve();
+  }
+
+  private sheetFlag<K extends SheetFlag['kind']>(rowId: string, kind: K): Extract<SheetFlag, { kind: K }> {
+    const f = this.sheetFlags.find((x) => x.kind === kind && 'rowId' in x && x.rowId === rowId);
+    if (!f) throw new Error('That sheet row no longer needs a decision.');
+    return $state.snapshot(f) as Extract<SheetFlag, { kind: K }>;
+  }
+
+  /** Changed in the sheet → Keep Magpie's: accept the sheet's cells as last written, so the next cycle writes Magpie's over them. */
+  keepMagpieVersion(rowId: string): Promise<void> {
+    const f = this.sheetFlag(rowId, 'changedInSheet');
+    return this.patchRow<SheetRowLink>('sheetRows', rowId, { pushed: f.sheet.hash }, "keep Magpie's version");
+  }
+
+  /** Changed in the sheet → Use the sheet's percent: re-split the transaction at the sheet's percent; one undo entry. */
+  async useSheetPercent(rowId: string): Promise<void> {
+    const f = this.sheetFlag(rowId, 'changedInSheet');
+    const tx = this.transaction(f.transactionId);
+    if (!tx.shared) throw new Error('That transaction is no longer shared.');
+    const total = tx.shared.total ?? -tx.amount;
+    const categoryId = tx.lines.find((l) => !l.transferAccountId)?.categoryId;
+    const lines = sharedLines(tx.amount, total, f.sheet.percent, categoryId, tx.shared.accountId);
+    await this.commitEdits([
+      { table: 'transactions', id: tx.id, patch: { lines, shared: { ...$state.snapshot(tx.shared), percent: f.sheet.percent, total } } as Partial<Row> },
+      { table: 'sheetRows', id: rowId, patch: { pushed: f.sheet.hash } as Partial<Row> },
+    ], "use the sheet's percent");
+  }
+
+  /** Vanished from the sheet → Write it back: forget that it was written, so the next cycle writes it again. */
+  writeBackVanished(rowId: string): Promise<void> {
+    return this.patchRow<SheetRowLink>('sheetRows', rowId, { pushed: undefined }, 'write the row back');
+  }
+
+  /** The partner deleted a row: stop following it, and delete its transaction when asked; one undo entry. */
+  async resolvePartnerDeleted(rowId: string, deleteTransaction: boolean): Promise<void> {
+    const link = this.state.sheetRows.find((l) => l.id === rowId);
+    if (!link) throw new Error('That sheet row is no longer linked.');
+    const edits: Edit[] = [{ table: 'sheetRows', id: rowId, patch: { deleted: true } }];
+    if (deleteTransaction && link.transactionId) edits.push({ table: 'transactions', id: link.transactionId, patch: { deleted: true } });
+    await this.commitEdits(edits, deleteTransaction ? 'delete the partner row' : 'keep the partner row');
+  }
+
+  /** False for a split both people paid toward: the sheet owns its numbers (D§4.2), so the editor shows them read-only. */
+  canEditShare(txId: string): boolean {
+    const claim = this.state.claims.find((c) => c.transactionId === txId && c.status === 'applied');
+    if (!claim || claim.paid === claim.total) return true;
+    return !this.state.sheetRows.some((l) => l.claimId === claim.id && l.owner === 'sheet');
+  }
+
+  /**
+   * The sheet half of a save that shares a transaction with the sheet's partner (D§4.2):
+   * a row the user already typed in the sheet (an open claim) is applied and, when the user
+   * paid it all, taken over; otherwise Magpie starts its own row. Returns the edits to add to
+   * the save's batch and, for a claim, the total the split must cover. Nothing when the link
+   * is off, the share is for someone else, or the transaction is linked already.
+   */
+  private async sheetShareEdits(txId: string, base: Pick<Transaction, 'accountId' | 'date' | 'amount' | 'payeeId' | 'memo'>, payeeName: string, shared: { accountId: string; percent: number } | null | undefined, existing?: Transaction): Promise<{ edits: Edit[]; claim?: ShareClaim }> {
+    const cfg = this.state.settings.sheet;
+    if (!this.sheetEngine || !shared || !cfg || shared.accountId !== cfg.personAccountId) return { edits: [] };
+    if (this.state.sheetRows.some((l) => l.transactionId === txId)) return { edits: [] };
+    // A split already applied from a claim belongs to that claim's row; the planner links it.
+    if (this.state.claims.some((c) => c.transactionId === txId && c.status === 'applied')) return { edits: [] };
+    if (!existing?.shared) {
+      const candidate = { ...base, id: txId, deleted: false, updatedAt: 0, editedAt: 0, cleared: 'uncleared', status: 'ok', source: { kind: 'manual', batchId: 'manual' }, lines: [{ amount: base.amount, memo: '' }] } as Transaction;
+      const open = this.claimsSnap.filter((c) => c.status === 'open');
+      const plan = planClaims(open, [candidate], this.accountsById(), cfg.personAccountId, () => payeeName, this.state.settings.cutoverMonth);
+      const claim = open.find((c) => c.id === plan.applied[0]?.claimId);
+      if (claim) {
+        const edits: Edit[] = [{ table: 'claims', id: claim.id, patch: { status: 'applied', transactionId: txId } as Partial<Row> }];
+        const link = this.state.sheetRows.find((l) => l.claimId === claim.id);
+        // Taken over only when the user paid it all; a both-paid row stays the sheet's (D§4.2).
+        if (link && claim.paid === claim.total) edits.push({ table: 'sheetRows', id: link.id, patch: { owner: 'magpie', transactionId: txId, pushed: link.seen } as Partial<Row> });
+        return { edits, claim };
+      }
+    }
+    const id = `mg_${txId}`;
+    const link = { owner: 'magpie', year: base.date.slice(0, 4), transactionId: txId };
+    // An undone share leaves a tombstone under this id, and a create over a tombstone is skipped.
+    const tomb = (await this.repo.rowsOnDisk('sheetRows', [id])).get(id) as Record<string, unknown> | undefined;
+    if (!tomb) return { edits: [{ table: 'sheetRows', id, create: link as Omit<Row, keyof Row> }] };
+    const revive = { ...link, pushed: undefined, seen: undefined } as Partial<Row>;
+    const prior = Object.fromEntries(Object.keys(revive).map((k) => [k, tomb[k]])) as Partial<Row>;
+    return { edits: [{ table: 'sheetRows', id, revive, prior }] };
   }
 
   /** Hydrate from the database. `seed: false` after a delete-all so the e2e seed flag cannot refill it. */
@@ -160,15 +323,22 @@ export class AppStore {
     void this.requestPersistence();
     const cfg = await this.repo.getDevice<SyncConfig>('syncConfig');
     if (cfg) this.startEngine(cfg);
+    const sheetCfg = await this.repo.getDevice<SheetLinkConfig>('sheetLink');
+    if (sheetCfg) this.startSheetEngine(sheetCfg);
     this.ready = true;
     void this.syncThenSweep();
   }
 
-  /** Pull first so the sweep sees rows another device posted; sweep regardless if the pull fails or there is no engine. */
+  /**
+   * Pull first so the sweep and the sheet see rows another device posted; sweep regardless if
+   * the pull fails or there is no engine, then bring the shared sheet in step.
+   */
   async syncThenSweep(): Promise<void> {
     try { await this.syncNow(); } catch { /* the engine reports its own status */ }
-    // Independent sweeps: a failing interest sweep must not also stop the price refresh.
-    try { await this.runInterestSweep(); } finally { await this.refreshPricesDaily(); }
+    // Independent steps: a failing interest sweep must not stop the price refresh or the sheet.
+    try { await this.runInterestSweep(); } finally {
+      try { await this.refreshPricesDaily(); } finally { await this.sheetSyncNow(); }
+    }
   }
 
   private async hydrate(): Promise<void> {
@@ -232,6 +402,11 @@ export class AppStore {
     this.engine = null;
     this.syncTarget = null;
     this.syncStatus = 'disabled';
+    this.sheetEngine?.dispose();
+    this.sheetEngine = null;
+    this.sheetConnected = false;
+    this.sheetStatus = 'disabled';
+    this.sheetFlags = [];
     await this.repo.deleteDatabase();
     Object.assign(this.state, { accounts: [], groups: [], categories: [], assignments: [], transactions: [], payees: [], claims: [], profiles: [], history: [], sheetRows: [], settings: { ...DEFAULT_SETTINGS }, settingsUpdatedAt: 0 });
     undoStack.clear();
@@ -348,10 +523,10 @@ export class AppStore {
     await apply(true);
   }
 
-  private async writeBatch(ops: BatchOp[]): Promise<void> {
+  private async writeBatch(ops: BatchOp[], fromSheet = false): Promise<void> {
     const written = await this.repo.applyBatch(ops);
     for (const w of written) this.applyToMirror(w.table, w.row);
-    this.touched();
+    this.touched(fromSheet);
   }
 
   /** One undoable patch. Undo restores exactly the keys the patch touched, as they were. */
@@ -430,7 +605,7 @@ export class AppStore {
    * given. A `shared` choice re-derives the lines from the draft's category by
    * the §4.4 rule (the whole amount is what the user paid); `null` clears it.
    */
-  private resolveDraft(draft: TxDraft, payeeName: string | undefined, shared?: { accountId: string; percent: number } | null, existing?: Transaction) {
+  private resolveDraft(draft: TxDraft, payeeName: string | undefined, shared?: { accountId: string; percent: number } | null, existing?: Transaction, claim?: ShareClaim) {
     const payee = payeeName === undefined ? { id: draft.payeeId, edits: [] as Edit[] } : this.ensurePayee(payeeName);
     const accountsById = this.accountsById();
     let fields: ReturnType<typeof fieldsFromDraft> & { shared?: Transaction['shared'] } =
@@ -439,7 +614,9 @@ export class AppStore {
       const categoryId = fields.lines.find((l) => !l.transferAccountId)?.categoryId;
       // A split that came from a sheet claim remembers the total both people paid; a share
       // set by hand covers the whole amount.
-      const total = existing?.shared?.total ?? -fields.amount;
+      const total = claim?.total ?? existing?.shared?.total ?? -fields.amount;
+      // A both-paid claim's percent is the sheet's to set; one the user paid alone takes the percent chosen here.
+      if (claim && claim.paid !== claim.total) shared = { ...shared, percent: claim.percent };
       const lines = sharedLines(fields.amount, total, shared.percent, categoryId, shared.accountId);
       const own = accountsById.get(fields.accountId)!;
       const missing = lines.some((l) => !l.categoryId && needsCategory(l, own, l.transferAccountId ? accountsById.get(l.transferAccountId) : undefined));
@@ -451,18 +628,30 @@ export class AppStore {
   }
 
   async addTransaction(draft: TxDraft, payeeName?: string, shared?: { accountId: string; percent: number } | null): Promise<Transaction> {
-    const { fields, edits } = this.resolveDraft(draft, payeeName, shared);
     const id = nanoid();
-    edits.push({ table: 'transactions', id, create: { ...fields, source: { kind: 'manual', batchId: 'manual' } } });
+    const sheet = await this.sheetShareEdits(id, this.draftBase(draft), this.draftPayeeName(draft, payeeName), shared);
+    const { fields, edits } = this.resolveDraft(draft, payeeName, shared, undefined, sheet.claim);
+    edits.push({ table: 'transactions', id, create: { ...fields, source: { kind: 'manual', batchId: 'manual' } } }, ...sheet.edits);
     await this.commitEdits(edits, 'add transaction');
     return this.transaction(id);
   }
 
   /** `shared` undefined keeps the stored share and the draft's lines as edited; an object re-derives the split; null clears it. */
   async updateTransaction(id: string, draft: TxDraft, payeeName?: string, shared?: { accountId: string; percent: number } | null): Promise<void> {
-    const { fields, edits } = this.resolveDraft(draft, payeeName, shared, this.transaction(id));
-    edits.push({ table: 'transactions', id, patch: fields as Partial<Row> });
+    const existing = this.transaction(id);
+    const sheet = await this.sheetShareEdits(id, this.draftBase(draft), this.draftPayeeName(draft, payeeName), shared, existing);
+    const { fields, edits } = this.resolveDraft(draft, payeeName, shared, existing, sheet.claim);
+    edits.push({ table: 'transactions', id, patch: fields as Partial<Row> }, ...sheet.edits);
     await this.commitEdits(edits, 'edit transaction');
+  }
+
+  /** The fields of a draft the claim matcher compares, before any share is applied. */
+  private draftBase(draft: TxDraft) {
+    return { accountId: draft.accountId, date: draft.date, amount: draft.inflow - draft.outflow, payeeId: draft.payeeId, memo: draft.memo };
+  }
+
+  private draftPayeeName(draft: TxDraft, typed?: string): string {
+    return typed ?? this.state.payees.find((p) => p.id === draft.payeeId)?.name ?? '';
   }
 
   renameAccount(id: string, name: string): Promise<void> {
