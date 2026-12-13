@@ -200,8 +200,9 @@ The partner is a `person` account (imported from its YNAB account; its history s
 was). Rules:
 
 - General rule for a shared row with total `T` (what both paid together), Ben's payment `X`
-  and partner share `p`%: partner share `S = roundHalfAway(T × p / 100)`, Ben's share `T − S`.
-  Ben's bank transaction of `−X` splits into a category line for `−(T − S)` and a transfer
+  and partner share `p`%: Ben's share `M = roundHalfAway(T × (100 − p) / 100)`, partner share
+  `S = T − M`. Ben's share is the rounded one because the sheet's share column rounds it, so a
+  half cent lands on the same side in both. Ben's bank transaction of `−X` splits into a category line for `−(T − S)` and a transfer
   line to the person account for `−(X − (T − S))` (positive when Ben paid less than his
   share). With `X = T` this is the simple case: category `−(T − S)`, transfer `−S`.
 - Partner pays: a transaction in the person account for Ben's share, categorised, no bank

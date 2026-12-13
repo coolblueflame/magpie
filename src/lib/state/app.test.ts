@@ -1126,7 +1126,8 @@ describe('AppStore: shared sheet link', () => {
       await s.useSheetPercent(`mg_${tx.id}`);
       const t = s.state.transactions.find((x) => x.id === tx.id)!;
       expect(t.shared).toEqual({ accountId: partner.id, percent: 50, total: 2899 });
-      expect(t.lines.find((l) => l.transferAccountId === partner.id)!.amount).toBe(-1450);
+      // 2899 at 50%: the user's 1449.5 rounds to 1450, the partner takes the 1449 left.
+      expect(t.lines.find((l) => l.transferAccountId === partner.id)!.amount).toBe(-1449);
       expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBe('sheethash');
       expect(undoStack.entries).toHaveLength(1);
     });

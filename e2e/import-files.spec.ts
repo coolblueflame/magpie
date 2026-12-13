@@ -241,5 +241,6 @@ test('add a person account by hand and share a transaction from the editor', asy
   await expect(page.getByTestId('shared-seed_t13')).toHaveText('· shared 50%');
   await page.goto('./#/');
   await page.getByTestId('rta').waitFor();
-  await expect(page.getByTestId('available-cat_groc')).toHaveText('$668.28');
+  // 123.45 at 50%: the user's 61.725 rounds to 61.73, the share Groceries carries.
+  await expect(page.getByTestId('available-cat_groc')).toHaveText('$668.27');
 });

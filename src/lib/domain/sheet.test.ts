@@ -6,10 +6,13 @@ import type { ShareClaim, Transaction } from './types';
 import { SHEET_HEADER as HEADER } from './sheetFixture';
 
 describe('shares', () => {
-  test('split rounds the partner share half away from zero and sums exactly', () => {
-    expect(shareSplit(10001, 35)).toEqual({ mine: 6501, theirs: 3500 });   // 3500.35 → 3500
-    expect(shareSplit(10005, 35)).toEqual({ mine: 6503, theirs: 3502 });   // 3501.75 → 3502
-    expect(shareSplit(999, 50)).toEqual({ mine: 499, theirs: 500 });        // 499.5 → 500
+  test("split rounds the user's share half away from zero, as the sheet shows it, and sums exactly", () => {
+    expect(shareSplit(10001, 35)).toEqual({ mine: 6501, theirs: 3500 });   // 6500.65 → 6501
+    expect(shareSplit(10005, 35)).toEqual({ mine: 6503, theirs: 3502 });   // 6503.25 → 6503
+    expect(shareSplit(999, 50)).toEqual({ mine: 500, theirs: 499 });        // 499.5 → 500
+    // A half cent goes to the user's share, where the sheet's share column puts it.
+    expect(shareSplit(1010, 35)).toEqual({ mine: 657, theirs: 353 });      // 656.5 → 657
+    expect(shareSplit(-1010, 35)).toEqual({ mine: -657, theirs: -353 });
   });
   test('sharedLines: the simple case, both paid, p = 0, p = 100', () => {
     expect(sharedLines(-10000, 10000, 35, 'c', 'P')).toEqual([{ amount: -6500, memo: '', categoryId: 'c' }, { transferAccountId: 'P', amount: -3500, memo: '' }]);

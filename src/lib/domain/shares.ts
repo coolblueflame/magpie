@@ -1,17 +1,20 @@
 /**
  * Shared expenses with a person account (spec §4.4). One rule covers every
  * case: for a row with total T (what both paid together), the user's own
- * payment X and the partner's share p%, the partner's share is
- * S = roundHalfAway(T × p / 100) and the user's is T − S; the user's bank row
- * (−X) splits into a category line for −(T − S) and a transfer to the person
+ * payment X and the partner's share p%, the user's share is
+ * M = roundHalfAway(T × (100 − p) / 100) and the partner's is T − M; the user's
+ * bank row (−X) splits into a category line for −M and a transfer to the person
  * account for the difference.
  */
 import { roundHalfAway } from './money';
 import type { Cents, Line } from './types';
 
 export function shareSplit(total: Cents, percent: number): { mine: Cents; theirs: Cents } {
-  const theirs = roundHalfAway((total * percent) / 100);
-  return { mine: total - theirs, theirs };
+  // The user's share is the one rounded: the sheet's share column rounds each person's share on
+  // its own, so a half cent shows on the user's side there too, and a share typed from the sheet
+  // matches. The partner gets what is left, so the two always add up to the total.
+  const mine = roundHalfAway((total * (100 - percent)) / 100);
+  return { mine, theirs: total - mine };
 }
 
 /**
