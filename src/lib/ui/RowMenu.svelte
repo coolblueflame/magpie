@@ -1,14 +1,28 @@
-<!-- A small "…" menu. A native <details> so it needs no outside-click plumbing. -->
+<!-- A small "…" menu on a native <details>: a press anywhere outside it, or Escape, closes it. -->
 <script lang="ts">
   let { testid, items }: { testid: string; items: { label: string; testid: string; run: () => void }[] } = $props();
-  let open = $state(false);
+  // The element's own `open` is the only state. A `bind:open` copy follows the `toggle` event,
+  // which the browser fires a task later, so a key pressed right after opening would see it closed.
+  let root: HTMLDetailsElement;
+
+  /** Closes the menu when a press lands outside it; the press still reaches what it hit. */
+  function onWindowPointerDown(e: PointerEvent) {
+    if (root.open && !root.contains(e.target as Node)) root.open = false;
+  }
+
+  /** Escape closes an open menu. */
+  function onWindowKeyDown(e: KeyboardEvent) {
+    if (root.open && e.key === 'Escape') root.open = false;
+  }
 </script>
 
-<details class="menu" bind:open data-testid={testid}>
+<svelte:window onpointerdown={onWindowPointerDown} onkeydown={onWindowKeyDown} />
+
+<details class="menu" bind:this={root} data-testid={testid}>
   <summary aria-label="More">…</summary>
   <div class="items">
     {#each items as it (it.testid)}
-      <button data-testid={it.testid} onclick={() => { open = false; it.run(); }}>{it.label}</button>
+      <button data-testid={it.testid} onclick={() => { root.open = false; it.run(); }}>{it.label}</button>
     {/each}
   </div>
 </details>

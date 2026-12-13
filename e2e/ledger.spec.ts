@@ -81,6 +81,30 @@ test('accounts move up and down within their list, with undo', async ({ page }) 
   await expect.poll(budgetRows).toEqual(['acct-acc_card', 'acct-acc_chq']);
 });
 
+test('a row menu closes on a click outside it, on opening another, and on Escape', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  const cardUp = page.getByTestId('acct-menu-acc_card-up');
+  const chqUp = page.getByTestId('acct-menu-acc_chq-up');
+  await page.getByTestId('acct-menu-acc_card').locator('summary').click();
+  await expect(cardUp).toBeVisible();
+  await page.locator('nav .brand').click();
+  await expect(cardUp).toBeHidden();
+
+  await page.getByTestId('acct-menu-acc_card').locator('summary').click();
+  await expect(cardUp).toBeVisible();
+  await page.getByTestId('acct-menu-acc_chq').locator('summary').click();
+  await expect(chqUp).toBeVisible();
+  await expect(cardUp).toBeHidden();
+
+  await page.keyboard.press('Escape');
+  await expect(chqUp).toBeHidden();
+  // A click inside the open menu still reaches its item.
+  await page.getByTestId('acct-menu-acc_card').locator('summary').click();
+  await cardUp.click();
+  await expect(page.locator('table').first().locator('tbody tr').first()).toHaveAttribute('data-testid', 'acct-acc_card');
+});
+
 test('rename and close an account; Import from a ledger preselects that account', async ({ page }) => {
   await resetWithSeed(page);
   await page.goto('./#/accounts');
