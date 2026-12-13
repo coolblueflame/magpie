@@ -190,7 +190,7 @@ export class AppStore {
     const engine: SheetLinkEngine = new SheetLinkEngine({
       client: this.sheetClientFactory(cfg),
       input: () => this.sheetInput(repo),
-      write: async (edits) => { if (this.sheetEngine === engine && this.repo === repo) await this.writeBatch(edits as BatchOp[], true); },
+      write: async (edits) => { if (this.sheetEngine === engine && this.repo === repo) await this.writeBatch(await this.reviving(edits as BatchOp[]), true); },
       debounceMs: this.sheetDebounceMs,
     });
     engine.onStatus = (status, detail, flags) => {
@@ -232,6 +232,25 @@ export class AppStore {
     const f = this.sheetFlags.find((x) => x.kind === kind && 'rowId' in x && x.rowId === rowId);
     if (!f) throw new Error('That sheet row no longer needs a decision.');
     return $state.snapshot(f) as Extract<SheetFlag, { kind: K }>;
+  }
+
+  /**
+   * The sheet engine's creates use ids derived from the sheet row or the payee's name, so one
+   * may land on a tombstone (a payee deleted earlier). applyBatch skips a create over an
+   * existing id, which would leave rows pointing at a row no list shows: write it as a revive.
+   * @param ops Writes that skip the undo stack.
+   * @returns The same writes, each create over a tombstone turned into a patch that clears it.
+   *   A create over a live row is dropped: that row (perhaps renamed since) is kept as it is.
+   */
+  private async reviving(ops: BatchOp[]): Promise<BatchOp[]> {
+    const tables = new Set(ops.flatMap((o) => ('create' in o ? [o.table] : [])));
+    const onDisk = new Map<TableName, Map<string, Row>>();
+    for (const t of tables) onDisk.set(t, await this.repo.rowsOnDisk(t, ops.flatMap((o) => ('create' in o && o.table === t ? [o.id] : []))));
+    return ops.flatMap((o) => {
+      const existing = 'create' in o ? onDisk.get(o.table)!.get(o.id) : undefined;
+      if (!existing) return [o];
+      return existing.deleted ? [{ table: o.table, id: o.id, patch: { ...(o as { create: object }).create, deleted: false } as Partial<Row> }] : [];
+    });
   }
 
   /** Changed in the sheet → Keep Magpie's: accept the sheet's cells as last written, so the next cycle writes Magpie's over them. */

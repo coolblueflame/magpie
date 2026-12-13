@@ -9,6 +9,7 @@ import type { CellValue, SheetOp, TabState } from '../sheetlink/protocol';
 import { foldEdits, planImport, type ImportCandidate, type PlanEdit } from './importPlan';
 import { matchTransactions } from './matcher';
 import { parseCents } from './money';
+import { autoPayeeId } from './payees';
 import { isSheetHeader, money, parseDate, planClaims, type SheetColumns, type SheetRow } from './sheet';
 import { sharedLines, shareSplit } from './shares';
 import type { Account, Cents, IsoDate, MonthKey, Payee, ShareClaim, SheetRowLink, Transaction } from './types';
@@ -450,12 +451,12 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
     }));
     const plan = planImport(candidates, personAccountId, { transactions: input.transactions, payees: input.payees, accountsById: input.accountsById }, input.ids);
     // Two devices reading the same new row must create the same rows, so the merge keeps one:
-    // ids come from the sheet row's ID and the payee's name, not from `ids`.
+    // ids come from the sheet row's ID and, as for every background writer, the payee's name.
     const rename = new Map<string, string>();
     for (const e of plan.edits) {
       if (!('create' in e)) continue;
       if (e.table === 'transactions' && typeof e.create.externalId === 'string') rename.set(e.id, `sheet_${e.create.externalId.slice('sheet:'.length)}`);
-      if (e.table === 'payees') rename.set(e.id, `payee_sheet_${(e.create.aliases as string[])[0] ?? e.id}`);
+      if (e.table === 'payees') rename.set(e.id, autoPayeeId(e.create.name as string));
     }
     const renamed = (id: unknown) => (typeof id === 'string' ? rename.get(id) ?? id : id);
     plan.edits = plan.edits.map((e) => ('create' in e

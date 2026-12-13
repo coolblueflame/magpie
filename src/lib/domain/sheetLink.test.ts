@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { cellsFor, cellsHash, readTab } from './sheetLink';
 import { isSheetHeader } from './sheet';
+import { autoPayeeId } from './payees';
 import { cells, ID_COL, LINK_HEADER, tab } from './sheetLinkFixture';
 import type { Transaction } from './types';
 
@@ -295,6 +296,9 @@ describe('planSheetLink: rows the sheet owns', () => {
     };
     expect(creates('deviceA_')).toEqual(creates('deviceB_'));
     expect(creates('deviceA_')).toContain('transactions:sheet_sh_p');
+    // The id every background writer gives a payee it creates, so the interest sweep or a price
+    // update naming the same payee writes the same row.
+    expect(creates('deviceA_')).toContain(`payees:${autoPayeeId('Pet Store')}`);
   });
   test('legacy partner row is adopted by content key', () => {
     const row = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');

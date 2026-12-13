@@ -6,6 +6,7 @@ import { computeBudget } from '../domain/budget';
 import { accountBalances } from '../domain/ledger';
 import { RTA, type Category } from '../domain/types';
 import { draftFromTransaction, emptyDraft } from '../domain/transactions';
+import { autoPayeeId } from '../domain/payees';
 import type { RemoteFile, RemoteFileEntry } from '../sync/githubClient';
 import type { SyncClient } from './app.svelte';
 
@@ -744,6 +745,26 @@ describe('AppStore: shared sheet link', () => {
     s.updateTransaction(id, draftFromTransaction(s.transactionsSnap.find((t) => t.id === id)!), undefined, { accountId: partnerId, percent });
   const linkOf = (s: AppStore, id: string) => s.state.sheetRows.find((l) => l.id === id);
 
+  test('a partner row whose payee was deleted before brings that payee back instead of pointing at a tombstone', async () => {
+    const { s, script } = await sheetStore();
+    const id = autoPayeeId('Pet Store');
+    await s.applyEdits([{ table: 'payees', id, create: { name: 'Pet Store', aliases: [], note: '' } as Omit<Row, keyof Row> }], 'setup');
+    await s.applyEdits([{ table: 'payees', id, patch: { deleted: true } as Partial<Row> }], 'setup');
+    script.type('2026', ['Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets']);
+    await s.sheetSyncNow();
+    const ptx = s.state.transactions.find((t) => t.memo === 'Pets');
+    expect(ptx?.payeeId).toBe(id);
+    expect(s.state.payees.find((p) => p.id === id)?.name).toBe('Pet Store');
+  });
+  test('a partner row whose payee was renamed keeps the new name', async () => {
+    const { s, script } = await sheetStore();
+    const id = autoPayeeId('Pet Store');
+    await s.applyEdits([{ table: 'payees', id, create: { name: 'Pets Inc', aliases: [], note: '' } as Omit<Row, keyof Row> }], 'setup');
+    script.type('2026', ['Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets']);
+    await s.sheetSyncNow();
+    expect(s.state.transactions.find((t) => t.memo === 'Pets')?.payeeId).toBe(id);
+    expect(s.state.payees.find((p) => p.id === id)?.name).toBe('Pets Inc');
+  });
   test('sharing with the link on creates an mg_ link in the same undo entry, and undo removes both', async () => {
     const { s, tx, draft, partner } = await sheetStore();
     await share(s, tx.id, draft, partner.id);
