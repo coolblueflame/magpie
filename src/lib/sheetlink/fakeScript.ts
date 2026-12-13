@@ -25,6 +25,8 @@ export function fakeScript(opts: { version?: number; secret?: string; expected?:
   const tabs = new Map<string, string[][]>();
   const calls: string[] = [];
   let n = 0;
+  /** `beforeApply` runs between Magpie's read and its write, as a partner's edit might. */
+  const hooks: { beforeApply?: () => void } = {};
   const state = { expected: opts.expected ?? 's', version: opts.version ?? SCRIPT_VERSION };
   /** One tab's rows from sheet row 2 (the carry-over row) down; created on first touch. */
   const tab = (year: string): string[][] => {
@@ -36,29 +38,44 @@ export function fakeScript(opts: { version?: number; secret?: string; expected?:
     year, exists: true, header: LINK_HEADER, idCol: ID_COL,
     rows: tab(year).map((c, i) => ({ row: i + 2, id: c[ID_COL] ?? '', cells: c.slice() })).filter((r) => r.cells[0] || r.id),
   });
-  const apply = (rows: string[][], op: SheetOp) => {
-    if (op.op === 'stampIds') { for (const r of rows.slice(1)) if (r[0] && !r[ID_COL]) r[ID_COL] = `sh_${++n}`; }
-    else if (op.op === 'upsert') {
-      let r = rows.slice(1).find((x) => x[ID_COL] === op.id) ?? rows.slice(1).find((x) => !x[0] && !x[ID_COL]);
+  const time = (s: string) => { const t = Date.parse(s); return Number.isNaN(t) ? Infinity : t; };
+  /** Applies one op; false when it was skipped because the row no longer shows what Magpie read. */
+  const apply = (rows: string[][], op: SheetOp): boolean => {
+    const data = rows.slice(1);
+    if (op.op === 'stampIds') {
+      const seen = new Set<string>();
+      for (const r of data) {
+        if (r[0] && (!r[ID_COL] || seen.has(r[ID_COL]!))) r[ID_COL] = `sh_${++n}`;
+        if (r[ID_COL]) seen.add(r[ID_COL]!);
+      }
+    } else if (op.op === 'sort') {
+      // Stable, dates first in order, text and blank dates last: what Range.sort does.
+      const sorted = [...data].sort((a, b) => time(a[op.dateCol]!) - time(b[op.dateCol]!));
+      rows.splice(1, data.length, ...sorted);
+    } else {
+      const found = data.find((x) => x[ID_COL] === op.id);
+      if (op.expect && (!found || op.expect.some(([c, v]) => (found[c] ?? '') !== v))) return false;
+      if (op.op === 'delete') { if (found) { for (const c of op.clearCols) found[c] = ''; found[ID_COL] = ''; } return true; }
+      let r = found ?? data.find((x) => !x[ID_COL] && op.cells.every(([c]) => !x[c]));
       if (!r) { r = Array<string>(LINK_HEADER.length).fill(''); rows.push(r); }
       for (const [col, v] of op.cells) r[col] = display(col, v);
       r[ID_COL] = op.id;
-    } else if (op.op === 'delete') {
-      const r = rows.slice(1).find((x) => x[ID_COL] === op.id);
-      if (r) { for (const c of op.clearCols) r[c] = ''; r[ID_COL] = ''; }
     }
+    return true;
   };
   /** The script's doPost, given the parsed request body. */
   async function handle(req: ReadRequest | ApplyRequest): Promise<ScriptResponse> {
     calls.push(req.op);
     if (req.secret !== state.expected) return { ok: false, error: 'wrong secret' };
     if (req.op === 'read') return { ok: true, version: state.version, tabs: req.years.map(read) };
-    for (const c of req.changes) for (const op of c.ops) apply(tab(c.year), op);
-    return { ok: true, version: state.version, tabs: req.changes.map((c) => read(c.year)) };
+    hooks.beforeApply?.();
+    const skipped: string[] = [];
+    for (const c of req.changes) for (const op of c.ops) if (!apply(tab(c.year), op) && 'id' in op) skipped.push(op.id);
+    return { ok: true, version: state.version, tabs: req.changes.map((c) => read(c.year)), ...(skipped.length ? { skipped } : {}) };
   }
   const client: SheetClientLike = { send: (req) => handle({ ...req, secret: opts.secret ?? 's' } as ReadRequest | ApplyRequest) };
   return {
-    client, handle, calls, tab, state,
+    client, handle, calls, tab, state, hooks,
     /** The 2026 tab, which most unit tests use. */
     get rows() { return tab('2026'); },
     /** A typed row as the user would enter it: date, the two Paid columns, percent, where, what; no ID yet. */

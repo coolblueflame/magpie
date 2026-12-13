@@ -14,7 +14,7 @@
  *
  * The secret lives in Project Settings > Script Properties as SECRET.
  */
-var VERSION = 1;
+var VERSION = 2;
 var ID_HEADER = 'Magpie ID';
 var FIRST_DATA_ROW = 3;
 
@@ -33,24 +33,26 @@ function doPost(e) {
   var secret = PropertiesService.getScriptProperties().getProperty('SECRET');
   if (!secret || req.secret !== secret) return respond({ ok: false, error: 'wrong secret' });
   var lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  // Another write holds the lock: Magpie tries again on its next sync.
+  if (!lock.tryLock(20000)) return respond({ ok: false, error: 'busy' });
   try {
     var ss = SpreadsheetApp.getActiveSpreadsheet();
     var years = [];
+    var skipped = [];
     if (req.op === 'read') {
       years = req.years || [];
     } else if (req.op === 'apply') {
       (req.changes || []).forEach(function (change) {
         var sheet = ss.getSheetByName(String(change.year));
         if (!sheet) return;
-        change.ops.forEach(function (op) { applyOp(sheet, op); });
+        change.ops.forEach(function (op) { if (!applyOp(sheet, op)) skipped.push(op.id); });
         years.push(String(change.year));
       });
       SpreadsheetApp.flush();
     } else {
       return respond({ ok: false, error: 'unknown op' });
     }
-    return respond({ ok: true, version: VERSION, tabs: years.map(function (y) { return tabState(ss, String(y)); }) });
+    return respond({ ok: true, version: VERSION, tabs: years.map(function (y) { return tabState(ss, String(y)); }), skipped: skipped });
   } catch (err) {
     return respond({ ok: false, error: String(err && err.message ? err.message : err) });
   } finally {
@@ -109,13 +111,20 @@ function findRow(sheet, idCol, id) {
   return 0;
 }
 
-/** First undated, unlinked data row; else a new row below the last, with its formulas copied down. */
-function freeRow(sheet, idCol) {
+/**
+ * First data row blank in every column in `cols` (1-based) and in the ID column, so a row
+ * someone has started typing is never taken; else a new row below the last, with its
+ * formulas copied down.
+ */
+function freeRow(sheet, idCol, cols) {
   var last = sheet.getLastRow();
   if (last >= FIRST_DATA_ROW) {
-    var dates = sheet.getRange(FIRST_DATA_ROW, 1, last - FIRST_DATA_ROW + 1, 1).getDisplayValues();
-    var ids = sheet.getRange(FIRST_DATA_ROW, idCol, last - FIRST_DATA_ROW + 1, 1).getDisplayValues();
-    for (var i = 0; i < dates.length; i++) if (!dates[i][0] && !ids[i][0]) return i + FIRST_DATA_ROW;
+    var values = sheet.getRange(FIRST_DATA_ROW, 1, last - FIRST_DATA_ROW + 1, sheet.getLastColumn()).getDisplayValues();
+    for (var i = 0; i < values.length; i++) {
+      var blank = !values[i][idCol - 1];
+      for (var c = 0; blank && c < cols.length; c++) if (values[i][cols[c] - 1]) blank = false;
+      if (blank) return i + FIRST_DATA_ROW;
+    }
   }
   var width = sheet.getLastColumn();
   sheet.insertRowAfter(last);
@@ -131,38 +140,54 @@ function cellValue(v) {
     var p = String(v.date).split('-');
     return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
   }
+  // A leading apostrophe keeps text as text: a payee like "=Store" or "+1 Taxi" is never run as a formula.
+  if (typeof v === 'string' && v) return "'" + v;
   return v;
 }
 
+/** True when the row still shows every [col, display value] pair in `expect` (0-based columns). */
+function stillShows(sheet, row, expect) {
+  var shown = sheet.getRange(row, 1, 1, sheet.getLastColumn()).getDisplayValues()[0];
+  for (var i = 0; i < expect.length; i++) if ((shown[expect[i][0]] || '') !== expect[i][1]) return false;
+  return true;
+}
+
+/** Applies one op; false when it was skipped because its row changed since Magpie read it. */
 function applyOp(sheet, op) {
   var idCol = ensureIdColumn(sheet);
   var last = sheet.getLastRow();
   if (op.op === 'stampIds') {
-    if (last < FIRST_DATA_ROW) return;
+    if (last < FIRST_DATA_ROW) return true;
     var n = last - FIRST_DATA_ROW + 1;
     var dates = sheet.getRange(FIRST_DATA_ROW, 1, n, 1).getDisplayValues();
     var idRange = sheet.getRange(FIRST_DATA_ROW, idCol, n, 1);
     var ids = idRange.getDisplayValues();
-    var changed = false;
     var seen = {};
     for (var i = 0; i < n; i++) {
       // A repeated ID comes from a row copied by hand: the first keeps it, the copy gets its own.
-      if (dates[i][0] && (!ids[i][0] || seen[ids[i][0]])) { ids[i][0] = 'sh_' + Utilities.getUuid(); changed = true; }
+      // Only the cells that change are written, so an ID typed elsewhere meanwhile is never reverted.
+      if (dates[i][0] && (!ids[i][0] || seen[ids[i][0]])) {
+        ids[i][0] = 'sh_' + Utilities.getUuid();
+        sheet.getRange(FIRST_DATA_ROW + i, idCol).setValue(ids[i][0]);
+      }
       if (ids[i][0]) seen[ids[i][0]] = true;
     }
-    if (changed) idRange.setValues(ids);
   } else if (op.op === 'upsert') {
-    var row = findRow(sheet, idCol, op.id) || freeRow(sheet, idCol);
+    var row = findRow(sheet, idCol, op.id);
+    if (op.expect && (!row || !stillShows(sheet, row, op.expect))) return false;
+    if (!row) row = freeRow(sheet, idCol, op.cells.map(function (cell) { return cell[0] + 1; }));
     op.cells.forEach(function (cell) { sheet.getRange(row, cell[0] + 1).setValue(cellValue(cell[1])); });
     sheet.getRange(row, idCol).setValue(op.id);
   } else if (op.op === 'delete') {
     var target = findRow(sheet, idCol, op.id);
-    if (!target) return;
+    if (!target) return true;
+    if (op.expect && !stillShows(sheet, target, op.expect)) return false;
     op.clearCols.forEach(function (col) { sheet.getRange(target, col + 1).clearContent(); });
     sheet.getRange(target, idCol).clearContent();
   } else if (op.op === 'sort') {
-    if (last <= FIRST_DATA_ROW) return;
+    if (last <= FIRST_DATA_ROW) return true;
     sheet.getRange(FIRST_DATA_ROW, 1, last - FIRST_DATA_ROW + 1, sheet.getLastColumn())
       .sort({ column: op.dateCol + 1, ascending: true });
   }
+  return true;
 }

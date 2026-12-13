@@ -26,7 +26,7 @@ export interface SheetEngineDeps {
   today?: () => IsoDate;
 }
 
-/** A plan's writes depend on what the previous apply returned; three rounds cover stamp, write, record. */
+/** A plan's writes depend on what the previous apply returned; an ordinary cycle applies once, a year move at most twice. */
 const MAX_APPLY_ROUNDS = 3;
 
 class ScriptError extends Error {}
@@ -34,9 +34,9 @@ class ScriptError extends Error {}
 /** What is wrong with a script response, in words for the user, or null when it can be used. */
 export function scriptProblem(res: ScriptResponse): string | null {
   if (!res.ok) {
-    return res.error === 'wrong secret'
-      ? "The sheet's script refused the secret. Check it matches the script's SECRET property."
-      : res.error;
+    if (res.error === 'wrong secret') return "The sheet's script refused the secret. Check it matches the script's SECRET property.";
+    if (res.error === 'busy') return 'The shared sheet is busy with another write. Magpie tries again on the next sync.';
+    return res.error;
   }
   if (res.version < SCRIPT_VERSION) return "The sheet's script is out of date. Re-paste it from docs/SHEET-LINK-SETUP.md.";
   return null;
@@ -111,17 +111,25 @@ export class SheetLinkEngine {
     const years = yearsToRead(first.transactions, first.links, (this.deps.today ?? todayKey)());
     const tabs = new Map(this.check(await this.deps.client.send({ op: 'read', years })).map((t) => [t.year, t]));
     if (gone()) return;
+    // Absent on the first plan; after each apply, the rows it upserted, so the next plan
+    // records what the sheet made of them instead of writing them again.
+    let justWritten: Record<string, string> | undefined;
     for (let round = 0; ; round++) {
       const input = await this.deps.input();
       if (gone()) return;
       if (!input) return;
-      const plan = planSheetLink({ ...input, tabs: [...tabs.values()] });
+      const plan = planSheetLink({ ...input, tabs: [...tabs.values()], ...(justWritten ? { justWritten } : {}) });
       this.flags = plan.flags;
       if (plan.edits.length) await this.deps.write(plan.edits);
-      if (gone() || !plan.changes.length || round >= MAX_APPLY_ROUNDS) return;
+      if (gone() || !plan.changes.length) return;
+      if (round >= MAX_APPLY_ROUNDS) throw new ScriptError('The shared sheet did not settle: Magpie kept finding rows to write. Check the sheet for rows that look wrong.');
       const res = await this.deps.client.send({ op: 'apply', changes: plan.changes });
       if (gone()) return;
       for (const t of this.check(res)) tabs.set(t.year, t);
+      // A write the script skipped (the row changed since the read) did not happen: the row
+      // now holds someone else's edit, which the next plan must see as one.
+      const skipped = new Set(res.ok ? res.skipped ?? [] : []);
+      justWritten = Object.fromEntries(Object.entries(plan.upserted).filter(([id]) => !skipped.has(id)));
     }
   }
 }

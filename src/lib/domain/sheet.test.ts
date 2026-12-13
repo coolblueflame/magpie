@@ -104,3 +104,31 @@ describe('planSheet and planClaims', () => {
     expect(r.edits[1]).toMatchObject({ table: 'claims', patch: { status: 'applied', transactionId: 'seed_t13' } });
   });
 });
+
+describe('a CSV export of the linked sheet', () => {
+  // Imported here, not at the top, to keep this block self-contained.
+  const fixture = import('./sheetLinkFixture');
+  test('rows key by their Magpie ID, the same keys the link uses; Magpie\'s own rows are skipped', async () => {
+    const { LINK_HEADER, cells } = await fixture;
+    const rows = parseSheet([
+      LINK_HEADER,
+      cells('Dec 3, 2026', '$28.99', '$0.00', '35', 'Grocer', 'Groceries', 'sh_a'),
+      cells('Dec 4, 2026', '$10.00', '$0.00', '35', 'Bakery', '', 'mg_t1'),
+      cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p'),
+      cells('Dec 6, 2026', '$5.00', '$0.00', '35', 'Kiosk', '', ''),
+    ], true);
+    expect(rows.map((r) => r.key)).toEqual(['sh_a', 'sh_p', expect.stringMatching(/^[0-9a-z]+:1$/)]);
+  });
+  test('importing it after the link brought the rows in adds nothing', async () => {
+    const { LINK_HEADER, cells } = await fixture;
+    const seed = seedData('2026-12');
+    const partner = { ...seed.accounts[0]!, id: 'partner', name: 'Partner', kind: 'person' as const };
+    const rows = parseSheet([LINK_HEADER, cells('Dec 3, 2026', '$28.99', '$0.00', '35', 'Grocer', '', 'sh_a'), cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', '', 'sh_p')], true);
+    const st = { updatedAt: 1, editedAt: 1, deleted: false };
+    const claim: ShareClaim = { ...st, id: 'claim_sh_a', date: '2026-12-03', total: 2899, paid: 2899, percent: 35, description: 'Grocer', status: 'applied' };
+    const ptx: Transaction = { ...st, id: 'sheet_sh_p', accountId: 'partner', date: '2026-12-05', memo: '', amount: -3900, cleared: 'cleared', status: 'new', externalId: 'sheet:sh_p', source: { kind: 'sheet', batchId: 'b' }, lines: [{ amount: -3900, memo: '' }] };
+    const plan = planSheet(rows, 'partner', { transactions: [ptx], payees: [], claims: [claim], accountsById: new Map([[partner.id, partner]]) }, 1, () => 'x');
+    expect(plan.edits).toEqual([]);
+    expect(plan.skipped).toBe(2);
+  });
+});

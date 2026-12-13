@@ -75,7 +75,7 @@ describe('cellsFor and cellsHash', () => {
 // ── planner ─────────────────────────────────────────────────────────────────
 import { planSheetLink, yearsToRead, type SheetLinkInput, type SheetLinkPlan } from './sheetLink';
 import type { Account, Payee, ShareClaim, SheetRowLink } from './types';
-import type { TabState } from '../sheetlink/protocol';
+import type { SheetOp, TabState } from '../sheetlink/protocol';
 
 const st = { updatedAt: 1, editedAt: 1, deleted: false };
 const accounts: Account[] = [
@@ -106,56 +106,110 @@ const opsFor = (p: SheetLinkPlan, year = '2026') => p.changes.find((c) => c.year
 const edit = (p: SheetLinkPlan, table: string, id: string) => p.edits.find((e) => e.table === table && e.id === id);
 
 describe('planSheetLink: rows Magpie owns', () => {
-  test('new share upserts', () => {
+  const D = hashOf(desiredRow());
+  const wrote = (p: SheetLinkPlan) => edit(p, 'sheetRows', 'mg_t1');
+  test('new share upserts and reports what it wrote', () => {
     const p = planSheetLink(input({ transactions: [sharedTx()], links: [magpieLink()] }));
     expect(opsFor(p)).toEqual([
       { op: 'upsert', id: 'mg_t1', cells: cellsFor(sharedTx(), 35, 'Grocer', 'Groceries', cols, true) },
       { op: 'sort', dateCol: 0 },
     ]);
+    expect(p.upserted).toEqual({ mg_t1: D });
     expect(p.flags).toEqual([]);
   });
-  test('a row already holding what Magpie wants records pushed and writes nothing', () => {
+  test('after the write, the row as read back becomes pushed and what was meant becomes wrote', () => {
+    const shown = desiredRow('mg_t1');
+    shown[4] = 'GROCER';   // the sheet shows it differently from what was written
+    const p = planSheetLink(input({ tabs: [tab('2026', [shown])], transactions: [sharedTx()], links: [magpieLink()], justWritten: { mg_t1: D } }));
+    expect(p.changes).toEqual([]);
+    expect(wrote(p)).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { pushed: hashOf(shown), wrote: D } });
+    // ...and from then on nothing is written again, though the sheet never shows exactly what was meant.
+    const next = planSheetLink(input({ tabs: [tab('2026', [shown])], transactions: [sharedTx()], links: [magpieLink({ pushed: hashOf(shown), wrote: D })] }));
+    expect(next).toEqual({ changes: [], edits: [], flags: [], upserted: {} });
+  });
+  test('a row already holding what Magpie wants records both hashes and writes nothing', () => {
     const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink()] }));
     expect(p.changes).toEqual([]);
-    expect(edit(p, 'sheetRows', 'mg_t1')).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { pushed: hashOf(desiredRow()) } });
+    expect(wrote(p)).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { pushed: D, wrote: D } });
   });
-  test('edit re-upserts only when desired differs', () => {
-    const same = input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink({ pushed: hashOf(desiredRow()) })] });
-    expect(planSheetLink(same)).toEqual({ changes: [], edits: [], flags: [] });
+  test('an edit in Magpie re-upserts; an unchanged transaction does not', () => {
+    const same = input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink({ pushed: D, wrote: D })] });
+    expect(planSheetLink(same)).toEqual({ changes: [], edits: [], flags: [], upserted: {} });
     const edited = { ...same, transactions: [sharedTx({ shared: { accountId: 'partner', percent: 50 } })] };
     expect(opsFor(planSheetLink(edited)).map((o) => o.op)).toEqual(['upsert', 'sort']);
   });
-  test('un-share deletes and tombstones the link', () => {
-    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx({ shared: undefined })], links: [magpieLink({ pushed: hashOf(desiredRow()) })] }));
-    expect(opsFor(p)).toEqual([{ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS }, { op: 'sort', dateCol: 0 }]);
-    expect(edit(p, 'sheetRows', 'mg_t1')).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { deleted: true } });
-  });
-  test('deleted transaction deletes', () => {
-    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [], links: [magpieLink({ pushed: hashOf(desiredRow()) })] }));
-    expect(opsFor(p)[0]).toEqual({ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS });
-  });
-  test('year move deletes then upserts', () => {
-    const moved = sharedTx({ date: '2027-01-02' });
-    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()]), tab('2027', [])], transactions: [moved], links: [magpieLink({ pushed: hashOf(desiredRow()) })] }));
-    expect(opsFor(p, '2026')).toEqual([{ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS }, { op: 'sort', dateCol: 0 }]);
-    expect(opsFor(p, '2027')).toEqual([{ op: 'upsert', id: 'mg_t1', cells: cellsFor(moved, 35, 'Grocer', 'Groceries', cols, true) }, { op: 'sort', dateCol: 0 }]);
-    expect(edit(p, 'sheetRows', 'mg_t1')).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { year: '2027', pushed: undefined } });
-  });
-  test('pending year without a tab', () => {
-    const p = planSheetLink(input({ tabs: [tab('2026', []), tab('2027', [], { exists: false })], transactions: [sharedTx({ date: '2027-01-02' })], links: [magpieLink({ year: '2027' })] }));
-    expect(p.changes).toEqual([]);
-    expect(p.flags).toEqual([{ kind: 'noTab', year: '2027' }]);
-  });
-  test('changed in sheet flags and does not write', () => {
+  test('changed in the sheet flags and does not write', () => {
     const theirs = desiredRow('mg_t1', '50');
-    const p = planSheetLink(input({ tabs: [tab('2026', [theirs])], transactions: [sharedTx()], links: [magpieLink({ pushed: hashOf(desiredRow()) })] }));
+    const p = planSheetLink(input({ tabs: [tab('2026', [theirs])], transactions: [sharedTx()], links: [magpieLink({ pushed: D, wrote: D })] }));
     expect(p.changes).toEqual([]);
     expect(p.flags).toMatchObject([{ kind: 'changedInSheet', rowId: 'mg_t1', transactionId: 't1', sheet: { percent: 50 } }]);
   });
+  test('changed in the sheet to exactly what Magpie wants is recorded, not flagged', () => {
+    const edited = sharedTx({ shared: { accountId: 'partner', percent: 50 } });
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow('mg_t1', '50')])], transactions: [edited], links: [magpieLink({ pushed: D, wrote: D })] }));
+    expect(p.flags).toEqual([]);
+    expect(p.changes).toEqual([]);
+    expect(wrote(p)).toMatchObject({ patch: { pushed: hashOf(desiredRow('mg_t1', '50')) } });
+  });
   test('vanished flags', () => {
-    const p = planSheetLink(input({ transactions: [sharedTx()], links: [magpieLink({ pushed: 'h' })] }));
+    const p = planSheetLink(input({ transactions: [sharedTx()], links: [magpieLink({ pushed: 'h', wrote: D })] }));
     expect(p.changes).toEqual([]);
     expect(p.flags).toEqual([{ kind: 'vanished', rowId: 'mg_t1', transactionId: 't1' }]);
+  });
+  test('un-share clears the row and forgets the hashes but keeps the link', () => {
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx({ shared: undefined })], links: [magpieLink({ pushed: D, wrote: D })] }));
+    expect(opsFor(p)).toMatchObject([{ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS }, { op: 'sort', dateCol: 0 }]);
+    expect(wrote(p)).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { pushed: undefined, wrote: undefined } });
+  });
+  test('writes to a row Magpie read carry the cells as read, so the script skips a row changed since', () => {
+    const shown = desiredRow();
+    const cleared = planSheetLink(input({ tabs: [tab('2026', [shown])], transactions: [sharedTx({ shared: undefined })], links: [magpieLink({ pushed: hashOf(shown), wrote: hashOf(shown) })] }));
+    expect(opsFor(cleared)[0]).toEqual({ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS, expect: INPUT_COLS.map((c) => [c, shown[c]]) });
+    const edited = planSheetLink(input({ tabs: [tab('2026', [shown])], transactions: [sharedTx({ shared: { accountId: 'partner', percent: 50 } })], links: [magpieLink({ pushed: hashOf(shown), wrote: hashOf(shown) })] }));
+    const up = opsFor(edited)[0] as Extract<SheetOp, { op: 'upsert' }>;
+    expect(up.expect).toEqual(up.cells.map(([c]) => [c, shown[c]]));
+    // A new row has nothing to compare against.
+    expect(opsFor(planSheetLink(input({ transactions: [sharedTx()], links: [magpieLink()] })))[0]).not.toHaveProperty('expect');
+  });
+  test('shared again after an un-share (an undo, a re-share) writes the row again', () => {
+    const p = planSheetLink(input({ transactions: [sharedTx()], links: [magpieLink()] }));
+    expect(opsFor(p).map((o) => o.op)).toEqual(['upsert', 'sort']);
+  });
+  test('a deleted transaction clears its row and keeps the link for an undo', () => {
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [], links: [magpieLink({ pushed: D, wrote: D })] }));
+    expect(opsFor(p)[0]).toMatchObject({ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS });
+    expect(wrote(p)).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { pushed: undefined, wrote: undefined } });
+  });
+  test('changing the sheet\'s partner account in Settings leaves rows already written alone', () => {
+    const p = planSheetLink(input({ personAccountId: 'other', tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink({ personAccountId: 'partner', pushed: D, wrote: D })] }));
+    expect(p.changes).toEqual([]);
+    expect(p.edits).toEqual([]);
+  });
+  test('year move: clear the old row and write the new one; the link moves only once the new row exists', () => {
+    const moved = sharedTx({ date: '2027-01-02' });
+    const base = { tabs: [tab('2026', [desiredRow()]), tab('2027', [])], transactions: [moved], links: [magpieLink({ pushed: D, wrote: D })] };
+    const p = planSheetLink(input(base));
+    expect(opsFor(p, '2026')).toMatchObject([{ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS }, { op: 'sort', dateCol: 0 }]);
+    expect(opsFor(p, '2027')).toEqual([{ op: 'upsert', id: 'mg_t1', cells: cellsFor(moved, 35, 'Grocer', 'Groceries', cols, true) }, { op: 'sort', dateCol: 0 }]);
+    expect(p.edits).toEqual([]);
+    // A failed apply changes nothing locally, so the next cycle plans the same move again.
+    expect(planSheetLink(input(base)).changes).toEqual(p.changes);
+    const newRow = cells('Jan 2, 2027', '$28.99', '$0.00', '35', 'Grocer', 'Groceries', 'mg_t1');
+    const after = planSheetLink(input({ ...base, tabs: [tab('2026', []), tab('2027', [newRow])], justWritten: { mg_t1: p.upserted.mg_t1! } }));
+    expect(after.changes).toEqual([]);
+    expect(wrote(after)).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { year: '2027', pushed: readTab(tab('2027', [newRow]), true).rows[1]!.hash, wrote: p.upserted.mg_t1 } });
+  });
+  test('pending year without a tab: the old row stays and nothing is written', () => {
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()]), tab('2027', [], { exists: false })], transactions: [sharedTx({ date: '2027-01-02' })], links: [magpieLink({ pushed: D, wrote: D })] }));
+    expect(p.changes).toEqual([]);
+    expect(p.flags).toEqual([{ kind: 'noTab', year: '2027' }]);
+  });
+  test('a percent named second reads back as the same number it was written as', () => {
+    const t = sharedTx({ shared: { accountId: 'partner', percent: 66.7 } });
+    const written = cellsFor(t, 66.7, 'Grocer', 'Groceries', cols, false);
+    const shown = cells('Dec 3, 2026', '$0.00', '$28.99', String(written.find(([c]) => c === 3)![1]), 'Grocer', 'Groceries', 'mg_t1');
+    const p = planSheetLink(input({ mineFirst: false, tabs: [tab('2026', [shown])], transactions: [t], links: [magpieLink()] }));
+    expect(p.changes).toEqual([]);
   });
 });
 
@@ -180,7 +234,15 @@ describe('planSheetLink: rows the sheet owns', () => {
       links: [{ ...st, id: 'sh_a', year: '2026', owner: 'sheet', claimId: 'k1', seen: hashOf(typed) }],
     }));
     expect(p.changes).toEqual([]);
-    expect(edit(p, 'sheetRows', 'sh_a')).toEqual({ table: 'sheetRows', id: 'sh_a', patch: { owner: 'magpie', transactionId: 't9', pushed: hashOf(typed) } });
+    const desired = hashOf(desiredRow('sh_a'));
+    expect(edit(p, 'sheetRows', 'sh_a')).toEqual({ table: 'sheetRows', id: 'sh_a', patch: { owner: 'magpie', transactionId: 't9', personAccountId: 'partner', pushed: hashOf(typed), wrote: desired } });
+  });
+  test('a taken-over row that differs from the bank row is not rewritten until the transaction changes', () => {
+    const typedOwn = cells('Dec 2, 2026', '$28.99', '$0.00', '35', 'grocery run', 'food', 'sh_a');
+    const link = { ...st, id: 'sh_a', year: '2026', owner: 'magpie' as const, transactionId: 't9', personAccountId: 'partner', pushed: hashOf(typedOwn), wrote: hashOf(desiredRow('sh_a')) };
+    const base = { tabs: [tab('2026', [typedOwn])], claims: [claim({ status: 'applied', transactionId: 't9' })], links: [link] };
+    expect(planSheetLink(input({ ...base, transactions: [sharedTx({ id: 't9' })] })).changes).toEqual([]);
+    expect(opsFor(planSheetLink(input({ ...base, transactions: [sharedTx({ id: 't9', shared: { accountId: 'partner', percent: 50 } })] }))).map((o) => o.op)).toEqual(['upsert', 'sort']);
   });
   test('both-paid row edited in sheet re-derives and marks new', () => {
     const before = cells('Dec 3, 2026', '$40.00', '$60.00', '35', 'Hardware', '', 'sh_b');
@@ -225,6 +287,15 @@ describe('planSheetLink: rows the sheet owns', () => {
     expect(created).toMatchObject({ create: { accountId: 'partner', date: '2026-12-05', amount: -3900, externalId: 'sheet:sh_p', memo: 'Pets', status: 'new' } });
     expect(edit(p, 'sheetRows', 'sh_p')).toEqual({ table: 'sheetRows', id: 'sh_p', create: { year: '2026', owner: 'sheet', transactionId: created.id, seen: hashOf(row) } });
   });
+  test('two devices that import the same partner row create the same transaction and payee ids', () => {
+    const row = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
+    const creates = (prefix: string) => {
+      let n = 0;
+      return planSheetLink(input({ tabs: [tab('2026', [row])], ids: () => `${prefix}${++n}` })).edits.filter((e) => 'create' in e).map((e) => `${e.table}:${e.id}`).sort();
+    };
+    expect(creates('deviceA_')).toEqual(creates('deviceB_'));
+    expect(creates('deviceA_')).toContain('transactions:sheet_sh_p');
+  });
   test('legacy partner row is adopted by content key', () => {
     const row = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
     const old = tx({ id: 't8', accountId: 'partner', date: '2026-12-05', amount: -3900, externalId: `sheet:${hashOf(row)}:1`, shared: undefined, lines: [{ amount: -3900, memo: '' }] });
@@ -250,7 +321,7 @@ describe('planSheetLink: rows the sheet owns', () => {
 describe('planSheetLink: housekeeping', () => {
   test('before cutover and carry-over ignored', () => {
     const p = planSheetLink(input({ cutoverMonth: '2026-12', tabs: [tab('2026', [cells('Nov 3, 2026', '$28.99', '$0.00', '35', 'Grocer', '', 'sh_a')])] }));
-    expect(p).toEqual({ changes: [], edits: [], flags: [] });
+    expect(p).toEqual({ changes: [], edits: [], flags: [], upserted: {} });
   });
   test('unstamped rows trigger stampIds', () => {
     const p = planSheetLink(input({ tabs: [tab('2026', [cells('Dec 3, 2026', '$28.99', '$0.00', '35', 'Grocer', '', '')])] }));
@@ -265,6 +336,14 @@ describe('planSheetLink: housekeeping', () => {
     expect(opsFor(planSheetLink(input({ tabs: [tab('2026', [late, early])], links, transactions: others })))).toEqual([{ op: 'sort', dateCol: 0 }]);
     expect(planSheetLink(input({ tabs: [tab('2026', [early, late])], links, transactions: others })).changes).toEqual([]);
   });
+  test('rows out of date order are sorted on a cycle\'s first plan only', () => {
+    const late = cells('Dec 9, 2026', '$0.00', '$10.00', '35', 'A', '', 'sh_1');
+    const early = cells('Dec 1, 2026', '$0.00', '$10.00', '35', 'B', '', 'sh_2');
+    const links = [{ ...st, id: 'sh_1', year: '2026', owner: 'sheet' as const, transactionId: 'x1', seen: hashOf(late) }, { ...st, id: 'sh_2', year: '2026', owner: 'sheet' as const, transactionId: 'x2', seen: hashOf(early) }];
+    const others = [tx({ id: 'x1', accountId: 'partner', shared: undefined }), tx({ id: 'x2', accountId: 'partner', shared: undefined })];
+    expect(opsFor(planSheetLink(input({ tabs: [tab('2026', [late, early])], links, transactions: others })))).toEqual([{ op: 'sort', dateCol: 0 }]);
+    expect(planSheetLink(input({ tabs: [tab('2026', [late, early])], links, transactions: others, justWritten: {} })).changes).toEqual([]);
+  });
   test('idempotent: planning the post-apply state yields no ops and no edits', () => {
     const typed = cells('Dec 3, 2026', '$28.99', '$0.00', '35', 'Grocer', 'Groceries', 'sh_a');
     const partnerRow = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
@@ -272,7 +351,7 @@ describe('planSheetLink: housekeeping', () => {
     const p1 = planSheetLink(first);
     const created = <T>(table: string) => p1.edits.filter((e) => e.table === table && 'create' in e).map((e) => ({ ...st, id: e.id, ...(e as { create: object }).create }) as T);
     const second = { ...first, transactions: created<Transaction>('transactions'), claims: created<ShareClaim>('claims'), links: created<SheetRowLink>('sheetRows'), payees: [...payees, ...created<Payee>('payees')] };
-    expect(planSheetLink(second)).toEqual({ changes: [], edits: [], flags: [] });
+    expect(planSheetLink(second)).toEqual({ changes: [], edits: [], flags: [], upserted: {} });
   });
 });
 
@@ -289,11 +368,12 @@ void (null as unknown as TabState);
 describe('planSheetLink: tombstoned links', () => {
   test('a row whose Magpie link was tombstoned (an undone share) is cleared, not adopted as a typed row', () => {
     const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [tx({ id: 't1', payeeId: 'p1' })], links: [magpieLink({ deleted: true, pushed: hashOf(desiredRow()) })] }));
-    expect(opsFor(p)).toEqual([{ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS }, { op: 'sort', dateCol: 0 }]);
-    expect(p.edits).toEqual([]);
+    expect(opsFor(p)).toMatchObject([{ op: 'delete', id: 'mg_t1', clearCols: INPUT_COLS }, { op: 'sort', dateCol: 0 }]);
+    // Forgotten on the tombstone too, so a redo of the share writes the row instead of calling it missing.
+    expect(p.edits).toEqual([{ table: 'sheetRows', id: 'mg_t1', patch: { pushed: undefined, wrote: undefined } }]);
   });
   test('a live Magpie link does not clear its row', () => {
-    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink({ pushed: hashOf(desiredRow()) })] }));
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink({ pushed: hashOf(desiredRow()), wrote: hashOf(desiredRow()) })] }));
     expect(opsFor(p)).toEqual([]);
   });
   test('a partner row whose link was tombstoned stays dismissed: no transaction is created again', () => {
@@ -301,5 +381,13 @@ describe('planSheetLink: tombstoned links', () => {
     const p = planSheetLink(input({ tabs: [tab('2026', [row])], links: [{ ...st, id: 'sh_p', year: '2026', owner: 'sheet', transactionId: 't8', seen: hashOf(row), deleted: true }] }));
     expect(p.edits).toEqual([]);
     expect(opsFor(p)).toEqual([]);
+  });
+});
+
+describe('planSheetLink: a Magpie row this device has no link for', () => {
+  test('is left alone, not read as a typed row (another device wrote it and its link has not synced yet)', () => {
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow('mg_t7')])] }));
+    expect(p.edits).toEqual([]);
+    expect(p.changes).toEqual([]);
   });
 });

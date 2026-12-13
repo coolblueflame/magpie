@@ -747,7 +747,7 @@ describe('AppStore: shared sheet link', () => {
   test('sharing with the link on creates an mg_ link in the same undo entry, and undo removes both', async () => {
     const { s, tx, draft, partner } = await sheetStore();
     await share(s, tx.id, draft, partner.id);
-    expect(linkOf(s, `mg_${tx.id}`)).toMatchObject({ owner: 'magpie', year: '2026', transactionId: tx.id });
+    expect(linkOf(s, `mg_${tx.id}`)).toMatchObject({ owner: 'magpie', year: '2026', transactionId: tx.id, personAccountId: partner.id });
     expect(undoStack.entries).toHaveLength(1);
     await undoStack.undo();
     expect(linkOf(s, `mg_${tx.id}`)).toBeUndefined();
@@ -778,7 +778,9 @@ describe('AppStore: shared sheet link', () => {
     undoStack.clear();
     await share(s, tx.id, draft, partner.id, 50);
     expect(s.state.claims.find((c) => c.id === 'claim_sh_a')).toMatchObject({ status: 'applied', transactionId: tx.id });
-    expect(linkOf(s, 'sh_a')).toMatchObject({ owner: 'magpie', transactionId: tx.id, pushed: 'h1' });
+    expect(linkOf(s, 'sh_a')).toMatchObject({ owner: 'magpie', transactionId: tx.id, personAccountId: partner.id, pushed: 'h1' });
+    // The user chose 50% over the typed 35%, so what Magpie "wrote" is not what it wants now: the next cycle writes.
+    expect(linkOf(s, 'sh_a')!.wrote).toBeTruthy();
     expect(linkOf(s, `mg_${tx.id}`)).toBeUndefined();
     // The percent the user chose stands; Magpie writes it over the typed row on the next cycle.
     expect(s.state.transactions.find((t) => t.id === tx.id)!.shared).toEqual({ accountId: partner.id, percent: 50, total: 2899 });
@@ -795,12 +797,73 @@ describe('AppStore: shared sheet link', () => {
     expect(undoStack.entries.map((e) => e.label)).toEqual(['edit transaction']);
   });
 
+  describe('the sheet follows undo, redo and re-sharing after a cycle has run', () => {
+    const shown = (script: ReturnType<typeof fakeScript>, id: string) => script.tab('2026').find((r) => r[18] === id)?.slice(0, 6);
+    test('undo of an un-share writes the row again', async () => {
+      const { s, tx, draft, partner, script } = await sheetStore();
+      await share(s, tx.id, draft, partner.id);
+      await s.sheetSyncNow();
+      await s.unshareTransaction(tx.id);
+      await s.sheetSyncNow();
+      expect(shown(script, `mg_${tx.id}`)).toBeUndefined();
+      await undoStack.undo();
+      await s.sheetSyncNow();
+      expect(shown(script, `mg_${tx.id}`)).toEqual(['Dec 3, 2026', '$28.99', '$0.00', '35', 'Grocer', '']);
+    });
+    test('undo of a delete writes the row again', async () => {
+      const { s, tx, draft, partner, script } = await sheetStore();
+      await share(s, tx.id, draft, partner.id);
+      await s.sheetSyncNow();
+      await s.deleteTransaction(tx.id);
+      await s.sheetSyncNow();
+      expect(shown(script, `mg_${tx.id}`)).toBeUndefined();
+      await undoStack.undo();
+      await s.sheetSyncNow();
+      expect(shown(script, `mg_${tx.id}`)).toBeDefined();
+    });
+    test('redo of a share whose undo cleared the row writes it again, with no Missing flag', async () => {
+      const { s, tx, draft, partner, script } = await sheetStore();
+      await share(s, tx.id, draft, partner.id);
+      await s.sheetSyncNow();
+      await undoStack.undo();
+      await s.sheetSyncNow();
+      expect(shown(script, `mg_${tx.id}`)).toBeUndefined();
+      await undoStack.redo();
+      await s.sheetSyncNow();
+      expect(shown(script, `mg_${tx.id}`)).toBeDefined();
+      expect(s.sheetFlags).toEqual([]);
+    });
+    test('re-sharing a taken-over row after un-sharing it writes it again', async () => {
+      const { s, tx, draft, partner, script } = await sheetStore();
+      script.type('2026', ['Dec 2, 2026', '$28.99', '$0.00', '35', 'Grocer', 'Food']);
+      await s.sheetSyncNow();
+      const typedId = s.state.sheetRows.find((l) => l.owner === 'sheet')!.id;
+      await share(s, tx.id, draft, partner.id);
+      await s.sheetSyncNow();
+      await s.unshareTransaction(tx.id);
+      await s.sheetSyncNow();
+      expect(shown(script, typedId)).toBeUndefined();
+      await share(s, tx.id, draft, partner.id, 40);
+      await s.sheetSyncNow();
+      expect(script.tab('2026').filter((r) => r[0] && r[4] === 'Grocer').map((r) => r[3])).toEqual(['40']);
+    });
+    test('changing the partner account in Settings leaves rows already written in the sheet', async () => {
+      const { s, tx, draft, partner, script } = await sheetStore();
+      await share(s, tx.id, draft, partner.id);
+      await s.sheetSyncNow();
+      const other = await s.addAccount('Someone else', 'person', true);
+      await s.updateSettings({ sheet: { mineFirst: true, personAccountId: other.id } });
+      await s.sheetSyncNow();
+      expect(shown(script, `mg_${tx.id}`)).toBeDefined();
+    });
+  });
+
   describe('resolving flags', () => {
     async function flagged(kind: SheetFlag['kind']) {
       const env = await sheetStore();
       await share(env.s, env.tx.id, env.draft, env.partner.id);
-      await env.s.applyEdits([{ table: 'sheetRows', id: `mg_${env.tx.id}`, patch: { pushed: 'old' } as Partial<Row> }], 'setup');
-      const sheet = { row: 3, id: `mg_${env.tx.id}`, year: '2026', carryOver: false, date: '2026-12-03', mine: 2899, theirs: 0, percent: 50, where: 'Grocer', what: '', hash: 'sheethash' };
+      await env.s.applyEdits([{ table: 'sheetRows', id: `mg_${env.tx.id}`, patch: { pushed: 'old', wrote: 'meant' } as Partial<Row> }], 'setup');
+      const sheet = { row: 3, id: `mg_${env.tx.id}`, year: '2026', carryOver: false, date: '2026-12-03', mine: 2899, theirs: 0, percent: 50, where: 'Grocer', what: '', hash: 'sheethash', shown: [] as string[] };
       env.s.sheetFlags = kind === 'changedInSheet'
         ? [{ kind, rowId: sheet.id, transactionId: env.tx.id, sheet, magpie: [] }]
         : [{ kind: 'vanished', rowId: sheet.id, transactionId: env.tx.id }];
@@ -811,6 +874,8 @@ describe('AppStore: shared sheet link', () => {
       const { s, tx } = await flagged('changedInSheet');
       await s.keepMagpieVersion(`mg_${tx.id}`);
       expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBe('sheethash');
+      // Forgetting what was written makes the next cycle write Magpie's cells over the sheet's.
+      expect(linkOf(s, `mg_${tx.id}`)!.wrote).toBeUndefined();
       await undoStack.undo();
       expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBe('old');
     });

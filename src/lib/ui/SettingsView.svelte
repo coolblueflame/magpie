@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
 
-  const SHEET_PRIVACY = 'With the shared sheet connected, Magpie also talks to script.google.com, which runs the script attached to your sheet. '
+  const SHEET_PRIVACY = 'With the shared sheet connected, Magpie also talks to script.google.com, which runs the script attached to your sheet, and to script.googleusercontent.com, where Google sends back its answers. '
     + 'Anyone with the web address and the secret can read and change the sheet. The secret stays on this device and is never synced or exported.';
 
   let error = $state('');
@@ -39,7 +39,7 @@
   }
   async function connectSheet() {
     sheetError = '';
-    // The privacy note promises script.google.com is the only new destination; hold the address to it.
+    // The privacy note names Google's two script hosts as the only new destinations; hold the address to the one asked for.
     if (!sheetUrl.trim().startsWith('https://script.google.com/')) { sheetError = 'Paste the web app address from Deploy. It starts with https://script.google.com/.'; return; }
     sheetConnecting = true;
     try {

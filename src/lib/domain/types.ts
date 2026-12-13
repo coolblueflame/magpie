@@ -172,8 +172,18 @@ export interface SheetRowLink extends Row {
   owner: 'magpie' | 'sheet';
   transactionId?: string;
   claimId?: string;
-  /** Hash of the cells Magpie last wrote; absent means never written. */
+  /**
+   * For a Magpie-owned row: the person account it is shared with. A share with anyone else (or
+   * none) clears the row, whatever the sheet setting says now.
+   */
+  personAccountId?: string;
+  /**
+   * The row's cells as the sheet showed them right after Magpie wrote (or took over) the row;
+   * absent means not written. A different read later is an edit made in the sheet.
+   */
   pushed?: string;
+  /** The content Magpie meant to write that time; a transaction whose content differs is rewritten. */
+  wrote?: string;
   /** Hash of the cells last read, to notice an edit made in the sheet. */
   seen?: string;
 }

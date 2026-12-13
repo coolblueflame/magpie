@@ -27,7 +27,7 @@ import { undoStack } from './undo.svelte';
 import { SyncEngine, type ClientLike, type FileCache, type SyncStatus } from '../sync/engine';
 import { GithubClient, type SyncConfig } from '../sync/githubClient';
 import { planClaims } from '../domain/sheet';
-import type { SheetFlag, SheetLinkInput } from '../domain/sheetLink';
+import { cellsHash, contentFor, type SheetFlag, type SheetLinkInput } from '../domain/sheetLink';
 import { SheetLinkClient, type SheetClientLike, type SheetLinkConfig } from '../sheetlink/client';
 import { scriptProblem, SheetLinkEngine, type SheetLinkStatus } from '../sheetlink/engine';
 
@@ -237,7 +237,8 @@ export class AppStore {
   /** Changed in the sheet → Keep Magpie's: accept the sheet's cells as last written, so the next cycle writes Magpie's over them. */
   keepMagpieVersion(rowId: string): Promise<void> {
     const f = this.sheetFlag(rowId, 'changedInSheet');
-    return this.patchRow<SheetRowLink>('sheetRows', rowId, { pushed: f.sheet.hash }, "keep Magpie's version");
+    // `wrote` forgotten too: the transaction has not changed, so only that makes the next cycle write.
+    return this.patchRow<SheetRowLink>('sheetRows', rowId, { pushed: f.sheet.hash, wrote: undefined }, "keep Magpie's version");
   }
 
   /** Changed in the sheet → Use the sheet's percent: re-split the transaction at the sheet's percent; one undo entry. */
@@ -291,7 +292,7 @@ export class AppStore {
    * the save's batch and, for a claim, the total the split must cover. Nothing when the link
    * is off, the share is for someone else, or the transaction is linked already.
    */
-  private async sheetShareEdits(txId: string, base: Pick<Transaction, 'accountId' | 'date' | 'amount' | 'payeeId' | 'memo'>, payeeName: string, shared: { accountId: string; percent: number } | null | undefined, existing?: Transaction): Promise<{ edits: Edit[]; claim?: ShareClaim }> {
+  private async sheetShareEdits(txId: string, base: Pick<Transaction, 'accountId' | 'date' | 'amount' | 'payeeId' | 'memo'> & { categoryId?: string }, payeeName: string, shared: { accountId: string; percent: number } | null | undefined, existing?: Transaction): Promise<{ edits: Edit[]; claim?: ShareClaim }> {
     const cfg = this.state.settings.sheet;
     if (!this.sheetEngine || !shared || !cfg || shared.accountId !== cfg.personAccountId) return { edits: [] };
     if (this.state.sheetRows.some((l) => l.transactionId === txId)) return { edits: [] };
@@ -306,16 +307,22 @@ export class AppStore {
         const edits: Edit[] = [{ table: 'claims', id: claim.id, patch: { status: 'applied', transactionId: txId } as Partial<Row> }];
         const link = this.state.sheetRows.find((l) => l.claimId === claim.id);
         // Taken over only when the user paid it all; a both-paid row stays the sheet's (D§4.2).
-        if (link && claim.paid === claim.total) edits.push({ table: 'sheetRows', id: link.id, patch: { owner: 'magpie', transactionId: txId, pushed: link.seen } as Partial<Row> });
+        // `wrote` is what Magpie would write had the user kept the typed percent: the typed cells stay
+        // unless the percent chosen here differs from the sheet's.
+        if (link && claim.paid === claim.total) {
+          const wrote = cellsHash(contentFor({ ...base, id: txId } as Transaction, claim.percent, payeeName,
+            this.state.categories.find((c) => c.id === base.categoryId)?.name ?? ''));
+          edits.push({ table: 'sheetRows', id: link.id, patch: { owner: 'magpie', transactionId: txId, personAccountId: cfg.personAccountId, pushed: link.seen, wrote } as Partial<Row> });
+        }
         return { edits, claim };
       }
     }
     const id = `mg_${txId}`;
-    const link = { owner: 'magpie', year: base.date.slice(0, 4), transactionId: txId };
+    const link = { owner: 'magpie', year: base.date.slice(0, 4), transactionId: txId, personAccountId: cfg.personAccountId };
     // An undone share leaves a tombstone under this id, and a create over a tombstone is skipped.
     const tomb = (await this.repo.rowsOnDisk('sheetRows', [id])).get(id) as Record<string, unknown> | undefined;
     if (!tomb) return { edits: [{ table: 'sheetRows', id, create: link as Omit<Row, keyof Row> }] };
-    const revive = { ...link, pushed: undefined, seen: undefined } as Partial<Row>;
+    const revive = { ...link, pushed: undefined, wrote: undefined, seen: undefined } as Partial<Row>;
     const prior = Object.fromEntries(Object.keys(revive).map((k) => [k, tomb[k]])) as Partial<Row>;
     return { edits: [{ table: 'sheetRows', id, revive, prior }] };
   }
@@ -656,7 +663,8 @@ export class AppStore {
 
   /** The fields of a draft the claim matcher compares, before any share is applied. */
   private draftBase(draft: TxDraft) {
-    return { accountId: draft.accountId, date: draft.date, amount: draft.inflow - draft.outflow, payeeId: draft.payeeId, memo: draft.memo };
+    const categoryId = draft.split ? undefined : draft.target.type === 'category' ? draft.target.categoryId : undefined;
+    return { accountId: draft.accountId, date: draft.date, amount: draft.inflow - draft.outflow, payeeId: draft.payeeId, memo: draft.memo, categoryId };
   }
 
   private draftPayeeName(draft: TxDraft, typed?: string): string {

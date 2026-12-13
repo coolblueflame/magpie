@@ -72,7 +72,7 @@ device and never synced or exported. Keep the data repository private. Once an a
 holds a coin, price updates ask api.coingecko.com for CAD prices, sending coin ids only.
 
 With the shared sheet linked, Magpie also talks to script.google.com, which runs the script
-attached to your sheet. Anyone with the script's web address and its secret can read and
+attached to your sheet, and to script.googleusercontent.com, where Google sends back its answers. Anyone with the script's web address and its secret can read and
 change the sheet. The secret stays on the device and is never synced or exported.
 
 ## Run it

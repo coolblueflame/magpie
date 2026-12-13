@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { SheetLinkEngine, type SheetClientLike } from './engine';
+import { scriptProblem, SheetLinkEngine, type SheetClientLike } from './engine';
 import { SCRIPT_VERSION } from './protocol';
 import { fakeScript } from './fakeScript';
 import type { PlanEdit } from '../domain/importPlan';
@@ -54,6 +54,58 @@ describe('SheetLinkEngine', () => {
     expect(script.rows[1]![ID_COL]).toBe('mg_t1');
     expect(store.s.links[0]!.pushed).toBeTruthy();
     expect(script.calls).toEqual(['read', 'apply']);
+  });
+  test('a share settles in one apply: the read-back is recorded as pushed with what was meant as wrote', async () => {
+    const script = fakeScript();
+    const store = fakeStore([link()]);
+    // The sheet shows the payee in capitals: what it shows never equals what was meant.
+    const shout = async (req: Parameters<SheetClientLike['send']>[0]) => {
+      const res = await script.client.send(req);
+      if (res.ok) for (const t of res.tabs) for (const r of t.rows) r.cells[4] = r.cells[4]!.toUpperCase();
+      return res;
+    };
+    const engine = new SheetLinkEngine({ client: { send: shout }, input: store.input, write: store.write, today: () => '2026-12-12' });
+    await engine.syncNow();
+    expect(engine.status).toBe('idle');
+    expect(script.calls).toEqual(['read', 'apply']);
+    expect(store.s.links[0]!.pushed).toBeTruthy();
+    expect(store.s.links[0]!.wrote).toBeTruthy();
+    expect(store.s.links[0]!.pushed).not.toBe(store.s.links[0]!.wrote);
+    script.calls.length = 0;
+    await engine.syncNow();
+    expect(script.calls).toEqual(['read']);
+  });
+  test('a sheet that never takes the write reports an error instead of looping quietly', async () => {
+    const script = fakeScript();
+    const store = fakeStore([link()]);
+    // A script that answers every apply with the tab as it was: the row never appears.
+    const client: SheetClientLike = { send: async (req) => (req.op === 'apply' ? script.client.send({ op: 'read', years: req.changes.map((c) => c.year) }) : script.client.send(req)) };
+    const engine = new SheetLinkEngine({ client, input: store.input, write: store.write, today: () => '2026-12-12' });
+    await engine.syncNow();
+    expect(engine.status).toBe('error');
+    expect(engine.detail).toMatch(/did not settle/);
+    expect(script.calls.length).toBeLessThanOrEqual(5);
+  });
+  test('an edit made in the sheet between the read and the write is not written over, and is flagged', async () => {
+    const script = fakeScript();
+    const store = fakeStore([link()]);
+    const engine = new SheetLinkEngine({ client: script.client, input: store.input, write: store.write, today: () => '2026-12-12' });
+    await engine.syncNow();
+    // Magpie edits the share; the partner changes the same row's Where before Magpie's write lands.
+    store.s.transactions[0] = { ...shared, shared: { accountId: 'partner', percent: 50 } };
+    script.hooks.beforeApply = () => { script.rows[1]![4] = 'Corner Grocer'; };
+    await engine.syncNow();
+    expect(script.rows[1]!.slice(3, 5)).toEqual(['35', 'Corner Grocer']);
+    expect(engine.flags.map((f) => f.kind)).toEqual(['changedInSheet']);
+  });
+  test('a new row never lands on a padding row the partner has started typing', async () => {
+    const script = fakeScript();
+    script.rows.push(['', '', '$12.00', '', 'Bakery', '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+    const store = fakeStore([link()]);
+    const engine = new SheetLinkEngine({ client: script.client, input: store.input, write: store.write, today: () => '2026-12-12' });
+    await engine.syncNow();
+    expect(script.rows.find((r) => r[4] === 'Bakery')!.slice(0, 3)).toEqual(['', '', '$12.00']);
+    expect(script.rows.some((r) => r[ID_COL] === 'mg_t1')).toBe(true);
   });
   test('a second cycle is a no-op', async () => {
     const script = fakeScript();
@@ -124,5 +176,11 @@ describe('SheetLinkEngine', () => {
     await engine.syncNow();
     expect(engine.flags.map((f) => f.kind)).toEqual(['vanished']);
     expect(seen).toContain('vanished');
+  });
+});
+
+describe('scriptProblem', () => {
+  test('a busy script says so in words and asks for nothing', () => {
+    expect(scriptProblem({ ok: false, error: 'busy' })).toBe('The shared sheet is busy with another write. Magpie tries again on the next sync.');
   });
 });

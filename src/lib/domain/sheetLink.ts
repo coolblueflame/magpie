@@ -23,6 +23,8 @@ export interface LinkedSheetRow extends Omit<SheetRow, 'key'> {
   /** `cellsHash` of the row as displayed; also the content key the CSV import used. */
   hash: string;
   carryOver: boolean;
+  /** The row's display values across the full width, as read. */
+  shown: string[];
 }
 
 /** The values a row is compared by, normalised: cents, ISO date, the partner's percent, trimmed text. */
@@ -62,7 +64,7 @@ export function readTab(tab: TabState, mineFirst: boolean): { rows: LinkedSheetR
       date, mine: mineFirst ? first : second, theirs: mineFirst ? second : first,
       percent: mineFirst ? secondPct : 100 - secondPct, where, what,
     };
-    rows.push({ ...content, id, year: tab.year, row: r.row, hash: cellsHash(content), carryOver: /carry.?over/i.test(where) });
+    rows.push({ ...content, id, year: tab.year, row: r.row, hash: cellsHash(content), carryOver: /carry.?over/i.test(where), shown: r.cells });
   }
   return { rows, cols, duplicateIds };
 }
@@ -115,6 +117,11 @@ export interface SheetLinkInput {
   categoryName: (id?: string) => string;
   now: number;
   ids: () => string;
+  /**
+   * Rows the previous round's apply just upserted, by ID, with the content each was meant to
+   * hold (the plan's `upserted`). Their cells as read now are what the sheet made of the write.
+   */
+  justWritten?: Record<string, string>;
 }
 
 export interface SheetLinkPlan {
@@ -123,6 +130,8 @@ export interface SheetLinkPlan {
   /** Local writes, folded so a later patch of a row created here lands in its create. */
   edits: PlanEdit[];
   flags: SheetFlag[];
+  /** Every upsert in `changes`, by row ID, with the content hash it writes; fed back as `justWritten`. */
+  upserted: Record<string, string>;
 }
 
 const yearOf = (date: IsoDate) => date.slice(0, 4);
@@ -159,7 +168,7 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
   const flags: SheetFlag[] = [];
   const ops = new Map<string, SheetOp[]>();
   const opsFor = (year: string) => { let o = ops.get(year); if (!o) ops.set(year, (o = [])); return o; };
-  const wrote = new Set<string>();
+  const touchedYears = new Set<string>();
 
   const txById = new Map(input.transactions.filter((t) => !t.deleted).map((t) => [t.id, t]));
   const claimById = new Map(input.claims.filter((c) => !c.deleted).map((c) => [c.id, c]));
@@ -183,48 +192,69 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
   const afterCutover = (date: IsoDate) => !cutoverMonth || date.slice(0, 7) >= cutoverMonth;
 
   // ── rows Magpie owns ──
+  const upserted: Record<string, string> = {};
+  const justWritten = input.justWritten ?? {};
+  const desiredOf = (tx: Transaction) => {
+    const percent = tx.shared!.percent, payee = input.payeeName(tx.payeeId), category = input.categoryName(categoryOf(tx));
+    return { hash: cellsHash(contentFor(tx, percent, payee, category)), cells: (c: SheetColumns) => cellsFor(tx, percent, payee, category, c, mineFirst) };
+  };
+  /** The cells a write may only change if the sheet still shows them as read. */
+  const expectOf = (row: LinkedSheetRow, cs: number[]): [number, string][] => cs.map((c) => [c, row.shown[c] ?? '']);
+  const upsert = (year: string, id: string, cells: [number, CellValue][], hash: string, row?: LinkedSheetRow) => {
+    opsFor(year).push({ op: 'upsert', id, cells, ...(row ? { expect: expectOf(row, cells.map(([c]) => c)) } : {}) });
+    touchedYears.add(year);
+    upserted[id] = hash;
+  };
+  const clearRow = (year: string, id: string, c: SheetColumns, row: LinkedSheetRow) => {
+    opsFor(year).push({ op: 'delete', id, clearCols: clearCols(c), expect: expectOf(row, clearCols(c)) });
+    touchedYears.add(year);
+  };
+  /** Patch only what differs, so a settled link plans no edits. */
+  const patchLink = (link: SheetRowLink, patch: Partial<SheetRowLink>) => {
+    const diff = Object.fromEntries(Object.entries(patch).filter(([k, v]) => (link as unknown as Record<string, unknown>)[k] !== v));
+    if (Object.keys(diff).length) edits.push({ table: 'sheetRows', id: link.id, patch: diff });
+  };
+  /** The row just written or confirmed: what the sheet shows is the new baseline. */
+  const record = (link: SheetRowLink, row: LinkedSheetRow, desired: string, extra: Partial<SheetRowLink> = {}) =>
+    patchLink(link, { ...extra, pushed: row.hash, wrote: justWritten[link.id] ?? (row.hash === desired ? desired : link.wrote) });
+
   for (const link of links.filter((l) => l.owner === 'magpie')) {
     const tab = tabs.get(link.year);
     if (!tab) continue;                       // not read this cycle: nothing known
     const tx = link.transactionId ? txById.get(link.transactionId) : undefined;
     const row = tab.byId.get(link.id);
-    if (!isShared(tx)) {
-      if (row && tab.cols) { opsFor(link.year).push({ op: 'delete', id: link.id, clearCols: clearCols(tab.cols) }); wrote.add(link.year); }
-      edits.push({ table: 'sheetRows', id: link.id, patch: { deleted: true } });
+    // The link outlives an un-share or a delete, so an undo or a re-share writes the row again.
+    if (!tx || tx.shared?.accountId !== (link.personAccountId ?? personAccountId)) {
+      if (row && tab.cols) clearRow(link.year, link.id, tab.cols, row);
+      patchLink(link, { pushed: undefined, wrote: undefined });
       continue;
     }
+    const desired = desiredOf(tx);
     const target = yearOf(tx.date);
     if (target !== link.year) {
+      // The link keeps the old year until the row is seen in the new tab, so an apply that
+      // fails halfway is planned again rather than leaving the old row behind.
       const dest = tabs.get(target);
       if (!dest) continue;
-      if (row && tab.cols) { opsFor(link.year).push({ op: 'delete', id: link.id, clearCols: clearCols(tab.cols) }); wrote.add(link.year); }
-      edits.push({ table: 'sheetRows', id: link.id, patch: { year: target, pushed: undefined } });
       if (!dest.exists || !dest.cols) { noTab(target); continue; }
-      opsFor(target).push({ op: 'upsert', id: link.id, cells: cellsFor(tx, tx.shared!.percent, input.payeeName(tx.payeeId), input.categoryName(categoryOf(tx)), dest.cols, mineFirst) });
-      wrote.add(target);
+      if (row && tab.cols) clearRow(link.year, link.id, tab.cols, row);
+      const moved = dest.byId.get(link.id);
+      if (!moved) upsert(target, link.id, desired.cells(dest.cols), desired.hash);
+      else if (!row) record(link, moved, desired.hash, { year: target });
       continue;
     }
     if (!tab.exists || !tab.cols) { noTab(link.year); continue; }
-    const percent = tx.shared!.percent;
-    const payee = input.payeeName(tx.payeeId);
-    const category = input.categoryName(categoryOf(tx));
-    const desired = cellsHash(contentFor(tx, percent, payee, category));
-    const cells = cellsFor(tx, percent, payee, category, tab.cols, mineFirst);
-    if (row) {
-      if (row.hash === desired) {
-        if (link.pushed !== desired) edits.push({ table: 'sheetRows', id: link.id, patch: { pushed: desired } });
-      } else if (link.pushed && row.hash !== link.pushed) {
-        flags.push({ kind: 'changedInSheet', rowId: link.id, transactionId: tx.id, sheet: row, magpie: cells });
-      } else {
-        opsFor(link.year).push({ op: 'upsert', id: link.id, cells });
-        wrote.add(link.year);
-      }
-    } else if (link.pushed) {
-      flags.push({ kind: 'vanished', rowId: link.id, transactionId: tx.id });
-    } else {
-      opsFor(link.year).push({ op: 'upsert', id: link.id, cells });
-      wrote.add(link.year);
+    if (!row) {
+      if (link.pushed !== undefined) flags.push({ kind: 'vanished', rowId: link.id, transactionId: tx.id });
+      else upsert(link.year, link.id, desired.cells(tab.cols), desired.hash);
+      continue;
     }
+    if (link.id in justWritten || row.hash === desired.hash) { record(link, row, desired.hash); continue; }
+    if (link.pushed !== undefined && row.hash !== link.pushed) {
+      flags.push({ kind: 'changedInSheet', rowId: link.id, transactionId: tx.id, sheet: row, magpie: desired.cells(tab.cols) });
+      continue;
+    }
+    if (link.pushed === undefined || desired.hash !== link.wrote) upsert(link.year, link.id, desired.cells(tab.cols), desired.hash, row);
   }
 
   // ── rows the sheet owns, already linked ──
@@ -238,7 +268,9 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
       const tx = claim.transactionId ? txById.get(claim.transactionId) : undefined;
       if (claim.status === 'applied' && claim.paid === claim.total) {
         // Taken over (decided with Ben): Magpie owns it from here, starting from what the sheet holds.
-        if (row && tx) edits.push({ table: 'sheetRows', id: link.id, patch: { owner: 'magpie', transactionId: tx.id, pushed: row.hash } });
+        // What the user typed stays until the transaction changes in Magpie: `wrote` is set to
+        // what Magpie would write now, though the typed cells differ.
+        if (row && tx && tx.shared) edits.push({ table: 'sheetRows', id: link.id, patch: { owner: 'magpie', transactionId: tx.id, personAccountId, pushed: row.hash, wrote: desiredOf(tx).hash } });
         else edits.push({ table: 'sheetRows', id: link.id, patch: { deleted: true } });
         continue;
       }
@@ -286,11 +318,14 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
       if (known?.deleted && known.owner === 'magpie' && tab.cols) {
         // Magpie wrote this row and no longer stands behind it (an undone share, an un-share
         // that synced in before the clear landed): clear it rather than read it as typed.
-        opsFor(year).push({ op: 'delete', id: row.id, clearCols: clearCols(tab.cols) });
-        wrote.add(year);
+        opsFor(year).push({ op: 'delete', id: row.id, clearCols: clearCols(tab.cols), expect: expectOf(row, clearCols(tab.cols)) });
+        touchedYears.add(year);
+        // Forgotten on the tombstone too: a redo clears the tombstone and must write, not call the row missing.
+        if (known.pushed !== undefined || known.wrote !== undefined) edits.push({ table: 'sheetRows', id: row.id, patch: { pushed: undefined, wrote: undefined } });
         continue;
       }
-      if (!row.id || known || !afterCutover(row.date)) continue;
+      // A Magpie row with no link here was written by another device whose link has not synced in yet.
+      if (!row.id || known || row.id.startsWith('mg_') || !afterCutover(row.date)) continue;
       const legacy = `${row.hash}:${n}`;
       if (row.mine !== 0) {
         const old = claimById.get(`claim_${legacy}`);
@@ -321,6 +356,18 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
       descriptor: r.where, memo: r.what, source: { kind: 'sheet', batchId: `sheet-${input.now}` },
     }));
     const plan = planImport(candidates, personAccountId, { transactions: input.transactions, payees: input.payees, accountsById: input.accountsById }, input.ids);
+    // Two devices reading the same new row must create the same rows, so the merge keeps one:
+    // ids come from the sheet row's ID and the payee's name, not from `ids`.
+    const rename = new Map<string, string>();
+    for (const e of plan.edits) {
+      if (!('create' in e)) continue;
+      if (e.table === 'transactions' && typeof e.create.externalId === 'string') rename.set(e.id, `sheet_${e.create.externalId.slice('sheet:'.length)}`);
+      if (e.table === 'payees') rename.set(e.id, `payee_sheet_${(e.create.aliases as string[])[0] ?? e.id}`);
+    }
+    const renamed = (id: unknown) => (typeof id === 'string' ? rename.get(id) ?? id : id);
+    plan.edits = plan.edits.map((e) => ('create' in e
+      ? { ...e, id: renamed(e.id) as string, create: e.table === 'transactions' && e.create.payeeId ? { ...e.create, payeeId: renamed(e.create.payeeId) } : e.create }
+      : e));
     edits.push(...plan.edits);
     for (const r of partnerRows) {
       const externalId = `sheet:${r.id}`;
@@ -364,9 +411,11 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
     const all: SheetOp[] = [
       ...(tab.needsStamp ? [{ op: 'stampIds' } as const] : []),
       ...list,
-      ...(wrote.has(year) || outOfOrder ? [{ op: 'sort', dateCol: tab.cols.date } as const] : []),
+      // Order alone is fixed once per cycle, on its first plan: a date the sort cannot place
+      // (one typed as text) must not make every round sort again.
+      ...(touchedYears.has(year) || (outOfOrder && !input.justWritten) ? [{ op: 'sort', dateCol: tab.cols.date } as const] : []),
     ];
     if (all.length) changes.push({ year, ops: all });
   }
-  return { changes, edits: foldEdits(edits), flags };
+  return { changes, edits: foldEdits(edits), flags, upserted };
 }

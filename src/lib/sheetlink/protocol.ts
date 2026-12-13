@@ -8,7 +8,7 @@
 import type { IsoDate } from '../domain/types';
 
 /** The script version this build speaks. The engine refuses to write to an older script. */
-export const SCRIPT_VERSION = 1;
+export const SCRIPT_VERSION = 2;
 
 /** A value for one cell: text, a number written as given, or a calendar date. */
 export type CellValue = string | number | { date: IsoDate };
@@ -17,10 +17,16 @@ export type CellValue = string | number | { date: IsoDate };
 export type SheetOp =
   /** Give every dated data row without an ID, or repeating one seen above it, a fresh `sh_` ID; creates the hidden ID column on first use. */
   | { op: 'stampIds' }
-  /** Write `cells` into the row carrying `id`; absent, into the first undated row, else a new row with the formulas copied down. */
-  | { op: 'upsert'; id: string; cells: [col: number, value: CellValue][] }
-  /** Clear `clearCols` and the ID of the row carrying `id`. Never deletes a sheet row, so formulas stay. */
-  | { op: 'delete'; id: string; clearCols: number[] }
+  /**
+   * Write `cells` into the row carrying `id`. With `expect` (the row's display values as Magpie
+   * read them), the row must still show exactly those, else the op is skipped and reported: an
+   * edit made in the sheet since the read is never written over. Without `expect` (a new row),
+   * a row carrying `id` is written as found; none, the first row blank in every column written
+   * and in the ID column, else a new row below the last with its formulas copied down.
+   */
+  | { op: 'upsert'; id: string; cells: [col: number, value: CellValue][]; expect?: [col: number, shown: string][] }
+  /** Clear `clearCols` and the ID of the row carrying `id`, skipped like an upsert when `expect` no longer holds. Never deletes a sheet row, so formulas stay. */
+  | { op: 'delete'; id: string; clearCols: number[]; expect?: [col: number, shown: string][] }
   /** Sort the data rows (row 3 down) by `dateCol` ascending; undated rows end up last. */
   | { op: 'sort'; dateCol: number };
 
@@ -41,5 +47,6 @@ export interface TabState {
 }
 
 export type ScriptResponse =
-  | { ok: true; version: number; tabs: TabState[] }
+  /** `skipped`: IDs of upserts and deletes not applied because the row changed since Magpie read it. */
+  | { ok: true; version: number; tabs: TabState[]; skipped?: string[] }
   | { ok: false; error: string };
