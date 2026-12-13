@@ -50,6 +50,16 @@ describe('AppStore', () => {
     expect(s.state.accounts).toEqual([]);
   });
 
+  test('finished receipt photos are remembered on this device', async () => {
+    const s = await fresh();
+    expect(await s.receiptPhotosDone()).toEqual(new Set());
+    await s.markReceiptPhotoDone('IMG_1.HEIC|10|1');
+    await s.markReceiptPhotoDone('IMG_2.HEIC|20|2');
+    const reloaded = new AppStore();
+    await reloaded.init(s.dbName);
+    expect(await reloaded.receiptPhotosDone()).toEqual(new Set(['IMG_1.HEIC|10|1', 'IMG_2.HEIC|20|2']));
+  });
+
   test('loadSeed populates the mirror', async () => {
     const s = await fresh();
     await s.loadSeed();

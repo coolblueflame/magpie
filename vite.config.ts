@@ -27,7 +27,13 @@ export default defineConfig({
           { src: 'icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // The receipt reader's files are several MB only the reader needs: they load on first
+        // use and stay in the browser's HTTP cache (Tesseract keeps the language data in its own
+        // store), rather than every install downloading them up front.
+        globIgnores: ['ocr/**', '**/libheif-bundle-*.js', '**/tesseract*.js'],
+      },
     }),
   ],
   define: { __APP_VERSION__: JSON.stringify(pkg.version) },

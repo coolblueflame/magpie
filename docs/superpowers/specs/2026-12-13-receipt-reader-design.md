@@ -58,7 +58,10 @@ upside-down retry when the first read is poor:
 | card   | 9     | 0        | 4                 | 0           |
 
 The rules were tuned on these photos, so the numbers are optimistic until re-measured on new
-ones. Decoding a 24-megapixel HEIC takes 0.3 to 1 s; reading one photo 2 to 15 s.
+ones. Card endings are the weak field: a long run of asterisks makes Tesseract garble the four
+digits after it, even in clean rendered print. A second pass over the card line's box with
+only digits and mask characters allowed was tried (`private/receipts/card-second-look.mjs`) and
+recovered nothing useful, so it is not built. Decoding a 24-megapixel HEIC takes 0.3 to 1 s; reading one photo 2 to 15 s.
 `private/receipts/` holds the spike: `read-receipt.ts` (the rules), `score-receipts.ts`,
 `crop-paper.ps1`, `ocr-dump.mjs`, `truth.json`.
 

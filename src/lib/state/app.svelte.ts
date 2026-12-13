@@ -1209,6 +1209,18 @@ export class AppStore {
     return { edits, updated: adjustments.length, missing: coins.filter((c) => !prices.has(c)) };
   }
 
+  /** Keys (`photoKey`) of receipt photos finished in quick add on this device. */
+  async receiptPhotosDone(): Promise<Set<string>> {
+    return new Set((await this.repo.getDevice<string[]>('receiptPhotosDone')) ?? []);
+  }
+
+  /** Remembers a receipt photo as finished, on this device only: photos live on one computer. */
+  async markReceiptPhotoDone(key: string): Promise<void> {
+    const done = await this.receiptPhotosDone();
+    done.add(key);
+    await this.repo.setDevice('receiptPhotosDone', [...done]);
+  }
+
   /**
    * The "Update prices" button: every held coin's CAD price, one day row per account, one
    * undo entry. Counts as this device's refresh for the day.

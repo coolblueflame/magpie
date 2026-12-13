@@ -71,6 +71,11 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   the sheet are flagged in Review, never overwritten; rows Magpie can't read are flagged, never
   ignored. Magpie writes to a row the partner typed only when the user merges a receipt into it
   in quick add (the total and the partner's percent, once); a partner's edit made first wins. The sheet's pre-filled default rows ($0.00, $0.00, a percent) are padding.
+- Receipt photos are read in the browser (`docs/superpowers/specs/2026-12-13-receipt-reader-design.md`):
+  OCR and the HEIC decoder are served from Magpie's own build, never a CDN, and no AI or API is
+  involved. Photos are never stored or synced; a finished photo is remembered on the device by
+  name, size and date. A field the reader can't back up shows ⚠; a confident wrong value is the
+  failure to avoid.
 - Investment accounts track a CAD total only; the drift is a transaction with a designated
   payee and a reporting-only category. Loans carry terms; loans without statements get
   generated monthly interest (spec §4.8).

@@ -42,6 +42,23 @@ export function alreadyEntered(transactions: Transaction[], account: Account, da
     .map(({ tx, fits }) => ({ tx, fits }));
 }
 
+/**
+ * Which of the dates a receipt photo could show is backed by a bank row: the one candidate with
+ * exactly one row of `account` charging `amount` within NEARBY_DAYS of it. The candidate is
+ * returned rather than the row's date, since an imported row carries the posting date, which runs
+ * days after the purchase. Null when no candidate, or more than one, is backed, or one is backed
+ * twice.
+ * @param amount The receipt's charge, positive cents.
+ */
+export function dateFromRows(dates: IsoDate[], amount: Cents, account: Account, transactions: Transaction[]): { date: IsoDate; row: Transaction } | null {
+  const backed = dates.map((date) => ({
+    date,
+    rows: transactions.filter((t) => !t.deleted && t.accountId === account.id && t.amount === -amount
+      && Math.abs(dayNumber(t.date) - dayNumber(date)) <= NEARBY_DAYS),
+  })).filter((c) => c.rows.length);
+  return backed.length === 1 && backed[0]!.rows.length === 1 ? { date: backed[0]!.date, row: backed[0]!.rows[0]! } : null;
+}
+
 /** A receipt's total and the other person's percent of it. */
 export type Receipt = { total: Cents; percent: number };
 

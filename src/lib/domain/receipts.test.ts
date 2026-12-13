@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { alreadyEntered, cardAccount, receiptOf, sameReceipt } from './receipts';
+import { alreadyEntered, cardAccount, dateFromRows, receiptOf, sameReceipt } from './receipts';
 import type { Account, Transaction } from './types';
 
 const account = (id: string, kind: Account['kind'], cards?: string[]): Account => ({
@@ -77,5 +77,30 @@ describe('cardAccount', () => {
     expect(cardAccount(accounts, '9999')).toBeNull();
     expect(cardAccount(accounts, '4444')).toBeNull();
     expect(cardAccount(accounts, '222')).toBeNull();
+  });
+});
+
+describe('dateFromRows', () => {
+  const card = account('acc_card', 'credit');
+  const other = account('acc_other', 'credit');
+
+  test('picks the read date that one row of the same amount backs', () => {
+    const rows = [row('a', 'acc_card', '2026-11-09', -17755), row('b', 'acc_card', '2026-07-20', -500)];
+    expect(dateFromRows(['2026-11-07', '2026-07-11'], 17755, card, rows)).toEqual({ date: '2026-11-07', row: rows[0] });
+  });
+
+  test('gives nothing when rows back more than one date, or one date twice', () => {
+    expect(dateFromRows(['2026-11-07', '2026-07-11'], 17755, card,
+      [row('a', 'acc_card', '2026-11-08', -17755), row('b', 'acc_card', '2026-07-12', -17755)])).toBeNull();
+    expect(dateFromRows(['2026-11-07', '2026-07-11'], 17755, card,
+      [row('a', 'acc_card', '2026-11-08', -17755), row('b', 'acc_card', '2026-11-09', -17755)])).toBeNull();
+  });
+
+  test('ignores rows in other accounts, of other amounts, deleted, or too far away', () => {
+    expect(dateFromRows(['2026-11-07'], 17755, card, [
+      row('a', 'acc_other', '2026-11-07', -17755), row('b', 'acc_card', '2026-11-07', -17756),
+      row('c', 'acc_card', '2026-11-07', -17755, true), row('d', 'acc_card', '2026-11-20', -17755),
+    ])).toBeNull();
+    expect(dateFromRows(['2026-11-07'], 17755, other, [row('a', 'acc_other', '2026-11-07', -17755)])).not.toBeNull();
   });
 });

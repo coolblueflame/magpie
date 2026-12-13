@@ -9,8 +9,14 @@
   import CategoryPicker from './CategoryPicker.svelte';
   import { focusOnMount } from './focusOnMount';
 
-  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', card = $bindable(''), receiptPercent = $bindable(''), onSkip, onMerge, onSave, onCancel, onDelete }: {
+  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', card = $bindable(''), receiptPercent = $bindable(''), receiptTotal: initialReceiptTotal = '', warn = {}, dateHint, onSkip, onMerge, onSave, onCancel, onDelete }: {
     draft: TxDraft; txId?: string; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
+    /** With chooseAccount: the receipt total to start with when a person paid. */
+    receiptTotal?: string;
+    /** Fields filled from a receipt photo that need checking, each with the reason; a field's warning goes when it is typed in. */
+    warn?: { card?: string; date?: string; amount?: string };
+    /** A date backed by a bank row, offered as a button beside the date. */
+    dateHint?: { date: string; label: string };
     /** Show a card-ending field and an account select as the first fields, for an editor not opened from a ledger. */
     chooseAccount?: boolean;
     /** With chooseAccount, the card ending as typed; kept by the caller between receipts. */
@@ -40,6 +46,8 @@
   // svelte-ignore state_referenced_locally
   let lineText = $state<string[]>(initial.lines.map((l) => formatCents(Math.abs(l.amount))));
   let error = $state('');
+  // svelte-ignore state_referenced_locally
+  let warnings = $state({ ...warn });
   // svelte-ignore state_referenced_locally
   let sharedPerson = $state(initialShared?.accountId ?? '');
   // svelte-ignore state_referenced_locally
@@ -71,13 +79,14 @@
 
   // A card ending picks the account it is listed on.
   const cardKnown = $derived(cardAccount(app.state.accounts, card.trim()));
-  function onCard() { if (cardKnown) d.accountId = cardKnown.id; }
+  function onCard() { warnings.card = undefined; if (cardKnown) d.accountId = cardKnown.id; }
   // A card kept from the last receipt must not sit beside an account picked by hand that it is not on.
   function onAccountPicked() { if (cardKnown && cardKnown.id !== d.accountId) card = ''; }
 
   // A receipt the person paid: the row holds the user's share of its total.
   const paidByPerson = $derived(chooseAccount && accountsById.get(d.accountId)?.kind === 'person');
-  let receiptTotal = $state('');
+  // svelte-ignore state_referenced_locally
+  let receiptTotal = $state(initialReceiptTotal);
   const receiptCents = $derived(parseCents(receiptTotal || '0') ?? 0);
   function applyReceipt() {
     const p = Number(receiptPercent);
@@ -159,12 +168,16 @@
   }
 </script>
 
+{#snippet flag(field: 'card' | 'date' | 'amount')}
+  {#if warnings[field]}<span class="warn" data-testid={`ed-warn-${field}`} title={warnings[field]} aria-label={`Check this: ${warnings[field]}`}>⚠</span>{/if}
+{/snippet}
+
 <div class="editor" data-testid="editor">
   {#if note}<p class="note">{note}</p>{/if}
   <div class="grid">
     {#if chooseAccount}
       <div class="account">
-        <label>Card <input data-testid="ed-card" class="card" inputmode="numeric" maxlength="4" placeholder="Last 4" bind:value={card} oninput={onCard} onkeydown={onKey} /></label>
+        <label><span>Card{@render flag('card')}</span> <input data-testid="ed-card" class="card" inputmode="numeric" maxlength="4" placeholder="Last 4" bind:value={card} oninput={onCard} onkeydown={onKey} /></label>
         <label>Account
           <select data-testid="ed-account" bind:value={d.accountId} onchange={onAccountPicked} onkeydown={onKey}>
             {#each openAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
@@ -176,16 +189,20 @@
       </div>
       {#if paidByPerson}
         <div class="account">
-          <label>Receipt total <input data-testid="ed-receipt-total" class="money" bind:value={receiptTotal} oninput={applyReceipt} onkeydown={onKey} /></label>
+          <label><span>Receipt total{@render flag('amount')}</span> <input data-testid="ed-receipt-total" class="money" bind:value={receiptTotal} oninput={() => { warnings.amount = undefined; applyReceipt(); }} onkeydown={onKey} /></label>
           <label>Their share % <input data-testid="ed-receipt-percent" class="money" bind:value={receiptPercent} oninput={applyReceipt} onkeydown={onKey} /></label>
           <span class="hint">{accountsById.get(d.accountId)?.name} paid. This row holds your share (the outflow), so it says what you owe them.</span>
         </div>
       {/if}
     {/if}
-    <label>Date <input type="date" data-testid="ed-date" bind:value={d.date} use:focusWhen={focus === 'date'} onkeydown={onKey} /></label>
+    <label><span>Date{@render flag('date')}</span> <input type="date" data-testid="ed-date" bind:value={d.date} use:focusWhen={focus === 'date'} oninput={() => (warnings.date = undefined)} onkeydown={onKey} />
+      {#if dateHint && d.date !== dateHint.date}
+        <button type="button" class="hint-btn" data-testid="ed-date-hint" title={dateHint.label} onclick={() => { d.date = dateHint.date; warnings.date = undefined; }}>Use {dateHint.date}</button>
+      {/if}
+    </label>
     <label>Payee <input data-testid="ed-payee" list="payee-list" bind:value={payee} use:focusWhen={focus === 'payee'} oninput={prefillCategory} onkeydown={onKey} /></label>
     <datalist id="payee-list">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>
-    <label>Outflow <input data-testid="ed-outflow" class="money" bind:value={outflow} onkeydown={onKey} /></label>
+    <label><span>Outflow{#if !paidByPerson}{@render flag('amount')}{/if}</span> <input data-testid="ed-outflow" class="money" bind:value={outflow} oninput={() => { if (!paidByPerson) warnings.amount = undefined; }} onkeydown={onKey} /></label>
     <label>Inflow <input data-testid="ed-inflow" class="money" bind:value={inflow} onkeydown={onKey} /></label>
     <label class="wide">Memo <input data-testid="ed-memo" bind:value={d.memo} onkeydown={onKey} /></label>
     <label class="check"><input type="checkbox" data-testid="ed-cleared" checked={d.cleared === 'cleared'}
@@ -288,6 +305,8 @@
   .account input.card { width: 80px; font-family: var(--font-mono); }
   .account input.money { width: 110px; }
   .hint { color: var(--dim); font-size: 0.85rem; }
+  .warn { color: var(--amber); margin-left: 4px; cursor: help; }
+  .hint-btn { margin-top: 4px; font-size: 0.8rem; }
   .nearby ul { list-style: none; margin: 4px 0 0; padding: 0; }
   .nearby li { display: grid; grid-template-columns: 100px 1fr 1fr 90px 170px 90px auto; gap: 10px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); }
   .nearby .date { color: var(--dim); font-family: var(--font-mono); }
