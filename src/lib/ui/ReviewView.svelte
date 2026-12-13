@@ -67,6 +67,8 @@
   }
   // Loans repaid as yearly minimums: a year short within six months of its deadline, or missed.
   const repay = $derived(app.repaymentAlerts());
+  // Accounts under their minimum balance; each clears itself once the balance is back up.
+  const low = $derived(app.lowBalances());
 
   // Shared sheet decisions (design D§4.6): recomputed by every sheet cycle, settled here.
   const flags = $derived(app.sheetFlags);
@@ -132,6 +134,18 @@
     {/if}
   </header>
   {#if error}<p class="error" data-testid="rv-error">{error}</p>{/if}
+  {#if low.length}
+    <h3>Low balances</h3>
+    <ul class="flags">
+      {#each low as l (l.accountId)}
+        <li data-testid={`low-${l.accountId}`}>
+          <b>{accountName(l.accountId)}</b>
+          <span>{formatMoney(l.short)} under its {formatMoney(l.minimum)} minimum (working balance {formatMoney(l.balance)}).</span>
+          <span class="dim">Move money in to clear this.</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
   {#if repay.length}
     <h3>Loans</h3>
     <ul class="flags">

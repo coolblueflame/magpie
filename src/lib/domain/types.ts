@@ -37,6 +37,8 @@ export interface Account extends Row {
   loan?: LoanTerms;
   /** A coin this tracking account holds; price updates bring its balance to units × CAD price. */
   crypto?: CryptoHolding;
+  /** The working balance this account should stay at or above; below it, Accounts and Review warn. */
+  minBalance?: Cents;
 }
 
 export interface CryptoHolding {

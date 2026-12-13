@@ -253,6 +253,21 @@ describe('AppStore', () => {
     expect(s.state.assignments.some((a) => a.month === '2026-08' && a.amount === 100)).toBe(false);
   });
 
+  test('a minimum balance flags the account while it is under, and clears with undo or by removing it', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const bal = accountBalances(s.accountsSnap, s.transactionsSnap).get('acc_chq')!.working;
+    await s.setMinBalance('acc_chq', bal + 100);
+    expect(s.lowBalances()).toEqual([{ accountId: 'acc_chq', balance: bal, minimum: bal + 100, short: 100 }]);
+    await s.setMinBalance('acc_chq', bal);
+    expect(s.lowBalances()).toEqual([]);
+    expect(await undoStack.undo()).toBe('change the minimum for Chequing');
+    expect(s.lowBalances()).toHaveLength(1);
+    await s.setMinBalance('acc_chq', null);
+    expect(s.state.accounts.find((a) => a.id === 'acc_chq')!.minBalance).toBeUndefined();
+    expect(s.lowBalances()).toEqual([]);
+  });
+
   test('an asset account revalues with a plain adjustment and leaves the investment memory alone', async () => {
     const s = await fresh();
     await s.loadSeed();

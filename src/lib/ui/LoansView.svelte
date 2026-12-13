@@ -195,6 +195,8 @@
   .terms label.check { display: flex; align-items: center; gap: 6px; }
   .terms input { width: 120px; }
   .terms input.label { width: 160px; }
+  /* A date input needs room for the date and its picker button; its natural width fits both. */
+  .terms input[type='date'] { width: auto; }
   .terms input.money { text-align: right; font-family: var(--font-mono); }
   .primary { border-color: var(--blue); color: var(--blue); }
   .error { color: var(--red); }

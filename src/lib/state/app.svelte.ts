@@ -13,6 +13,7 @@ import { needsCategory } from '../domain/ledger';
 import { emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
 import { dueInterest } from '../domain/loans';
 import { repaymentAlerts, repaymentYears, SHORTFALL_BATCH, type RepaymentAlert } from '../domain/repayment';
+import { lowBalances, type LowBalance } from '../domain/minimum';
 import { isPriced, priceAdjustments, priceRowId } from '../domain/crypto';
 import { fetchCadPrices } from '../prices/coingecko';
 import { accountBalances } from '../domain/ledger';
@@ -712,6 +713,17 @@ export class AppStore {
   setAccountKind(id: string, kind: AccountKind, onBudget: boolean): Promise<void> {
     const name = this.state.accounts.find((a) => a.id === id)?.name ?? 'account';
     return this.patchRow<Account>('accounts', id, { kind, onBudget: kind === 'person' ? true : onBudget }, `change ${name}`);
+  }
+
+  /** Set the working balance an account should stay at or above, or `null` to stop watching it. */
+  setMinBalance(id: string, minimum: Cents | null): Promise<void> {
+    const name = this.state.accounts.find((a) => a.id === id)?.name ?? 'account';
+    return this.patchRow<Account>('accounts', id, { minBalance: minimum ?? undefined }, `change the minimum for ${name}`);
+  }
+
+  /** Open accounts under their minimum balance, in list order. */
+  lowBalances(): LowBalance[] {
+    return lowBalances(this.accountsSnap, this.transactionsSnap);
   }
 
   /** A closed account leaves pickers and the accounts list; its rows and history stay. */

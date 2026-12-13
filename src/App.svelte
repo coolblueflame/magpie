@@ -30,7 +30,7 @@
   const onBudgetIds = $derived(new Set(app.state.accounts.filter((a) => a.onBudget).map((a) => a.id)));
   // Sheet rows waiting on a decision count too: Review is where they are settled.
   const reviewCount = $derived(app.state.transactions.filter((t) => t.status === 'new' && onBudgetIds.has(t.accountId)).length + app.sheetFlags.length
-    + app.repaymentAlerts().length);
+    + app.repaymentAlerts().length + app.lowBalances().length);
   const sheetLabel = $derived.by(() => {
     switch (app.sheetStatus) {
       case 'working': return 'Sheet…';

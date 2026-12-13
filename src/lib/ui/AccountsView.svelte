@@ -2,7 +2,7 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
   import { accountBalances } from '../domain/ledger';
-  import { formatMoney } from '../domain/money';
+  import { formatCents, formatMoney, parseCents } from '../domain/money';
   import { navigate } from './router.svelte';
   import { ACCOUNT_KINDS, type Account, type AccountKind } from '../domain/types';
   import { toast, undoToast } from './toast.svelte';
@@ -60,9 +60,26 @@
     await app.setAccountKind(a.id, kindDraft, onBudgetDraft);
     undoToast(`Changed ${a.name}`);
   }
+  // Minimum balance: below it, the row and Review warn until the balance is back up.
+  let editingMin = $state<string | null>(null);
+  let minDraft = $state('');
+  let minError = $state('');
+  function startMin(a: Account) { editingMin = a.id; minDraft = a.minBalance === undefined ? '' : formatCents(a.minBalance); minError = ''; }
+  async function saveMin(a: Account) {
+    const text = minDraft.trim();
+    const cents = text ? parseCents(text) : null;
+    if (text && cents === null) { minError = 'Enter an amount like 2,500.00, or leave it empty to stop watching.'; return; }
+    editingMin = null;
+    if ((cents ?? undefined) === a.minBalance) return;
+    await app.setMinBalance(a.id, cents);
+    undoToast(cents === null ? `Stopped watching ${a.name}` : `Minimum for ${a.name} set to ${formatMoney(cents)}`);
+  }
+  const low = $derived(new Map(app.lowBalances().map((l) => [l.accountId, l])));
+
   const items = (a: Account) => [
     { label: 'Rename', testid: `acct-menu-${a.id}-rename`, run: () => { renaming = a.id; renameDraft = a.name; } },
     { label: 'Change kind', testid: `acct-menu-${a.id}-kind`, run: () => startKind(a) },
+    { label: 'Minimum balance', testid: `acct-menu-${a.id}-minimum`, run: () => startMin(a) },
     { label: 'Move up', testid: `acct-menu-${a.id}-up`, run: () => void app.moveAccount(a.id, -1) },
     { label: 'Move down', testid: `acct-menu-${a.id}-down`, run: () => void app.moveAccount(a.id, 1) },
     { label: a.closed ? 'Reopen' : 'Close', testid: `acct-menu-${a.id}-close`, run: () => void toggleClosed(a) },
@@ -121,7 +138,8 @@
       <tbody>
         {#each accts as a (a.id)}
           {@const b = balances.get(a.id)}
-          <tr data-testid={`acct-${a.id}`} class:closed={a.closed} onclick={(e) => { if (!(e.target as HTMLElement).closest('button, input, select, details, label')) navigate({ name: 'account', id: a.id }); }}>
+          {@const under = low.get(a.id)}
+          <tr data-testid={`acct-${a.id}`} class:closed={a.closed} class:low={!!under} onclick={(e) => { if (!(e.target as HTMLElement).closest('button, input, select, details, label')) navigate({ name: 'account', id: a.id }); }}>
             <td>
               {#if renaming === a.id}
                 <input data-testid={`acct-rename-${a.id}`} bind:value={renameDraft} use:focusOnMount
@@ -141,6 +159,20 @@
                   {#if kindDraft === 'person'}<span class="small">{PERSON_HELP}</span>{/if}
                 </span>
               {:else}{a.kind}{#if a.crypto} <span class="dim" data-testid={`acct-crypto-${a.id}`}>· {formatUnits(a.crypto.units)} {coinLabel(a.crypto.coinId)}</span>{/if}{/if}
+              {#if editingMin === a.id}
+                <span class="kindform">
+                  <input data-testid={`acct-min-${a.id}`} class="min" placeholder="Minimum" bind:value={minDraft} use:focusOnMount
+                    onkeydown={(e) => { if (e.key === 'Enter') void saveMin(a); if (e.key === 'Escape') editingMin = null; }} />
+                  <button data-testid={`acct-min-save-${a.id}`} onclick={() => void saveMin(a)}>Save</button>
+                  <button onclick={() => (editingMin = null)}>Cancel</button>
+                  <span class="small">Below this working balance, this row and Review warn. Leave it empty to stop watching.</span>
+                  {#if minError}<span class="warn" data-testid={`acct-min-error-${a.id}`}>{minError}</span>{/if}
+                </span>
+              {:else if under}
+                <span class="lowtext" data-testid={`acct-low-${a.id}`}>{formatMoney(under.short)} under its minimum</span>
+              {:else if a.minBalance !== undefined}
+                <span class="dim" data-testid={`acct-minimum-${a.id}`}>· min {formatMoney(a.minBalance)}</span>
+              {/if}
             </td>
             <td class={`money ${tone(b?.working ?? 0)}`} data-testid={`acct-working-${a.id}`}>{formatMoney(b?.working ?? 0)}</td>
             <td class={`money ${tone(b?.cleared ?? 0)}`} data-testid={`acct-cleared-${a.id}`}>{formatMoney(b?.cleared ?? 0)}</td>
@@ -173,4 +205,8 @@
   .small { font-size: 0.85rem; max-width: 520px; }
   .kindform { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .warn { color: var(--amber); font-size: 0.85rem; }
+  tr.low td { background: color-mix(in srgb, var(--red) 12%, transparent); }
+  tr.low td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+  .lowtext { color: var(--red); font-weight: 600; margin-left: 6px; }
+  .min { width: 120px; }
 </style>
