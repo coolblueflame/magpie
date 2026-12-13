@@ -40,6 +40,12 @@ This file records where the project stands and what is left, so work can resume 
 - The owner's mortgage migration is a checklist in `private/mortgage-migration.md`, with real numbers, never committed. `private/verify-loan.ts` replays the shipped code on a real file: `npx vite-node private/verify-loan.ts <file.qfx> <openingCents> <preFileCents> <ratePct>`.
 - e2e: `reuseExistingServer` lets Playwright test another worktree's preview server if one holds port 4173. Run `CI=1 npx playwright test` whenever more than one worktree is active.
 
+## Loan repayment window (2026-12-13)
+
+- A loan can be repaid as yearly minimums over a window ("Yearly minimums" on the Loans screen: first repayment year, number of years), the shape of an RRSP Home Buyers' Plan withdrawal. Each year owes what is left divided by the years left, by day 60 of the next year.
+- Review lists a year still short from six months before its deadline until it is paid; after the deadline, "Record it" writes an "Added to income" row (`source.batchId` `shortfall:<year>`) that lowers what is owed.
+- Design: `docs/superpowers/specs/2026-12-13-loan-repayment-window-design.md`. Rules: `src/lib/domain/repayment.ts`.
+
 ## Picking it up on another machine
 
 1. Clone the repo and run `npm ci`. Read `CLAUDE.md` and the spec before changing anything.

@@ -12,6 +12,7 @@ import { autoPayeeId, normalisePayeeKey, payeeLastCategory } from '../domain/pay
 import { needsCategory } from '../domain/ledger';
 import { emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
 import { dueInterest } from '../domain/loans';
+import { repaymentAlerts, repaymentYears, SHORTFALL_BATCH, type RepaymentAlert } from '../domain/repayment';
 import { isPriced, priceAdjustments, priceRowId } from '../domain/crypto';
 import { fetchCadPrices } from '../prices/coingecko';
 import { accountBalances } from '../domain/ledger';
@@ -948,6 +949,28 @@ export class AppStore {
       target: categoryId ? { type: 'category', categoryId } : { type: 'none' },
     };
     return this.addTransaction(draft, payeeName);
+  }
+
+  /** Loans with a repayment window that need attention on `today`: a year due within six months, or missed. */
+  repaymentAlerts(today: string = todayKey()): RepaymentAlert[] {
+    return repaymentAlerts(this.accountsSnap, this.transactionsSnap, today);
+  }
+
+  /**
+   * Record a missed year's shortfall as added to income: one row into the loan dated the
+   * year's deadline, which lowers what is owed as the tax rules do. Nothing when the year is
+   * not missed on `today` (already paid, recorded, or its deadline not yet passed).
+   */
+  async recordShortfall(accountId: string, year: number, today: string = todayKey()): Promise<void> {
+    const account = this.accountsSnap.find((a) => a.id === accountId);
+    const y = account ? repaymentYears(account, this.transactionsSnap, today).find((x) => x.year === year) : undefined;
+    if (!account || !y?.missed) return;
+    const payee = this.ensurePayee('Added to income');
+    await this.commitEdits([...payee.edits, { table: 'transactions', id: nanoid(), create: {
+      accountId, date: y.deadline, memo: `${year} minimum not repaid; added to ${year} income`, amount: y.remaining,
+      cleared: 'cleared', status: 'ok', source: { kind: 'manual', batchId: `${SHORTFALL_BATCH}${year}` },
+      lines: [{ amount: y.remaining, memo: '' }], ...(payee.id ? { payeeId: payee.id } : {}),
+    } as Omit<Transaction, keyof Row> }], `record ${year} shortfall for ${account.name}`);
   }
 
   // ── crypto prices (design 2026-12-12) ───────────────────────────────────

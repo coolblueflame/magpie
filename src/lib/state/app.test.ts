@@ -253,6 +253,28 @@ describe('AppStore', () => {
     expect(s.state.assignments.some((a) => a.month === '2026-08' && a.amount === 100)).toBe(false);
   });
 
+  test('a missed repayment year records as added to income, in one undo entry', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const loan = await s.addAccount('RRSP loan', 'loan', false);
+    await s.addTransaction({ ...emptyDraft(loan.id, '2024-07-19'), outflow: 1500000, cleared: 'cleared' }, 'Withdrawal');
+    await s.setLoanTerms(loan.id, { annualRatePct: 0, standardPayment: 0, generateInterest: false, interestDay: 1, repayment: { firstYear: 2029, years: 15 } });
+    expect(s.repaymentAlerts('2030-03-02')).toEqual([{ kind: 'missed', accountId: loan.id, year: 2029, remaining: 100000, deadline: '2030-03-01' }]);
+
+    await s.recordShortfall(loan.id, 2029, '2030-03-02');
+    const row = s.state.transactions.find((t) => t.accountId === loan.id && t.source.batchId === 'shortfall:2029');
+    expect(row).toMatchObject({ date: '2030-03-01', amount: 100000, status: 'ok', cleared: 'cleared' });
+    expect(s.state.payees.find((p) => p.id === row!.payeeId)?.name).toBe('Added to income');
+    expect(s.repaymentAlerts('2030-03-02')).toEqual([]);
+    // Recording twice, or a year that is not missed, writes nothing.
+    await s.recordShortfall(loan.id, 2029, '2030-03-02');
+    await s.recordShortfall(loan.id, 2030, '2030-03-02');
+    expect(s.state.transactions.filter((t) => t.source.batchId.startsWith('shortfall:'))).toHaveLength(1);
+
+    expect(await undoStack.undo()).toBe('record 2029 shortfall for RRSP loan');
+    expect(s.repaymentAlerts('2030-03-02')).toHaveLength(1);
+  });
+
   test('loan terms post interest rows once per elapsed month; set-balance writes the difference', async () => {
     // setLoanTerms sweeps up to the real today, so the expected rows hold only while the clock
     // reads 2026-08-20. Only Date is faked: IndexedDB's timers have to keep running for real.

@@ -99,6 +99,98 @@ test('a loan paid every two weeks projects payment by payment and keeps its term
   await expect(page.locator('[data-testid^="loan-compounding-"]')).toHaveValue('semiannual');
 });
 
+/** The Review badge's count; 0 when the badge is hidden. */
+async function reviewCount(page: Page): Promise<number> {
+  const badge = page.getByTestId('nav-review-count');
+  return (await badge.count()) ? Number(await badge.textContent()) : 0;
+}
+
+/** An off-budget loan holding a $15,000 withdrawal, repaid over 15 years from 2029; returns its account id. */
+async function addRepaymentLoan(page: Page): Promise<string> {
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('RRSP loan');
+  await page.getByTestId('new-account-kind').selectOption('loan');
+  await page.getByTestId('new-account-onbudget').uncheck();
+  await page.getByTestId('new-account-save').click();
+  await page.locator('tr', { hasText: 'RRSP loan' }).click();
+  await page.getByTestId('add-tx').click();
+  await page.getByTestId('ed-date').fill('2024-07-19');
+  await page.getByTestId('ed-payee').fill('Withdrawal');
+  await page.getByTestId('ed-outflow').fill('15000');
+  await page.getByTestId('ed-save').click();
+  await page.getByTestId('nav-loans').click();
+  const id = (await page.locator('[data-testid^="loan-owed-"]').getAttribute('data-testid'))!.slice('loan-owed-'.length);
+  await page.getByTestId(`loan-rate-${id}`).fill('0');
+  await page.getByTestId(`loan-payment-${id}`).fill('0');
+  await page.getByTestId(`loan-repay-${id}`).check();
+  await page.getByTestId(`loan-repay-first-${id}`).fill('2029');
+  await page.getByTestId(`loan-repay-years-${id}`).fill('15');
+  await page.getByTestId(`loan-save-${id}`).click();
+  return id;
+}
+
+test('a repayment window: the yearly minimum on Loans, a Review alert six months out that stays until paid', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2029, 7, 31, 12));
+  await resetWithSeed(page);
+  // The seed already has rows waiting in Review.
+  const seeded = await reviewCount(page);
+  const id = await addRepaymentLoan(page);
+  const status = page.getByTestId(`loan-repay-status-${id}`);
+  await expect(status).toContainText('2029 minimum: $1,000.00');
+  await expect(status).toContainText('Mar 1, 2030');
+  // A loan with no regular payment shows its window, not a projection that never ends.
+  await expect(page.getByTestId(`loan-projection-${id}`)).toHaveCount(0);
+  await expect.poll(() => reviewCount(page)).toBe(seeded);   // August 31: not six months out yet
+
+  await page.clock.setFixedTime(new Date(2029, 8, 1, 12));
+  await page.reload();
+  await expect(page.getByTestId('nav-review-count')).toHaveText(String(seeded + 1));
+  await page.getByTestId('nav-review').click();
+  const due = page.getByTestId(`repay-due-${id}-2029`);
+  await expect(due).toContainText('RRSP loan');
+  await expect(due).toContainText('$1,000.00');
+  await expect(due).toContainText('Mar 1, 2030');
+
+  // A part payment leaves the alert up with what is left; the rest clears it.
+  await page.goto(`./#/account/${id}`);
+  for (const [date, amount] of [['2029-09-15', '400'], ['2030-01-10', '600']]) {
+    await page.getByTestId('add-tx').click();
+    await page.getByTestId('ed-date').fill(date!);
+    await page.getByTestId('ed-payee').fill('Repayment');
+    await page.getByTestId('ed-inflow').fill(amount!);
+    await page.getByTestId('ed-save').click();
+    if (amount === '400') {
+      await page.getByTestId('nav-review').click();
+      await expect(due).toContainText('$600.00');
+      await page.goto(`./#/account/${id}`);
+    }
+  }
+  await expect.poll(() => reviewCount(page)).toBe(seeded);
+  await page.getByTestId('nav-loans').click();
+  await expect(status).toContainText('2029 minimum met');
+});
+
+test('a missed repayment year records as added to income, and undo brings the alert back', async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2030, 2, 2, 12));
+  await resetWithSeed(page);
+  const seeded = await reviewCount(page);
+  const id = await addRepaymentLoan(page);
+  await expect(page.getByTestId('nav-review-count')).toHaveText(String(seeded + 1));
+  await page.getByTestId('nav-review').click();
+  const missed = page.getByTestId(`repay-missed-${id}-2029`);
+  await expect(missed).toContainText('$1,000.00');
+  await expect(missed).toContainText('2029 income');
+  await page.getByTestId(`repay-record-${id}-2029`).click();
+  await expect(missed).toHaveCount(0);
+  await expect.poll(() => reviewCount(page)).toBe(seeded);
+  await page.getByTestId('nav-loans').click();
+  await expect(page.getByTestId(`loan-owed-${id}`)).toHaveText('$14,000.00');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId(`loan-owed-${id}`)).toHaveText('$15,000.00');
+  await expect(page.getByTestId('nav-review-count')).toHaveText(String(seeded + 1));
+});
+
 test('set balance on a tracking account writes the difference with a remembered payee', async ({ page }) => {
   await resetWithSeed(page);
   await page.goto('./#/account/acc_inv');

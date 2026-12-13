@@ -67,6 +67,12 @@ export interface LoanTerms {
   schedule?: { every: 'month' } | { every: 'two-weeks'; anchor: IsoDate };
   /** How the nominal rate compounds; absent means monthly (rate / 12 a month). */
   compounding?: 'monthly' | 'semiannual';
+  /**
+   * Repaid as yearly minimums over a window (an RRSP Home Buyers' Plan withdrawal, say): each
+   * year owes what is left divided by the years left, by day 60 of the next year
+   * (`repayment.ts`). Absent means no window.
+   */
+  repayment?: { firstYear: number; years: number };
 }
 
 export interface CategoryGroup extends Row {

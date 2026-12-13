@@ -5,7 +5,8 @@
   import { accountBalances } from '../domain/ledger';
   import { projectLoan, whatIf } from '../domain/loans';
   import { formatCents, formatMoney, parseCents } from '../domain/money';
-  import { monthLabel, todayKey } from '../domain/month';
+  import { dayLabel, monthLabel, todayKey } from '../domain/month';
+  import { repaymentNow, repaymentYears } from '../domain/repayment';
   import { DEFAULT_INTEREST_LABEL } from '../domain/loanImport';
   import type { Account, LoanTerms } from '../domain/types';
   import { navigate } from './router.svelte';
@@ -26,7 +27,10 @@
   const owedOf = (a: Account) => -(balances.get(a.id)?.working ?? 0);
 
   // Drafts of the terms per loan, as text, so a half-typed rate does not save.
-  type Draft = { rate: string; payment: string; generate: boolean; day: string; every: 'month' | 'two-weeks'; anchor: string; compounding: 'monthly' | 'semiannual'; label: string };
+  type Draft = {
+    rate: string; payment: string; generate: boolean; day: string; every: 'month' | 'two-weeks'; anchor: string; compounding: 'monthly' | 'semiannual'; label: string;
+    repay: boolean; firstYear: string; years: string;
+  };
   let drafts = $state<Record<string, Draft>>({});
   let lump = $state<Record<string, string>>({});
   let errors = $state<Record<string, string>>({});
@@ -35,6 +39,7 @@
     generate: a.loan?.generateInterest ?? false, day: String(a.loan?.interestDay ?? 1),
     every: a.loan?.schedule?.every ?? 'month', anchor: a.loan?.schedule?.every === 'two-weeks' ? a.loan.schedule.anchor : '',
     compounding: a.loan?.compounding ?? 'monthly', label: a.loan?.interestLabel ?? DEFAULT_INTEREST_LABEL,
+    repay: !!a.loan?.repayment, firstYear: a.loan?.repayment ? String(a.loan.repayment.firstYear) : '', years: String(a.loan?.repayment?.years ?? 15),
   };
   function edit(a: Account, patch: Partial<Draft>) {
     drafts[a.id] = { ...draftOf(a), ...patch };
@@ -50,6 +55,11 @@
       errors[a.id] = 'A two-week schedule needs one payment date.';
       return;
     }
+    const firstYear = Number(d.firstYear), years = Number(d.years);
+    if (d.repay && (!Number.isInteger(firstYear) || firstYear < 1900 || firstYear > 2200 || !Number.isInteger(years) || years < 1 || years > 50)) {
+      errors[a.id] = 'Yearly minimums need a first repayment year (like 2029) and a number of years from 1 to 50.';
+      return;
+    }
     delete errors[a.id];
     const terms: LoanTerms = {
       annualRatePct: rate, standardPayment: payment, generateInterest: d.generate, interestDay: day,
@@ -57,15 +67,24 @@
       ...(d.compounding === 'semiannual' ? { compounding: 'semiannual' } : {}),
       // Absent keeps the default label, so a later change of default reaches loans never customised.
       ...(d.label.trim() !== DEFAULT_INTEREST_LABEL ? { interestLabel: d.label.trim() } : {}),
+      ...(d.repay ? { repayment: { firstYear, years } } : {}),
     };
     await app.setLoanTerms(a.id, terms);
     delete drafts[a.id];
     undoToast(`Loan terms for ${a.name}`);
   }
-  const projectionOf = (a: Account) => (a.loan && owedOf(a) > 0 ? projectLoan(owedOf(a), a.loan, app.currentMonth, { today: todayKey() }) : null);
+  // A loan repaid as yearly minimums has no regular payment, so its projection would read
+  // "never falls"; it shows its window instead.
+  const projectionOf = (a: Account) => (a.loan && !a.loan.repayment && owedOf(a) > 0 ? projectLoan(owedOf(a), a.loan, app.currentMonth, { today: todayKey() }) : null);
   const whatIfOf = (a: Account) => {
     const cents = parseCents(lump[a.id] ?? '');
-    return a.loan && cents && cents > 0 && owedOf(a) > 0 ? whatIf(owedOf(a), a.loan, app.currentMonth, cents, todayKey()) : null;
+    return a.loan && !a.loan.repayment && cents && cents > 0 && owedOf(a) > 0 ? whatIf(owedOf(a), a.loan, app.currentMonth, cents, todayKey()) : null;
+  };
+  /** The repayment window as of today: the year whose deadline is next, and whether an earlier year was missed. */
+  const windowOf = (a: Account) => {
+    const today = todayKey();
+    const years = repaymentYears($state.snapshot(a), app.transactionsSnap, today);
+    return { now: repaymentNow(years, today), missed: years.some((y) => y.missed), today };
   };
   const per = (a: Account) => (a.loan?.schedule?.every === 'two-weeks' ? 'every two weeks' : 'a month');
 </script>
@@ -109,9 +128,33 @@
           <label title="Statement rows that say this, then an amount, bring that amount in as an interest row. Leave empty to import payments whole.">Interest label in statements
             <input data-testid={`loan-label-${a.id}`} class="label" value={d.label} oninput={(e) => edit(a, { label: e.currentTarget.value })} /></label>
         {/if}
+        <label class="check" title="Each year owes what is left divided by the years left, by day 60 of the next year, as an RRSP Home Buyers' Plan withdrawal does. Review warns from six months before each deadline.">
+          <input type="checkbox" data-testid={`loan-repay-${a.id}`} checked={d.repay} onchange={(e) => edit(a, { repay: e.currentTarget.checked })} /> Yearly minimums (like the Home Buyers' Plan)</label>
+        {#if d.repay}
+          <label>First repayment year <input data-testid={`loan-repay-first-${a.id}`} value={d.firstYear} placeholder="2029" oninput={(e) => edit(a, { firstYear: e.currentTarget.value })} /></label>
+          <label>Over how many years <input data-testid={`loan-repay-years-${a.id}`} value={d.years} oninput={(e) => edit(a, { years: e.currentTarget.value })} /></label>
+        {/if}
         <button data-testid={`loan-save-${a.id}`} class="primary" onclick={() => void save(a)}>Save terms</button>
       </div>
       {#if errors[a.id]}<p class="error">{errors[a.id]}</p>{/if}
+      {#if a.loan?.repayment}
+        {@const r = windowOf(a)}
+        <p class="repay" data-testid={`loan-repay-status-${a.id}`}>
+          {#if !r.now}
+            The repayment window ended in {a.loan.repayment.firstYear + a.loan.repayment.years - 1}.
+          {:else}
+            {#if r.today < `${a.loan.repayment.firstYear}-01-01`}Repayments start in {a.loan.repayment.firstYear}.{/if}
+            {#if r.now.minimum > 0 && r.now.remaining === 0}
+              {r.now.year} minimum met ({formatMoney(r.now.repaid)} repaid).
+            {:else}
+              {r.now.year} minimum: {formatMoney(r.now.minimum)}{#if r.now.repaid > 0}, {formatMoney(r.now.repaid)} repaid{/if}.
+              {#if r.now.remaining > 0}<b>{formatMoney(r.now.remaining)}</b> still needed by <b>{dayLabel(r.now.deadline)}</b>, or it is added to your {r.now.year} income.
+                {#if r.today < r.now.alertFrom}Review warns from {dayLabel(r.now.alertFrom)}.{/if}{/if}
+            {/if}
+          {/if}
+          {#if r.missed}<span class="error">A missed year is waiting in Review.</span>{/if}
+        </p>
+      {/if}
       {#if p}
         <div class="projection" data-testid={`loan-projection-${a.id}`}>
           {#if p.stalls}
@@ -155,6 +198,7 @@
   .terms input.money { text-align: right; font-family: var(--font-mono); }
   .primary { border-color: var(--blue); color: var(--blue); }
   .error { color: var(--red); }
+  .repay { margin: 6px 0 10px; }
   .projection label { display: flex; gap: 8px; align-items: center; color: var(--dim); }
   .projection input { width: 120px; text-align: right; font-family: var(--font-mono); }
 </style>
