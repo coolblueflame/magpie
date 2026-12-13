@@ -7,6 +7,18 @@ export function normalisePayeeKey(name: string): string {
 }
 
 /**
+ * The id a background writer (the interest sweep, a price refresh) gives a payee it
+ * has to create. Derived from the name's key, so two devices that each create the
+ * payee before syncing write the same row and the merge keeps one. Percent-encoding
+ * keeps the mapping one-to-one and the id free of spaces and colons.
+ * @param name The payee name as the writer would store it.
+ * @returns `pay_auto_` followed by the encoded key.
+ */
+export function autoPayeeId(name: string): string {
+  return `pay_auto_${encodeURIComponent(normalisePayeeKey(name))}`;
+}
+
+/**
  * The category to pre-fill for a payee: its newest confirmed transaction in an
  * on-budget account with a single categorised, non-transfer line (spec §4.5).
  */

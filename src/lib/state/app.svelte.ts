@@ -8,7 +8,7 @@ import type { YnabImport } from '../domain/ynab';
 import { fillPatches, type AssignmentPatch } from '../domain/goals';
 import { movePatches, type MoveEnd } from '../domain/moves';
 import { formatMoney } from '../domain/money';
-import { normalisePayeeKey } from '../domain/payees';
+import { autoPayeeId, normalisePayeeKey } from '../domain/payees';
 import { needsCategory } from '../domain/ledger';
 import { emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
 import { dueInterest } from '../domain/loans';
@@ -362,14 +362,46 @@ export class AppStore {
     return t;
   }
 
-  /** An existing payee by name or alias, or the edit that creates one. Empty names resolve to no payee. */
+  /** The living payee whose name or alias has this key. */
+  private payeeByKey(key: string): Payee | undefined {
+    return this.state.payees.find((p) => normalisePayeeKey(p.name) === key || p.aliases.includes(key));
+  }
+
+  /**
+   * An existing payee by name or alias, or the edit that creates one. Empty names resolve to no payee.
+   * For names a person typed: the new payee gets a random id, because an undo tombstones it and
+   * a later create under the same id would be skipped. Background writers use autoPayee.
+   */
   ensurePayee(name: string): { id?: string; edits: Edit[] } {
     const key = normalisePayeeKey(name);
     if (!key) return { edits: [] };
-    const existing = this.state.payees.find((p) => normalisePayeeKey(p.name) === key || p.aliases.includes(key));
+    const existing = this.payeeByKey(key);
     if (existing) return { id: existing.id, edits: [] };
     const id = nanoid();
     return { id, edits: [{ table: 'payees', id, create: { name: name.trim(), aliases: [], note: '' } }] };
+  }
+
+  /**
+   * The payee a background writer books its rows to: an existing one by name or alias, else
+   * the row with autoPayeeId(name), so two devices that each run the writer before syncing
+   * create the same payee instead of two.
+   * @param name The payee name; empty resolves to no payee.
+   * @returns The id, and the ops to write before the rows that reference it: a create, a
+   *   revive of the tombstoned row, or nothing when the row is already live (perhaps renamed).
+   */
+  private async autoPayee(name: string): Promise<{ id?: string; ops: BatchOp[] }> {
+    const key = normalisePayeeKey(name);
+    if (!key) return { ops: [] };
+    const existing = this.payeeByKey(key);
+    if (existing) return { id: existing.id, ops: [] };
+    const id = autoPayeeId(name);
+    if (this.state.payees.some((p) => p.id === id)) return { id, ops: [] };
+    // Not live, but on disk: a tombstone. applyBatch skips a create over an existing row,
+    // which would leave the new rows pointing at a payee no list shows, so bring it back.
+    if ((await this.repo.existingIds('payees', [id])).has(id)) {
+      return { id, ops: [{ table: 'payees', id, patch: { deleted: false, name: name.trim() } as Partial<Row> }] };
+    }
+    return { id, ops: [{ table: 'payees', id, create: { name: name.trim(), aliases: [], note: '' } as Omit<Payee, keyof Row> }] };
   }
 
   /**
@@ -591,9 +623,9 @@ export class AppStore {
       const due = candidates.filter((d) => !onDisk.has(d.id));
       if (!due.length) continue;
       if (!payeeId) {
-        const p = this.ensurePayee('Interest');
+        const p = await this.autoPayee('Interest');
         payeeId = p.id;
-        ops.push(...p.edits.map((e) => ('create' in e ? { table: e.table, id: e.id, create: e.create } : { table: e.table, id: e.id, patch: e.patch })));
+        ops.push(...p.ops);
       }
       for (const d of due) {
         ops.push({ table: 'transactions', id: d.id, create: {
