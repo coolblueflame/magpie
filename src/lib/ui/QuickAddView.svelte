@@ -11,7 +11,7 @@
   import { payeeUsage } from '../domain/payees';
   import { undoStack } from '../state/undo.svelte';
   import { shareSplit } from '../domain/shares';
-  import { emptyDraft, type TxDraft } from '../domain/transactions';
+  import { draftFromTransaction, emptyDraft, type TxDraft } from '../domain/transactions';
   import { RTA, type Transaction } from '../domain/types';
   import type { PhotoRead } from '../receipts/readPhoto';
   import ReceiptPhoto from './ReceiptPhoto.svelte';
@@ -84,6 +84,20 @@
     .filter((t) => t !== undefined));
   const accountName = (id: string) => app.state.accounts.find((a) => a.id === id)?.name ?? '?';
   const payeeName = (id?: string) => (id ? app.state.payees.find((p) => p.id === id)?.name ?? '' : '');
+  /** The row from either list open for editing in place; editing here keeps the folder pass where it is. */
+  let editingRow = $state<string | null>(null);
+  const toggleRow = (id: string) => (editingRow = editingRow === id ? null : id);
+  async function saveRow(t: Transaction, draft: TxDraft, payee: string, shared: Share | undefined) {
+    await app.updateTransaction(t.id, draft, payee, shared);
+    editingRow = null;
+    undoToast('Saved transaction');
+  }
+  async function deleteRow(t: Transaction) {
+    editingRow = null;
+    await app.deleteTransaction(t.id);
+    undoToast('Deleted transaction');
+  }
+
   function categoryLabel(t: Transaction): string {
     if (t.lines.length > 1) return `Split (${t.lines.length})`;
     const line = t.lines[0];
@@ -355,7 +369,7 @@
       <h3>Already entered</h3>
       <ul data-testid="qa-skipped">
         {#each skipped as { t, merged } (t.id)}
-          <li>
+          <li><button type="button" class="row" title="Edit this row" data-testid={`qa-row-${t.id}`} onclick={() => toggleRow(t.id)}>
             <span class="date">{t.date}</span>
             <span>{accountName(t.accountId)}</span>
             <span class="payee">{payeeName(t.payeeId)}</span>
@@ -363,7 +377,8 @@
             <span class="money">{formatMoney(t.amount)}</span>
             <span class="dim">{receiptLabel(t)}</span>
             <span class="dim">{merged ? 'merged' : 'skipped'}</span>
-          </li>
+          </button></li>
+          {#if editingRow === t.id}{@render rowEditor(t)}{/if}
         {/each}
       </ul>
     {/if}
@@ -371,7 +386,7 @@
       <h3>Added this visit</h3>
       <ul data-testid="qa-added">
         {#each added as t (t.id)}
-          <li>
+          <li><button type="button" class="row" title="Edit this row" data-testid={`qa-row-${t.id}`} onclick={() => toggleRow(t.id)}>
             <span class="date">{t.date}</span>
             <span>{accountName(t.accountId)}</span>
             <span class="payee">{payeeName(t.payeeId)}</span>
@@ -379,7 +394,8 @@
             <span class="money">{formatMoney(t.amount)}</span>
             <span class="dim">{receiptLabel(t)}</span>
             <span class="dim">{t.shared ? `shared ${t.shared.percent}%` : ''}</span>
-          </li>
+          </button></li>
+          {#if editingRow === t.id}{@render rowEditor(t)}{/if}
         {/each}
       </ul>
     {/if}
@@ -389,6 +405,14 @@
     <aside class="side"><ReceiptPhoto src={current.result.previewUrl} /></aside>
   {/if}
 </section>
+
+{#snippet rowEditor(t: Transaction)}
+  <li class="edit">
+    <TransactionEditor draft={draftFromTransaction($state.snapshot(t))} txId={t.id} payeeName={payeeName(t.payeeId)}
+      shared={t.shared ? { accountId: t.shared.accountId, percent: t.shared.percent } : null}
+      onSave={(d, p, sh) => saveRow(t, d, p, sh)} onCancel={() => (editingRow = null)} onDelete={() => void deleteRow(t)} />
+  </li>
+{/snippet}
 
 <style>
   .quick { max-width: 960px; margin: 0 auto; padding: 16px 24px; }
@@ -403,7 +427,11 @@
   .dim { color: var(--dim); }
   .small { font-size: 0.85rem; margin: 0 0 10px; }
   ul { list-style: none; margin: 0; padding: 0; }
-  li { display: grid; grid-template-columns: 110px 150px 1fr 170px 100px 170px 90px; gap: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  button.row:hover { background: rgba(57, 135, 229, 0.08); }
+  li.edit { display: block; padding: 8px 0 12px; }
+  li { border-bottom: 1px solid var(--line); }
+  button.row { display: grid; grid-template-columns: 110px 150px 1fr 170px 100px 170px 90px; gap: 12px; padding: 6px 8px; width: 100%;
+    background: none; border: 0; border-radius: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .date { color: var(--dim); font-family: var(--font-mono); }
   .money { text-align: right; font-family: var(--font-mono); }
 </style>

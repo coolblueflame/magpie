@@ -91,6 +91,17 @@ test('quick add works through a folder of receipt photos, prefilling what it rea
   await expect(page.getByTestId('ed-outflow')).toHaveValue('42.10');
   await page.getByTestId('ed-save').click();
 
+  // A row in "Added this visit" opens for editing in place, and the photo being checked stays put.
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
+  const added = page.getByTestId('qa-added');
+  await added.locator('li').first().click();
+  await expect(added.getByTestId('ed-payee')).toHaveValue('Corner Grocer');
+  await added.getByTestId('ed-payee').fill('Corner Grocery');
+  await added.getByTestId('ed-save').click();
+  await expect(added.getByTestId('ed-payee')).toHaveCount(0);
+  await expect(added).toContainText('Corner Grocery');
+  await expect(page.getByTestId('qa-queue')).toContainText('IMG_0002.png');
+
   // The second photo's card is not one of the owner's: it is filled in, with a warning.
   await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
   await expect(page.getByTestId('ed-outflow')).toHaveValue('12.34', { timeout: 60_000 });
