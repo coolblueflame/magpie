@@ -243,6 +243,15 @@
     await advance();
   }
 
+  /** Puts the shown photo at the end of this pass's queue, unfinished, and shows the next. */
+  async function skipPhoto() {
+    if (!current) return;
+    const { file } = current;
+    current = null;
+    queue = [...queue.slice(0, position), ...queue.slice(position + 1), file];
+    await show();
+  }
+
   /** Leaves the shown photo for the next in the queue, letting go of the preview of one finished long ago. */
   async function advance() {
     const file = current?.file;
@@ -291,7 +300,7 @@
           {#if position < queue.length}
             Receipt {position + 1} of {queue.length} · {queue[position]!.name}
             {#if reading}<span class="dim">Reading the photo…</span>{/if}
-            <button type="button" data-testid="qa-photo-skip" disabled={!current} onclick={() => finishPhoto(false)} title="Leave it for a later visit">Skip</button>
+            <button type="button" data-testid="qa-photo-skip" disabled={!current} onclick={skipPhoto} title="Come back to it at the end of this pass">Skip</button>
             <button type="button" data-testid="qa-photo-none" disabled={!current} title="Nothing to enter; don't show it again"
               onclick={async () => { await finishPhoto(true, undoStack.latest?.id, `not an expense: ${current?.file.name}`); undoToast('Not an expense'); }}>Not an expense</button>
           {:else}

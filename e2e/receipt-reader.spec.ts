@@ -90,9 +90,13 @@ test('quick add works through a folder of receipt photos, prefilling what it rea
   // Typing in the field clears its warning.
   await page.getByTestId('ed-card').fill('4321');
   await expect(page.getByTestId('ed-warn-card')).toHaveCount(0);
-  await page.getByTestId('qa-photo-skip').click();
-  await expect(page.getByTestId('qa-queue')).toContainText('All 2 receipts gone through');
   await expect(page.getByTestId('qa-added')).toContainText('Corner Grocer');
+  // A skipped photo comes back at the end of the pass: here it is the only one left.
+  await page.getByTestId('qa-photo-skip').click();
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
+  await expect(page.getByTestId('qa-queue')).toContainText('IMG_0002.png');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('12.34');
+  await expect(page.getByTestId('qa-queue')).not.toContainText('gone through');
 
   // Next visit, the finished photo is left out; the skipped one is still there.
   await page.reload();
