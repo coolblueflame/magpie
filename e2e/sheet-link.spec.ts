@@ -146,6 +146,22 @@ test("merging a receipt into a partner row writes the receipt's total and percen
   await expect(page.getByTestId('nav-sheet')).not.toContainText('error');
 });
 
+test('merging a receipt into a card row with a share chosen in quick add splits the row and writes it to the sheet', async ({ page, context }) => {
+  const sheet = await connected(page, context);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-account').selectOption({ label: 'Card' });
+  await page.getByTestId('ed-date').fill(`${YEAR}-${MONTH}-03`);
+  await page.getByTestId('ed-outflow').fill('123.45');
+  await page.getByTestId('ed-shared-person').selectOption({ label: 'Partner' });
+  await page.getByTestId('ed-shared-percent').fill('40');
+  await page.getByTestId('ed-nearby-seed_t13').getByRole('button', { name: 'Merge' }).click();
+  await expect(page.getByTestId('qa-skipped')).toContainText('merged');
+
+  await expect.poll(() => rowFor(sheet, 'seed_t13'), { timeout: 10000 }).toEqual([`${MON} 3, ${YEAR}`, '$123.45', '$0.00', '40', 'Grocer', 'Groceries']);
+  await page.goto('./#/account/acc_card');
+  await expect(page.getByTestId('shared-seed_t13')).toContainText('shared 40%');
+});
+
 test("a sheet-side edit shows Changed in the sheet, and Keep Magpie's writes Magpie's back", async ({ page, context }) => {
   const sheet = await connected(page, context);
   await shareGrocer(page, '40');

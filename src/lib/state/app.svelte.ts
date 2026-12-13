@@ -705,8 +705,13 @@ export class AppStore {
    * sheet, with the receipt's total and their percent, takes the user's share of that total and
    * is marked so the next sheet sync writes the total and percent to the partner's row. Any
    * other row keeps its amount, so a typed total must equal it; throws when it does not.
+   * @param opts.receiptLines The receipt photo's header (receiptKeys), remembered on the row's payee.
+   * @param opts.shared A share chosen in quick add; it splits the row (and, with the sheet linked,
+   *   writes it there) unless it is the share the row already has. Ignored on a partner's sheet row.
    */
-  async mergeReceipt(id: string, draft: TxDraft, payeeName: string, receipt: { total: Cents; percent: number } | null, receiptLines?: string[]): Promise<void> {
+  async mergeReceipt(id: string, draft: TxDraft, payeeName: string, receipt: { total: Cents; percent: number } | null,
+    opts: { receiptLines?: string[]; shared?: { accountId: string; percent: number } | null } = {}): Promise<void> {
+    const { receiptLines } = opts;
     // Plain copies: a patch built from the live proxies cannot be stored by IndexedDB.
     const existing = this.transactionsSnap.find((t) => t.id === id && !t.deleted);
     if (!existing) throw new Error('That row is gone.');
@@ -739,9 +744,15 @@ export class AppStore {
     const typedPayee = payeeName.trim() ? payeeName : undefined;
     // The receipt is kept whenever the row ends up as the user's share of it.
     if (receipt && receipt.total > 0 && -shareSplit(receipt.total, receipt.percent).mine === amount) merged.receipt = receipt;
-    const { fields, edits } = this.resolveDraft(merged, typedPayee, undefined, existing);
+    // Choosing no share keeps the row's own, and the row's own share re-chosen leaves its lines alone.
+    const ownShare = existing.shared ? `${existing.shared.accountId}|${existing.shared.percent}` : '';
+    const shared = !link && opts.shared && `${opts.shared.accountId}|${opts.shared.percent}` !== ownShare ? opts.shared : undefined;
+    const sheet = shared
+      ? await this.sheetShareEdits(id, this.draftBase(merged), this.draftPayeeName(merged, typedPayee), shared, existing)
+      : { edits: [] as Edit[], claim: undefined };
+    const { fields, edits } = this.resolveDraft(merged, typedPayee, shared, existing, sheet.claim);
     edits.push(...this.receiptLineEdits(fields.payeeId, edits, receiptLines));
-    edits.push({ table: 'transactions', id, patch: fields as Partial<Row> });
+    edits.push({ table: 'transactions', id, patch: fields as Partial<Row> }, ...sheet.edits);
     // `seen` rides along unchanged so that undo, after the sheet took the write, puts back the
     // last read: the sheet's new numbers then come back as a sheet edit to review, not silently kept.
     if (toSheet) edits.push({ table: 'sheetRows', id: link!.id, patch: { want: { total: receipt!.total, percent: receipt!.percent }, seen: link!.seen } as Partial<Row> });

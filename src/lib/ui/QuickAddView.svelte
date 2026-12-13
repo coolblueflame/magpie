@@ -68,11 +68,12 @@
     await finishPhoto(true, before, `already entered: ${payeeName(tx.payeeId) || 'a row'}`, () => unnote(tx.id));
   }
   /** Throws to the editor, which shows why the merge was refused. */
-  async function merge(tx: Transaction, draft: TxDraft, payee: string, receipt: { total: number; percent: number } | null) {
+  async function merge(tx: Transaction, draft: TxDraft, payee: string, receipt: { total: number; percent: number } | null, shared: Share | null) {
     const before = undoStack.latest?.id;
     remember({ ...draft, ...(receipt ? { receipt } : {}) }, payee);
-    await app.mergeReceipt(tx.id, draft, payee, receipt, learnKeys());
+    await app.mergeReceipt(tx.id, draft, payee, receipt, { receiptLines: learnKeys(), shared });
     keep(draft.accountId, draft.date);
+    share = shared;
     note(tx.id, true);
     entry++;
     await finishPhoto(true, before, '', () => unnote(tx.id));

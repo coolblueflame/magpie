@@ -84,7 +84,7 @@ describe('AppStore', () => {
     const s = await fresh();
     await s.loadSeed();
     const tx = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500 }, 'Paper Shop');
-    await s.mergeReceipt(tx.id, { ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500 }, '', null, ['paper shop']);
+    await s.mergeReceipt(tx.id, { ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500 }, '', null, { receiptLines: ['paper shop'] });
     const payee = () => s.state.payees.find((p) => p.id === s.state.transactions.find((t) => t.id === tx.id)!.payeeId)!;
     expect(payee().receiptLines).toEqual(['paper shop']);
     await s.rememberReceipt(tx.id, ['12 example']);
@@ -974,6 +974,26 @@ describe('AppStore: shared sheet link', () => {
     await undoStack.undo();
     expect(linkOf(s, `mg_${tx.id}`)).toBeUndefined();
     expect(s.state.transactions.find((t) => t.id === tx.id)!.shared).toBeUndefined();
+  });
+
+  test('a receipt merged into a card row with a share chosen splits the row and links it to the sheet, in one undo entry', async () => {
+    const { s, tx, card, partner } = await sheetStore();
+    await s.mergeReceipt(tx.id, { ...emptyDraft(card.id, '2026-12-03'), outflow: 2899 }, '', null, { shared: { accountId: partner.id, percent: 40 } });
+    const row = () => s.state.transactions.find((t) => t.id === tx.id)!;
+    expect(row().shared).toMatchObject({ accountId: partner.id, percent: 40, total: 2899 });
+    expect(row().lines.some((l) => l.transferAccountId === partner.id)).toBe(true);
+    expect(linkOf(s, `mg_${tx.id}`)).toMatchObject({ owner: 'magpie', transactionId: tx.id, personAccountId: partner.id });
+    expect(undoStack.entries).toHaveLength(1);
+    await undoStack.undo();
+    expect(row().shared).toBeUndefined();
+    expect(linkOf(s, `mg_${tx.id}`)).toBeUndefined();
+  });
+
+  test('a receipt merged without a share keeps the share the row already has', async () => {
+    const { s, tx, draft, card, partner } = await sheetStore(false);
+    await share(s, tx.id, draft, partner.id);
+    await s.mergeReceipt(tx.id, { ...emptyDraft(card.id, '2026-12-03'), memo: 'weekly shop', outflow: 2899 }, '', null);
+    expect(s.state.transactions.find((t) => t.id === tx.id)).toMatchObject({ memo: 'weekly shop', shared: { percent: 35 } });
   });
 
   test('re-sharing after an undo brings the same link back', async () => {

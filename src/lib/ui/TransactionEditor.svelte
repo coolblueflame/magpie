@@ -27,7 +27,7 @@
     /** With chooseAccount: list the chosen account's rows near this date, each with a button that calls this instead of saving. */
     onSkip?: (tx: Transaction, accountId: string, date: string) => void;
     /** With onSkip: a second button that puts what was typed onto that row; `receipt` is set when a person paid. */
-    onMerge?: (tx: Transaction, draft: TxDraft, payeeName: string, receipt: { total: number; percent: number } | null) => Promise<void>;
+    onMerge?: (tx: Transaction, draft: TxDraft, payeeName: string, receipt: { total: number; percent: number } | null, shared: { accountId: string; percent: number } | null) => Promise<void>;
     /** The field that takes the keyboard on mount. */
     focus?: 'date' | 'payee';
     /** shared: undefined = unchanged (keep the stored split as edited), an object = re-derive, null = clear. */
@@ -112,7 +112,7 @@
   async function merge(tx: Transaction) {
     error = '';
     try {
-      await onMerge?.(tx, { ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), typedReceipt);
+      await onMerge?.(tx, { ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), typedReceipt, sharedChoice);
     } catch (e) { error = (e as Error).message; }
   }
 
