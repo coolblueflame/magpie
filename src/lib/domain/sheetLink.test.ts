@@ -285,7 +285,7 @@ describe('planSheetLink: rows the sheet owns', () => {
     const row = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
     const p = planSheetLink(input({ tabs: [tab('2026', [row])] }));
     const created = p.edits.find((e) => e.table === 'transactions' && 'create' in e)!;
-    expect(created).toMatchObject({ create: { accountId: 'partner', date: '2026-12-05', amount: -3900, externalId: 'sheet:sh_p', memo: 'Pets', status: 'new' } });
+    expect(created).toMatchObject({ create: { accountId: 'partner', date: '2026-12-05', amount: -3900, externalId: 'sheet:sh_p', memo: 'Pets', status: 'new', receipt: { total: 6000, percent: 35 } } });
     expect(edit(p, 'sheetRows', 'sh_p')).toEqual({ table: 'sheetRows', id: 'sh_p', create: { year: '2026', owner: 'sheet', transactionId: created.id, seen: hashOf(row) } });
   });
   test('two devices that import the same partner row create the same transaction and payee ids', () => {
@@ -311,8 +311,17 @@ describe('planSheetLink: rows the sheet owns', () => {
     const after = cells('Dec 6, 2026', '$0.00', '$80.00', '35', 'Pet Store', 'Pets', 'sh_p');
     const old = tx({ id: 't8', accountId: 'partner', date: '2026-12-05', amount: -3900, status: 'ok', shared: undefined, lines: [{ amount: -3900, memo: '', categoryId: 'c9' }] });
     const p = planSheetLink(input({ tabs: [tab('2026', [after])], transactions: [old], links: [{ ...st, id: 'sh_p', year: '2026', owner: 'sheet', transactionId: 't8', seen: hashOf(before) }] }));
-    expect(edit(p, 'transactions', 't8')).toEqual({ table: 'transactions', id: 't8', patch: { date: '2026-12-06', amount: -5200, lines: [{ amount: -5200, memo: '', categoryId: 'c9' }], status: 'new' } });
+    expect(edit(p, 'transactions', 't8')).toEqual({ table: 'transactions', id: 't8', patch: { date: '2026-12-06', amount: -5200, lines: [{ amount: -5200, memo: '', categoryId: 'c9' }], status: 'new', receipt: { total: 8000, percent: 35 } } });
     expect(edit(p, 'sheetRows', 'sh_p')).toEqual({ table: 'sheetRows', id: 'sh_p', patch: { seen: hashOf(after) } });
+  });
+  test('an unchanged partner row records its total and percent on the transaction once, then plans nothing', () => {
+    const row = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
+    const old = tx({ id: 't8', accountId: 'partner', date: '2026-12-05', amount: -3900, status: 'ok', shared: undefined, lines: [{ amount: -3900, memo: '', categoryId: 'c9' }] });
+    const link: SheetRowLink = { ...st, id: 'sh_p', year: '2026', owner: 'sheet', transactionId: 't8', seen: hashOf(row) };
+    const first = planSheetLink(input({ tabs: [tab('2026', [row])], transactions: [old], links: [link] }));
+    expect(first.edits).toEqual([{ table: 'transactions', id: 't8', patch: { receipt: { total: 6000, percent: 35 } } }]);
+    const again = planSheetLink(input({ tabs: [tab('2026', [row])], transactions: [{ ...old, receipt: { total: 6000, percent: 35 } }], links: [link] }));
+    expect(again.edits).toEqual([]);
   });
   describe('a receipt merged into a partner row', () => {
     const before = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
@@ -344,7 +353,7 @@ describe('planSheetLink: rows the sheet owns', () => {
       const theirs = cells('Dec 6, 2026', '$0.00', '$70.00', '35', 'Pet Store', 'Pets', 'sh_p');
       const p = planSheetLink(input({ tabs: [tab('2026', [theirs])], transactions: [merged], links: [wanting(before)] }));
       expect(opsFor(p)).toEqual([]);
-      expect(edit(p, 'transactions', 't8')).toEqual({ table: 'transactions', id: 't8', patch: { date: '2026-12-06', amount: -4550, lines: [{ amount: -4550, memo: '', categoryId: 'c1' }], status: 'new' } });
+      expect(edit(p, 'transactions', 't8')).toEqual({ table: 'transactions', id: 't8', patch: { date: '2026-12-06', amount: -4550, lines: [{ amount: -4550, memo: '', categoryId: 'c1' }], status: 'new', receipt: { total: 7000, percent: 35 } } });
       expect(p.edits.filter((e) => e.table === 'sheetRows')).toEqual([{ table: 'sheetRows', id: 'sh_p', patch: { want: undefined } }, { table: 'sheetRows', id: 'sh_p', patch: { seen: hashOf(theirs) } }]);
     });
     test('a merge the sheet already shows, seen without this cycle\'s write (a lost reply, another device), is adopted and the merged lines stay', () => {

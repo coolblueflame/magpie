@@ -175,6 +175,11 @@ export interface Transaction extends Row {
    * total what both people paid together (absent means the whole amount, the simple case).
    */
   shared?: { accountId: string; percent: number; total?: Cents };
+  /**
+   * On a row a person account paid: the receipt's total and the person's percent its amount was
+   * worked out from. Display only; trusted while the amount is still the user's share of it.
+   */
+  receipt?: { total: Cents; percent: number };
   lines: Line[];
 }
 

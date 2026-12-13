@@ -4,6 +4,7 @@
  * percent that can differ from the usual one and sometimes for a total that is not the
  * receipt's, so nearby rows are all shown and the amount only ranks them.
  */
+import { formatMoney } from './money';
 import { shareSplit } from './shares';
 import type { Account, Cents, IsoDate, Transaction } from './types';
 
@@ -39,6 +40,32 @@ export function alreadyEntered(transactions: Transaction[], account: Account, da
     .map((tx) => ({ tx, fits: amounts.has(tx.amount), gap: Math.abs(dayNumber(tx.date) - day) }))
     .sort((a, b) => Number(b.fits) - Number(a.fits) || a.gap - b.gap || (a.tx.date < b.tx.date ? -1 : a.tx.date > b.tx.date ? 1 : 0))
     .map(({ tx, fits }) => ({ tx, fits }));
+}
+
+/** A receipt's total and the other person's percent of it. */
+export type Receipt = { total: Cents; percent: number };
+
+/**
+ * Whether two receipts are the same. The percent compares within a hundredth: a percent read
+ * from the sheet as 100 minus a fraction does not come back exact.
+ */
+export function sameReceipt(a: Receipt | undefined, b: Receipt): boolean {
+  return !!a && a.total === b.total && Math.abs(a.percent - b.percent) < 0.01;
+}
+
+/**
+ * The receipt behind a row a person paid, while the row's amount is still the user's share of
+ * it; undefined when none was recorded or the amount was changed since.
+ */
+export function receiptOf(tx: Transaction): Receipt | undefined {
+  const r = tx.receipt;
+  return r && -shareSplit(r.total, r.percent).mine === tx.amount ? r : undefined;
+}
+
+/** "of $80.00 at their 50%" for a row with a receipt behind it, else ''. */
+export function receiptLabel(tx: Transaction): string {
+  const r = receiptOf(tx);
+  return r ? `of ${formatMoney(r.total)} at their ${Math.round(r.percent * 100) / 100}%` : '';
 }
 
 /** The open account that lists this four-digit card ending, or null. */

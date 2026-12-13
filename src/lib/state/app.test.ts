@@ -1095,10 +1095,17 @@ describe('AppStore: shared sheet link', () => {
     expect(t.lines.map((l) => [l.categoryId, l.amount, l.memo])).toEqual([['cat_groc', -3000, ''], ['cat_util', -1000, 'treats']]);
     expect(s.state.payees.find((p) => p.id === t.payeeId)!.name).toBe('Pet Shop');
     expect(linkOf(s, 'sh_p')!.want).toEqual({ total: 8000, percent: 50 });
+    expect(t.receipt).toEqual({ total: 8000, percent: 50 });
     expect(undoStack.entries).toHaveLength(1);
     await undoStack.undo();
     expect(s.state.transactions.find((x) => x.id === ptx.id)!.amount).toBe(-3900);
     expect(linkOf(s, 'sh_p')!.want).toBeUndefined();
+  });
+
+  test('a row added from a receipt a person paid keeps the receipt total and their percent', async () => {
+    const { s, partner } = await sheetStore(false);
+    const t = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 1684, receipt: { total: 4210, percent: 60 } }, 'Bakery');
+    expect(s.state.transactions.find((x) => x.id === t.id)!.receipt).toEqual({ total: 4210, percent: 60 });
   });
 
   test('mergeReceipt onto a partner row: the amount is the share of the total, and a different typed amount is refused', async () => {

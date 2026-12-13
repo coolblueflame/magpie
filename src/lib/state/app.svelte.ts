@@ -734,6 +734,8 @@ export class AppStore {
       outflow: amount < 0 ? -amount : 0, inflow: amount > 0 ? amount : 0,
     };
     const typedPayee = payeeName.trim() ? payeeName : undefined;
+    // The receipt is kept whenever the row ends up as the user's share of it.
+    if (receipt && receipt.total > 0 && -shareSplit(receipt.total, receipt.percent).mine === amount) merged.receipt = receipt;
     const { fields, edits } = this.resolveDraft(merged, typedPayee, undefined, existing);
     edits.push({ table: 'transactions', id, patch: fields as Partial<Row> });
     // `seen` rides along unchanged so that undo, after the sheet took the write, puts back the

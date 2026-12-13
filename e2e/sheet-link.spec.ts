@@ -129,8 +129,11 @@ test("merging a receipt into a partner row writes the receipt's total and percen
   await page.getByTestId('ed-receipt-percent').fill('50');
   await page.getByTestId('ed-memo').fill('Food and treats');
   const nearby = page.getByTestId('ed-nearby').locator('li', { hasText: 'Pet Store' });
+  // The partner's row shows the receipt behind it, not only the share.
+  await expect(nearby).toContainText('of $60.00 at their 35%');
   await nearby.getByRole('button', { name: 'Merge' }).click();
   await expect(page.getByTestId('qa-skipped')).toContainText('merged');
+  await expect(page.getByTestId('qa-skipped')).toContainText('of $80.00 at their 50%');
 
   // The partner's row now holds the receipt's total and percent; their date and text stay.
   await expect.poll(() => sheet.tab(YEAR)[1]!.slice(0, 6), { timeout: 10000 }).toEqual([`${MON} 5, ${YEAR}`, '$0.00', '$80.00', '50', 'Pet Store', 'Pets']);

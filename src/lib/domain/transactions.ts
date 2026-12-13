@@ -20,6 +20,8 @@ export interface TxDraft {
   split: boolean;
   target: LineTarget;
   lines: LineDraft[];
+  /** Set when saving a receipt a person paid; stored as the transaction's `receipt`. */
+  receipt?: { total: Cents; percent: number };
 }
 
 function targetOf(line: Line): LineTarget {
@@ -69,7 +71,7 @@ export function draftFromTransaction(tx: Transaction): TxDraft {
  * except a missing category, which leaves the row `new` (spec §4.6).
  */
 export function fieldsFromDraft(draft: TxDraft, accountsById: Map<string, Account>):
-  Pick<Transaction, 'accountId' | 'date' | 'payeeId' | 'memo' | 'amount' | 'cleared' | 'status' | 'lines'> {
+  Pick<Transaction, 'accountId' | 'date' | 'payeeId' | 'memo' | 'amount' | 'cleared' | 'status' | 'lines' | 'receipt'> {
   const amount = draft.inflow - draft.outflow;
   const lines = draft.split
     ? draft.lines.map((l) => lineOf(l.target, l.amount, l.memo))
@@ -90,5 +92,6 @@ export function fieldsFromDraft(draft: TxDraft, accountsById: Map<string, Accoun
   return {
     accountId: draft.accountId, date: draft.date, memo: draft.memo, amount, cleared: draft.cleared, status, lines,
     ...(draft.payeeId ? { payeeId: draft.payeeId } : {}),
+    ...(draft.receipt ? { receipt: draft.receipt } : {}),
   };
 }

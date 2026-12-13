@@ -4,7 +4,7 @@
   import { formatCents, formatMoney, parseCents } from '../domain/money';
   import type { LineTarget, TxDraft } from '../domain/transactions';
   import type { Transaction } from '../domain/types';
-  import { alreadyEntered, cardAccount, NEARBY_DAYS } from '../domain/receipts';
+  import { alreadyEntered, cardAccount, NEARBY_DAYS, receiptLabel } from '../domain/receipts';
   import { shareSplit } from '../domain/shares';
   import CategoryPicker from './CategoryPicker.svelte';
   import { focusOnMount } from './focusOnMount';
@@ -93,13 +93,16 @@
   const payeeOf = (t: Transaction) => (t.payeeId ? app.state.payees.find((p) => p.id === t.payeeId)?.name ?? '' : '');
   /** A split must add up before its lines can go onto another row. */
   const canMerge = $derived(!d.split || (remainder === 0 && d.lines.length > 0));
+  /** The receipt total and percent typed for a purchase a person paid, when both are usable. */
+  const typedReceipt = $derived.by(() => {
+    const p = Number(receiptPercent);
+    return paidByPerson && receiptCents > 0 && receiptPercent.trim() !== '' && Number.isFinite(p) && p >= 0 && p <= 100
+      ? { total: receiptCents, percent: p } : null;
+  });
   async function merge(tx: Transaction) {
     error = '';
-    const p = Number(receiptPercent);
-    const receipt = paidByPerson && receiptCents > 0 && receiptPercent.trim() !== '' && Number.isFinite(p) && p >= 0 && p <= 100
-      ? { total: receiptCents, percent: p } : null;
     try {
-      await onMerge?.(tx, { ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), receipt);
+      await onMerge?.(tx, { ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), typedReceipt);
     } catch (e) { error = (e as Error).message; }
   }
 
@@ -145,7 +148,9 @@
       // Only a changed share re-derives the lines; a memo edit on a claim-based split must not.
       const key = (s: { accountId: string; percent: number } | null | undefined) => (s ? `${s.accountId}|${s.percent}` : '');
       const sharedArg = key(initialShared) === key(sharedChoice) ? undefined : (sharedChoice ?? null);
-      await onSave({ ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), sharedArg);
+      // The receipt goes along only while the amount is still the share of it (an outflow edited by hand drops it).
+      const receipt = typedReceipt && -shareSplit(typedReceipt.total, typedReceipt.percent).mine === total ? { receipt: typedReceipt } : {};
+      await onSave({ ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0, ...receipt }, payee.trim(), sharedArg);
     } catch (e) { error = (e as Error).message; }
   }
   function onKey(e: KeyboardEvent) {
@@ -249,6 +254,7 @@
             <span>{payeeOf(n.tx)}</span>
             <span class="hint">{n.tx.memo}</span>
             <span class="money">{formatMoney(n.tx.amount)}</span>
+            <span class="hint">{receiptLabel(n.tx)}</span>
             <span class="fits">{n.fits ? 'amount fits' : ''}</span>
             <span class="row-actions">
               <button onclick={() => onSkip?.(n.tx, d.accountId, d.date)}>Already entered</button>
@@ -283,7 +289,7 @@
   .account input.money { width: 110px; }
   .hint { color: var(--dim); font-size: 0.85rem; }
   .nearby ul { list-style: none; margin: 4px 0 0; padding: 0; }
-  .nearby li { display: grid; grid-template-columns: 100px 1fr 1fr 100px 100px auto; gap: 10px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); }
+  .nearby li { display: grid; grid-template-columns: 100px 1fr 1fr 90px 170px 90px auto; gap: 10px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); }
   .nearby .date { color: var(--dim); font-family: var(--font-mono); }
   .fits { color: var(--teal); font-size: 0.85rem; }
   .row-actions { display: flex; gap: 6px; }

@@ -9,6 +9,7 @@ import type { CellValue, SheetOp, TabState } from '../sheetlink/protocol';
 import { foldEdits, planImport, type ImportCandidate, type PlanEdit } from './importPlan';
 import { matchTransactions } from './matcher';
 import { parseCents } from './money';
+import { sameReceipt } from './receipts';
 import { autoPayeeId } from './payees';
 import { isSheetHeader, money, parseDate, planClaims, type SheetColumns, type SheetRow } from './sheet';
 import { sharedLines, shareSplit } from './shares';
@@ -418,10 +419,16 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
         continue;
       }
     }
-    if (row.hash === link.seen) continue;
-    const amount = -shareSplit(row.mine + row.theirs, row.percent).mine;
+    const receipt = { total: row.mine + row.theirs, percent: row.percent };
+    if (row.hash === link.seen) {
+      // A row read before transactions kept their receipt gets it once. Sync merges whole rows, so
+      // this patch would win over an unsynced edit to the same row on another device.
+      if (!sameReceipt(tx.receipt, receipt)) edits.push({ table: 'transactions', id: tx.id, patch: { receipt } });
+      continue;
+    }
+    const amount = -shareSplit(receipt.total, receipt.percent).mine;
     const categoryId = categoryOf(tx);
-    edits.push({ table: 'transactions', id: tx.id, patch: { date: row.date, amount, lines: [{ amount, memo: '', ...(categoryId ? { categoryId } : {}) }], status: 'new' } });
+    edits.push({ table: 'transactions', id: tx.id, patch: { date: row.date, amount, lines: [{ amount, memo: '', ...(categoryId ? { categoryId } : {}) }], status: 'new', receipt } });
     edits.push({ table: 'sheetRows', id: link.id, patch: { seen: row.hash } });
   }
 
@@ -487,9 +494,13 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
       if (e.table === 'payees') rename.set(e.id, autoPayeeId(e.create.name as string));
     }
     const renamed = (id: unknown) => (typeof id === 'string' ? rename.get(id) ?? id : id);
-    plan.edits = plan.edits.map((e) => ('create' in e
-      ? { ...e, id: renamed(e.id) as string, create: e.table === 'transactions' && e.create.payeeId ? { ...e.create, payeeId: renamed(e.create.payeeId) } : e.create }
-      : e));
+    const receiptOfRow = new Map(partnerRows.map((r) => [`sheet:${r.id}`, { total: r.mine + r.theirs, percent: r.percent }]));
+    plan.edits = plan.edits.map((e) => {
+      if (!('create' in e)) return e;
+      if (e.table !== 'transactions') return { ...e, id: renamed(e.id) as string };
+      const receipt = typeof e.create.externalId === 'string' ? receiptOfRow.get(e.create.externalId) : undefined;
+      return { ...e, id: renamed(e.id) as string, create: { ...e.create, ...(e.create.payeeId ? { payeeId: renamed(e.create.payeeId) } : {}), ...(receipt ? { receipt } : {}) } };
+    });
     edits.push(...plan.edits);
     for (const r of partnerRows) {
       const externalId = `sheet:${r.id}`;

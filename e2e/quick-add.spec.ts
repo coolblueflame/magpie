@@ -84,6 +84,10 @@ test('a card ending picks the account; a partner card takes a receipt total and 
   await page.getByTestId('ed-outflow').press('Enter');
   await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(1);
   await expect(page.getByTestId('qa-added')).toContainText('-$4.00');
+  await expect(page.getByTestId('qa-added')).toContainText('of $10.00 at their 60%');
+  // The skipped row was typed in the ledger, with no receipt behind it: only its amount shows.
+  await expect(page.getByTestId('qa-skipped')).toContainText('-$16.84');
+  await expect(page.getByTestId('qa-skipped')).not.toContainText(' of $');
 
   // The card stays for the rest of the visit, until an account it is not on is picked by hand.
   await expect(page.getByTestId('ed-card')).toHaveValue('2222');

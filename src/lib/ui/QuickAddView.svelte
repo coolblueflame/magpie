@@ -4,6 +4,7 @@
   import { undoToast } from './toast.svelte';
   import { formatMoney } from '../domain/money';
   import { todayKey } from '../domain/month';
+  import { receiptLabel } from '../domain/receipts';
   import { emptyDraft, type TxDraft } from '../domain/transactions';
   import { RTA, type Transaction } from '../domain/types';
   import TransactionEditor from './TransactionEditor.svelte';
@@ -105,6 +106,7 @@
             <span class="payee">{payeeName(t.payeeId)}</span>
             <span class="dim">{categoryLabel(t)}</span>
             <span class="money">{formatMoney(t.amount)}</span>
+            <span class="dim">{receiptLabel(t)}</span>
             <span class="dim">{merged ? 'merged' : 'skipped'}</span>
           </li>
         {/each}
@@ -120,7 +122,8 @@
             <span class="payee">{payeeName(t.payeeId)}</span>
             <span class="dim">{categoryLabel(t)}</span>
             <span class="money">{formatMoney(t.amount)}</span>
-            {#if t.shared}<span class="dim">shared {t.shared.percent}%</span>{/if}
+            <span class="dim">{receiptLabel(t)}</span>
+            <span class="dim">{t.shared ? `shared ${t.shared.percent}%` : ''}</span>
           </li>
         {/each}
       </ul>
@@ -135,7 +138,7 @@
   .dim { color: var(--dim); }
   .small { font-size: 0.85rem; margin: 0 0 10px; }
   ul { list-style: none; margin: 0; padding: 0; }
-  li { display: grid; grid-template-columns: 110px 150px 1fr 170px 110px 100px; gap: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  li { display: grid; grid-template-columns: 110px 150px 1fr 170px 100px 170px 90px; gap: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
   .date { color: var(--dim); font-family: var(--font-mono); }
   .money { text-align: right; font-family: var(--font-mono); }
 </style>

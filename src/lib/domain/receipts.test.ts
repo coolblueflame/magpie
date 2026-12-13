@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { alreadyEntered, cardAccount } from './receipts';
+import { alreadyEntered, cardAccount, receiptOf, sameReceipt } from './receipts';
 import type { Account, Transaction } from './types';
 
 const account = (id: string, kind: Account['kind'], cards?: string[]): Account => ({
@@ -9,6 +9,20 @@ const account = (id: string, kind: Account['kind'], cards?: string[]): Account =
 const row = (id: string, accountId: string, date: string, amount: number, deleted = false): Transaction => ({
   id, updatedAt: 0, editedAt: 0, deleted, accountId, date, amount, memo: '', cleared: 'uncleared', status: 'ok',
   source: { kind: 'manual', batchId: 'm' }, lines: [{ amount, memo: '' }],
+});
+
+describe('receiptOf', () => {
+  test('gives the stored receipt while the amount is still the share of it, and nothing once the amount was changed by hand', () => {
+    const stored = { ...row('r', 'acc_partner', '2026-03-10', -1684), receipt: { total: 4210, percent: 60 } };
+    expect(receiptOf(stored)).toEqual({ total: 4210, percent: 60 });
+    expect(receiptOf({ ...stored, amount: -2000 })).toBeUndefined();
+    expect(receiptOf(row('plain', 'acc_partner', '2026-03-10', -1684))).toBeUndefined();
+  });
+  test('sameReceipt allows for a percent read back as 100 minus a fraction', () => {
+    expect(sameReceipt({ total: 8000, percent: 12.1 }, { total: 8000, percent: 100 - 87.9 })).toBe(true);
+    expect(sameReceipt({ total: 8000, percent: 12 }, { total: 8000, percent: 13 })).toBe(false);
+    expect(sameReceipt(undefined, { total: 8000, percent: 12 })).toBe(false);
+  });
 });
 
 describe('alreadyEntered', () => {
