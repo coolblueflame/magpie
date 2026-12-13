@@ -70,6 +70,7 @@
   /** Throws to the editor, which shows why the merge was refused. */
   async function merge(tx: Transaction, draft: TxDraft, payee: string, receipt: { total: number; percent: number } | null) {
     const before = undoStack.latest?.id;
+    remember({ ...draft, ...(receipt ? { receipt } : {}) }, payee);
     await app.mergeReceipt(tx.id, draft, payee, receipt, learnKeys());
     keep(draft.accountId, draft.date);
     note(tx.id, true);
@@ -95,6 +96,7 @@
     // The editor reports an untouched share as undefined, meaning "as handed in": the kept one.
     const nextShare = shared === undefined ? share : shared;
     const before = undoStack.latest?.id;
+    remember(draft, payee);
     const tx = await app.addTransaction(draft, payee, nextShare, learnKeys());
     keep(draft.accountId, draft.date);
     share = nextShare;
@@ -168,7 +170,32 @@
     reading = false;
     current = { file, result };
     prefill(result);
+    restore(file);
     entry++;
+  }
+
+  /**
+   * What was saved or merged from each photo, so undoing that brings the photo back as it was
+   * typed rather than as the reader first filled it.
+   */
+  const typedFor = new Map<File, { draft: TxDraft; payee: string; card: string }>();
+  /** The typed entry the shown photo came back with, if it came back by an undo. */
+  let restored = $state<{ file: File; draft: TxDraft } | null>(null);
+  function remember(draft: TxDraft, payee: string) {
+    if (current) typedFor.set(current.file, { draft: $state.snapshot(draft) as TxDraft, payee, card });
+  }
+  /** Fills the form from what was typed for `file` before, in place of the reader's guesses. */
+  function restore(file: File) {
+    const typed = typedFor.get(file);
+    restored = typed ? { file, draft: typed.draft } : null;
+    if (!typed) return;
+    warn = {};
+    dateHint = undefined;
+    payeeText = typed.payee;
+    card = typed.card;
+    accountId = typed.draft.accountId;
+    date = typed.draft.date;
+    if (typed.draft.receipt) receiptTotal = formatCents(typed.draft.receipt.total);
   }
 
   /** Fills card, account, date, amount and payee from what the photo gave, with a warning on each unsure field. */
@@ -206,6 +233,7 @@
 
   /** The prefilled draft for the shown photo: the amount is the outflow, or the user's share of it when a person paid. */
   function photoDraft(): TxDraft {
+    if (restored && restored.file === current?.file) return restored.draft;
     const draft = emptyDraft(accountId, date);
     const amount = current?.result.read?.amount.value;
     if (amount == null) return draft;

@@ -81,6 +81,16 @@ test('quick add works through a folder of receipt photos, prefilling what it rea
   await page.getByTestId('ed-payee').fill('Corner Grocer');
   await page.getByTestId('ed-save').click();
 
+  // Ctrl+Z with a photo still to go brings the saved one straight back, as it was typed.
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
+  await expect(page.getByTestId('ed-payee')).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 1 of 2');
+  await expect(page.getByTestId('qa-queue')).toContainText('IMG_0001.png');
+  await expect(page.getByTestId('ed-payee')).toHaveValue('Corner Grocer');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('42.10');
+  await page.getByTestId('ed-save').click();
+
   // The second photo's card is not one of the owner's: it is filled in, with a warning.
   await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
   await expect(page.getByTestId('ed-outflow')).toHaveValue('12.34', { timeout: 60_000 });
@@ -140,6 +150,7 @@ test('a sideways photo is read, a payee is learned from its receipt, sums work o
   await expect(page.getByTestId('ed-warn-payee')).toHaveCount(0);
 
   // Enter on a sum works it out and stays; Enter on the amount then saves.
+  await page.getByTestId('ed-memo').fill('birthday cake');
   await page.getByTestId('ed-outflow').fill('10 - 2.50');
   await page.getByTestId('ed-outflow').press('Enter');
   await expect(page.getByTestId('ed-outflow')).toHaveValue('7.50');
@@ -154,6 +165,10 @@ test('a sideways photo is read, a payee is learned from its receipt, sums work o
   await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
   await expect(page.getByTestId('qa-photo')).toBeVisible();
   await expect(page.getByTestId('qa-added')).not.toContainText('7.50');
+  // It comes back as it was typed, not as the reader first filled it.
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('7.50');
+  await expect(page.getByTestId('ed-memo')).toHaveValue('birthday cake');
+  await expect(page.getByTestId('ed-payee')).toHaveValue('Neighbourhood Market');
   // Typed-in text keeps Ctrl+Z for itself.
   await page.getByTestId('ed-memo').fill('kept');
   await page.getByTestId('ed-memo').press('Control+z');
