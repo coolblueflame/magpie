@@ -253,6 +253,31 @@ describe('AppStore', () => {
     expect(s.state.assignments.some((a) => a.month === '2026-08' && a.amount === 100)).toBe(false);
   });
 
+  test('retargetAll points single-line rows at one target in one undo entry, skipping splits and the target account', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const rent = s.state.transactions.filter((t) => t.payeeId === 'pay_landlord').map((t) => t.id);
+    expect(rent.length).toBeGreaterThan(1);
+    const split = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-06-02'), outflow: 3000, split: true, lines: [
+      { target: { type: 'category', categoryId: 'cat_groc' }, amount: -1000, memo: '' },
+      { target: { type: 'category', categoryId: 'cat_fun' }, amount: -2000, memo: '' },
+    ] }, 'Shop');
+    const own = await s.addTransaction({ ...emptyDraft('acc_inv', '2026-06-03'), inflow: 500, cleared: 'cleared' }, 'Interest');
+    const before = (id: string) => s.transactionsSnap.find((t) => t.id === id)!;
+    const splitBefore = before(split.id), ownBefore = before(own.id);
+
+    const result = await s.retargetAll([...rent, split.id, own.id], { type: 'transfer', accountId: 'acc_inv', categoryId: 'cat_save' });
+    expect(result).toEqual({ changed: rent.length, skipped: 2 });
+    for (const id of rent) {
+      expect(before(id)).toMatchObject({ status: 'ok', lines: [{ amount: -150000, memo: '', transferAccountId: 'acc_inv', categoryId: 'cat_save' }] });
+    }
+    expect(before(split.id).lines).toEqual(splitBefore.lines);
+    expect(before(own.id).lines).toEqual(ownBefore.lines);
+
+    expect(await undoStack.undo()).toBe(`change ${rent.length} transactions`);
+    for (const id of rent) expect(before(id).lines).toEqual([{ amount: -150000, memo: '', categoryId: 'cat_rent' }]);
+  });
+
   test('a missed repayment year records as added to income, in one undo entry', async () => {
     const s = await fresh();
     await s.loadSeed();

@@ -11,6 +11,36 @@ async function resetWithSeed(page: Page) {
   await page.getByTestId('rta').waitFor();
 }
 
+test('change all shown: ticked rows become one target in one undo entry', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-search').fill('landlord');
+  await page.getByTestId('nav-search').press('Enter');
+  const hits = page.locator('[data-testid^="hit-"]');
+  await expect(hits.first()).toContainText('Rent');
+  const n = await hits.count();
+  expect(n).toBeGreaterThan(1);
+  for (let i = 0; i < n; i++) await expect(hits.nth(i)).toContainText('Rent');
+
+  await page.getByTestId('bulk-open').click();
+  // Unticking a row keeps it out, and the tick box does not open the ledger.
+  const keep = hits.first();
+  await keep.locator('[data-testid^="pick-"]').uncheck();
+  await expect(page).toHaveURL(/#\/search\/landlord$/);
+  await page.getByTestId('bulk-target').selectOption('xfer:acc_inv');
+  // A budget account sending to an off-budget one needs the budget category too.
+  await expect(page.getByTestId('bulk-apply')).toBeDisabled();
+  await page.getByTestId('bulk-xfer-category').selectOption('cat:cat_save');
+  await expect(page.getByTestId('bulk-apply')).toHaveText(`Change ${n - 1} rows`);
+  await page.getByTestId('bulk-apply').click();
+  await expect(page.getByTestId('bulk-apply')).toHaveText(`Change ${n - 1} rows? Click again`);
+  await page.getByTestId('bulk-apply').click();
+
+  await expect(keep).toContainText('Rent');
+  for (let i = 1; i < n; i++) await expect(hits.nth(i)).toContainText('Transfer:');
+  await page.keyboard.press('ControlOrMeta+z');
+  for (let i = 0; i < n; i++) await expect(hits.nth(i)).toContainText('Rent');
+});
+
 test('search from the nav: / focuses, Enter searches, results open the owning ledger', async ({ page }) => {
   await resetWithSeed(page);
   await page.locator('body').press('/');

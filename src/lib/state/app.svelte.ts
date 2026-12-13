@@ -815,6 +815,31 @@ export class AppStore {
       `confirm ${items.length} transactions`);
   }
 
+  /**
+   * Point every listed single-line transaction at `target`, in one undo entry; a row the
+   * target completes is confirmed. Splits are skipped (each line has its own target), and so
+   * are rows of the target account itself, which cannot transfer to itself. Throws, changing
+   * nothing, when the target is invalid for a row (a transfer missing a category is not
+   * invalid: that row waits in Review).
+   */
+  async retargetAll(ids: string[], target: LineTarget): Promise<{ changed: number; skipped: number }> {
+    const accounts = this.accountsById();
+    const edits: Edit[] = [];
+    let skipped = 0;
+    for (const id of ids) {
+      const tx = this.state.transactions.find((t) => t.id === id && !t.deleted);
+      if (!tx || tx.lines.length !== 1 || (target.type === 'transfer' && target.accountId === tx.accountId)) { skipped++; continue; }
+      const fields = fieldsFromDraft({
+        accountId: tx.accountId, date: tx.date, memo: tx.memo, cleared: tx.cleared,
+        outflow: tx.amount < 0 ? -tx.amount : 0, inflow: tx.amount > 0 ? tx.amount : 0, split: false, target, lines: [],
+      }, accounts);
+      const lines = fields.lines.map((l) => ({ ...l, memo: tx.lines[0]!.memo }));
+      edits.push({ table: 'transactions', id, patch: { lines, status: fields.status } as Partial<Row> });
+    }
+    if (edits.length) await this.commitEdits(edits, `change ${edits.length} transactions`);
+    return { changed: edits.length, skipped };
+  }
+
   renamePayee(id: string, name: string): Promise<void> {
     const p = this.state.payees.find((x) => x.id === id);
     return this.patchRow<Payee>('payees', id, { name: name.trim() }, `rename ${p?.name ?? 'payee'}`);
