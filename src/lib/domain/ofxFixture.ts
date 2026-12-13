@@ -98,3 +98,33 @@ export const BANK_QFX = [
   '</BANKTRANLIST>', '<LEDGERBAL>', '<BALAMT>5000.37', '<DTASOF>20260904000000[-6:CST]', '</LEDGERBAL>',
   '</STMTRS>', '</STMTTRNRS>', '</BANKMSGSRSV1>', '</OFX>', '',
 ].join('\r\n');
+
+/**
+ * A synthetic mortgage statement in the shape some lenders use: each payment is one credit for
+ * the whole amount, the interest part stated only as text (in MEMO, or split across NAME and
+ * MEMO), and LEDGERBAL is what is owed, as a positive number. Principal paid: 941.50.
+ */
+export const LOAN_QFX = [
+  'OFXHEADER:100', 'DATA:OFXSGML', 'VERSION:102', 'SECURITY:NONE', 'ENCODING:USASCII', 'CHARSET:1252',
+  'COMPRESSION:NONE', 'OLDFILEUID:NONE', 'NEWFILEUID:NONE', '',
+  '<OFX>', '<SIGNONMSGSRSV1><SONRS><STATUS><CODE>0<SEVERITY>INFO</STATUS><DTSERVER>20261016000000[-6:CST]<LANGUAGE>ENG</SONRS></SIGNONMSGSRSV1>',
+  '<BANKMSGSRSV1>', '<STMTTRNRS>', '<TRNUID>0', '<STATUS><CODE>0<SEVERITY>INFO</STATUS>', '<STMTRS>',
+  '<CURDEF>CAD', '<BANKACCTFROM>', '<BANKID>000123456', '<ACCTID>loan 555000111', '<ACCTTYPE>CHECKING', '</BANKACCTFROM>',
+  '<BANKTRANLIST>', '<DTSTART>20261016000000[-6:CST]', '<DTEND>20261016000000[-6:CST]',
+  '<STMTTRN>', '<TRNTYPE>CREDIT', '<DTPOSTED>20261016000000[-6:CST]', '<TRNAMT>723.34', '<FITID>L3', '<NAME>Transfer in From chq # 2', '<MEMO>Principal 211.10 Interest Payment 512.24 ', '</STMTTRN>',
+  '<STMTTRN>', '<TRNTYPE>CREDIT', '<DTPOSTED>20261002000000[-6:CST]', '<TRNAMT>723.34', '<FITID>L2', '<NAME>Transfer in From chq # 2', '<MEMO>Principal 210.40 Interest Payment 512.94 ', '</STMTTRN>',
+  '<STMTTRN>', '<TRNTYPE>CREDIT', '<DTPOSTED>20260930000000[-6:CST]', '<TRNAMT>650.00', '<FITID>L1', '<NAME>Loan Payment Principal 520.00', '<MEMO>Interest Payment 130.00 ', '</STMTTRN>',
+  '</BANKTRANLIST>', '<LEDGERBAL>', '<BALAMT>99058.50', '<DTASOF>20261016120000[-6:CST]', '</LEDGERBAL>',
+  '</STMTRS>', '</STMTTRNRS>', '</BANKMSGSRSV1>', '</OFX>', '',
+].join('\r\n');
+
+/** The paying account's side of LOAN_QFX's 2026-10-02 payment. */
+export const LOAN_PAYER_QFX = [
+  'OFXHEADER:100', 'DATA:OFXSGML', 'VERSION:102', 'SECURITY:NONE', 'ENCODING:USASCII', 'CHARSET:1252',
+  'COMPRESSION:NONE', 'OLDFILEUID:NONE', 'NEWFILEUID:NONE', '',
+  '<OFX>', '<BANKMSGSRSV1>', '<STMTTRNRS>', '<STMTRS>', '<CURDEF>CAD',
+  '<BANKACCTFROM>', '<BANKID>000123456', '<ACCTID>222333444', '<ACCTTYPE>CHECKING', '</BANKACCTFROM>',
+  '<BANKTRANLIST>',
+  '<STMTTRN>', '<TRNTYPE>DEBIT', '<DTPOSTED>20261002000000[-6:CST]', '<TRNAMT>-723.34', '<FITID>P1', '<NAME>Transfer out to loan # 1', '</STMTTRN>',
+  '</BANKTRANLIST>', '</STMTRS>', '</STMTTRNRS>', '</BANKMSGSRSV1>', '</OFX>', '',
+].join('\r\n');

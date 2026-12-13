@@ -626,6 +626,20 @@ export class AppStore {
   }
 
   /**
+   * The edits for one balance adjustment of `delta` dated `date`, with the payee and category
+   * remembered from Set balance, so an import can square its account in the same undo entry.
+   */
+  adjustmentEdits(accountId: string, delta: Cents, date: string): Edit[] {
+    const adj = this.state.settings.adjustment;
+    const payee = this.ensurePayee(adj?.payeeName ?? 'Balance adjustment');
+    const line = { amount: delta, memo: '', ...(adj?.categoryId ? { categoryId: adj.categoryId } : {}) };
+    return [...payee.edits, { table: 'transactions', id: nanoid(), create: {
+      accountId, date, memo: '', amount: delta, cleared: 'cleared', status: 'ok',
+      source: { kind: 'manual', batchId: 'adjustment' }, lines: [line], ...(payee.id ? { payeeId: payee.id } : {}),
+    } as Omit<Transaction, keyof Row> }];
+  }
+
+  /**
    * Post the interest rows loans without statements are owed up to today. A
    * sweep, not a user action: no undo entry, and idempotent by row id so two
    * devices or two triggers agree.

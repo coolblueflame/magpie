@@ -54,6 +54,51 @@ test('a loan with generated interest: terms, an interest row, projection and wha
   await expect(page.locator('tr', { hasText: 'Interest' })).toHaveCount(1);   // the boot sweep posts nothing twice
 });
 
+test('a loan paid every two weeks projects payment by payment and keeps its terms', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('House');
+  await page.getByTestId('new-account-kind').selectOption('loan');
+  await page.getByTestId('new-account-onbudget').uncheck();
+  await page.getByTestId('new-account-save').click();
+  await page.locator('tr', { hasText: 'House' }).click();
+  await page.getByTestId('add-tx').click();
+  await page.getByTestId('ed-date').fill(firstOfThisMonth());
+  await page.getByTestId('ed-payee').fill('Opening');
+  await page.getByTestId('ed-outflow').fill('10000');
+  await page.getByTestId('ed-save').click();
+
+  await page.getByTestId('nav-loans').click();
+  const label = page.locator('[data-testid^="loan-label-"]');
+  await expect(label).toHaveValue('Interest Payment');   // statements bring interest unless it is generated
+  await page.locator('[data-testid^="loan-generate-"]').check();
+  await expect(label).toHaveCount(0);
+  await page.locator('[data-testid^="loan-generate-"]').uncheck();
+  await expect(page.locator('[data-testid^="loan-anchor-"]')).toHaveCount(0);   // only a two-week schedule needs a date
+
+  await page.locator('[data-testid^="loan-rate-"]').fill('6');
+  await page.locator('[data-testid^="loan-payment-"]').fill('500');
+  await page.locator('[data-testid^="loan-save-"]').click();
+  const months = page.locator('[data-testid^="loan-months-"]');
+  await expect(page.locator('[data-testid^="loan-projection-"]')).toContainText('a month');
+  const monthly = Number(await months.textContent());
+
+  await page.locator('[data-testid^="loan-every-"]').selectOption('two-weeks');
+  await page.locator('[data-testid^="loan-save-"]').click();
+  await expect(page.locator('.error')).toContainText('payment date');   // a two-week schedule needs one
+  await page.locator('[data-testid^="loan-anchor-"]').fill(firstOfThisMonth());
+  await page.locator('[data-testid^="loan-compounding-"]').selectOption('semiannual');
+  await page.locator('[data-testid^="loan-save-"]').click();
+  await expect(page.locator('[data-testid^="loan-projection-"]')).toContainText('every two weeks');
+  expect(Number(await months.textContent())).toBeLessThan(monthly);
+
+  await page.reload();
+  await expect(page.locator('[data-testid^="loan-every-"]')).toHaveValue('two-weeks');
+  await expect(page.locator('[data-testid^="loan-anchor-"]')).toHaveValue(firstOfThisMonth());
+  await expect(page.locator('[data-testid^="loan-compounding-"]')).toHaveValue('semiannual');
+});
+
 test('set balance on a tracking account writes the difference with a remembered payee', async ({ page }) => {
   await resetWithSeed(page);
   await page.goto('./#/account/acc_inv');

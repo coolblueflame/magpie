@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest';
-import { dueInterest, interestRowId, monthlyInterest, projectLoan, whatIf } from './loans';
-import type { Account, Line, Transaction } from './types';
+import { dueInterest, interestRowId, monthlyInterest, periodInterest, projectLoan, whatIf } from './loans';
+import { monthsBetween } from './month';
+import type { Account, Line, LoanTerms, Transaction } from './types';
 
-const terms = (over = {}) => ({ annualRatePct: 12, standardPayment: 10000, generateInterest: true, interestDay: 1, ...over });
+const terms = (over: Partial<LoanTerms> = {}): LoanTerms => ({ annualRatePct: 12, standardPayment: 10000, generateInterest: true, interestDay: 1, ...over });
 
 describe('loan arithmetic', () => {
   test('monthly interest rounds half away from zero and is zero when nothing is owed', () => {
@@ -34,6 +35,57 @@ describe('loan arithmetic', () => {
   test('a payment that cannot outrun the interest stalls instead of looping', () => {
     const p = projectLoan(100000, terms({ standardPayment: 1000 }), '2026-09');
     expect(p).toMatchObject({ stalls: true, payoffMonth: null, months: 0 });
+  });
+});
+
+describe('payment schedule and compounding', () => {
+  const owed = 25000000;
+  const twoWeeks = { every: 'two-weeks' as const, anchor: '2026-12-04' };
+  test('interest per period follows the schedule and the compounding', () => {
+    // Semi-annual compounding over 14/365 of a year; the other readings of "every two weeks
+    // at 4.5%" (simple daily 43151, 1/26 of a year 42826) do not reproduce a lender's rows.
+    expect(periodInterest(owed, terms({ annualRatePct: 4.5, schedule: twoWeeks, compounding: 'semiannual' }))).toBe(42709);
+    expect(periodInterest(owed, terms({ annualRatePct: 4.5, schedule: twoWeeks, compounding: 'monthly' }))).toBe(43107);
+    expect(periodInterest(owed, terms({ annualRatePct: 4.5, compounding: 'semiannual' }))).toBe(92883);
+    expect(periodInterest(owed, terms({ annualRatePct: 4.5 }))).toBe(93750);
+    expect(periodInterest(owed, terms({ annualRatePct: 4.5, schedule: { every: 'month' }, compounding: 'monthly' }))).toBe(monthlyInterest(owed, 4.5));
+    expect(periodInterest(0, terms({ annualRatePct: 4.5, schedule: twoWeeks, compounding: 'semiannual' }))).toBe(0);
+  });
+  test('a two-week loan steps payment by payment from the first payment after today', () => {
+    const t = terms({ annualRatePct: 4.5, standardPayment: 50000, schedule: twoWeeks, compounding: 'semiannual' });
+    const p = projectLoan(owed, t, '2026-12', { today: '2026-12-12' });
+    expect(p.steps.slice(0, 3)).toEqual([
+      { date: '2026-12-18', month: '2026-12', interest: 42709, payment: 50000, owed: 24992709 },
+      { date: '2027-01-01', month: '2027-01', interest: 42696, payment: 50000, owed: 24985405 },
+      { date: '2027-01-15', month: '2027-01', interest: 42684, payment: 50000, owed: 24978089 },
+    ]);
+    expect(p.steps[p.steps.length - 1]!.owed).toBe(0);
+    expect(p.payments).toBe(p.steps.length);
+    // Months count from the projection's first month through the payoff month.
+    expect(p.months).toBe(monthsBetween('2026-12', p.payoffMonth!).length);
+  });
+  test('the anchor may be any payment date, past or future; a payment due today is not projected', () => {
+    const t = (anchor: string) => terms({ annualRatePct: 4.5, standardPayment: 50000, schedule: { every: 'two-weeks', anchor }, compounding: 'semiannual' });
+    expect(projectLoan(owed, t('2027-03-12'), '2026-12', { today: '2026-12-12' }).steps[0]!.date).toBe('2026-12-18');
+    expect(projectLoan(owed, t('2020-01-10'), '2026-12', { today: '2026-12-12' }).steps[0]!.date).toBe('2026-12-18');
+    expect(projectLoan(owed, t('2026-12-18'), '2026-12', { today: '2026-12-18' }).steps[0]!.date).toBe('2027-01-01');
+    // Without today, the projection starts with the month it is given.
+    expect(projectLoan(owed, t('2026-12-04'), '2027-01').steps[0]!.date).toBe('2027-01-01');
+  });
+  test('paying every two weeks clears the loan sooner than the same total paid monthly', () => {
+    const base = { annualRatePct: 4.5, compounding: 'semiannual' as const };
+    const biweekly = projectLoan(owed, terms({ ...base, standardPayment: 70000, schedule: twoWeeks }), '2026-12', { today: '2026-12-12' });
+    const monthly = projectLoan(owed, terms({ ...base, standardPayment: Math.round((70000 * 26) / 12) }), '2026-12');
+    expect(biweekly.stalls).toBe(false);
+    expect(biweekly.months).toBeLessThan(monthly.months);
+    expect(biweekly.totalInterest).toBeLessThan(monthly.totalInterest);
+  });
+  test('the what-if and the stall check work on a two-week schedule', () => {
+    const t = terms({ annualRatePct: 4.5, standardPayment: 70000, schedule: twoWeeks, compounding: 'semiannual' });
+    const w = whatIf(owed, t, '2026-12', 1000000, '2026-12-12');
+    expect(w.monthsSaved).toBeGreaterThan(0);
+    expect(w.interestSaved).toBeGreaterThan(0);
+    expect(projectLoan(owed, { ...t, standardPayment: 42709 }, '2026-12', { today: '2026-12-12' })).toMatchObject({ stalls: true, payoffMonth: null, months: 0 });
   });
 });
 

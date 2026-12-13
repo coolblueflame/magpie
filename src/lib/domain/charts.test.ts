@@ -43,4 +43,14 @@ describe('chart series on the seed', () => {
     expect(r.projected[r.projected.length - 1]!.value).toBe(0);
     expect(r.whatIf.length).toBeLessThan(r.projected.length);
   });
+  test('a two-week loan projects one point a month: what is owed after that month\'s last payment', () => {
+    const loan = { ...s.accounts[2]!, id: 'loan', kind: 'loan' as const, onBudget: false,
+      loan: { annualRatePct: 0, standardPayment: 10000, generateInterest: false, interestDay: 1, schedule: { every: 'two-weeks' as const, anchor: '2026-09-04' } } };
+    const rows = [{ ...s.transactions[0]!, id: 'o', accountId: 'loan', date: '2026-07-01', amount: -100000, lines: [{ amount: -100000, memo: '' }] }];
+    const r = loanSeries(loan, rows, '2026-09');
+    // Payments after September: Oct 2, 16, 30; Nov 13, 27; Dec 11, 25; Jan 8, 22; Feb 5.
+    expect(r.projected.map((p) => [p.month, p.value])).toEqual([
+      ['2026-10', 70000], ['2026-11', 50000], ['2026-12', 30000], ['2027-01', 10000], ['2027-02', 0],
+    ]);
+  });
 });

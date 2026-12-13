@@ -12,7 +12,8 @@
   import { isSheetHeader, parseSheet, planClaims, planSheet, type SheetPlan } from '../domain/sheet';
   import { accountBalances } from '../domain/ledger';
   import { formatMoney } from '../domain/money';
-  import { monthLabel } from '../domain/month';
+  import { monthLabel, todayKey } from '../domain/month';
+  import { expectedFileBalance, splitLoanInterest } from '../domain/loanImport';
   import {
     buildYnabImport, defaultCutoverMonth, inferAccounts, isYnabPlan, isYnabRegister, readYnabPlan, readYnabRegister,
     type InferredAccount, type YnabAccountChoice, type YnabImport, type YnabPlanRow, type YnabRegisterRow,
@@ -102,7 +103,12 @@
   const candidates = $derived.by((): { list: ImportCandidate[]; error: string } => {
     const c = current;
     try {
-      if (c?.kind === 'ofx') return { list: c.statement.transactions.map((t) => ({ externalId: `fitid:${t.fitid}`, date: t.date, amount: t.amount, descriptor: t.descriptor, memo: t.name && t.memo ? t.memo : '', source: { kind: 'ofx', batchId: `ofx-${c.name}` } })), error: '' };
+      if (c?.kind === 'ofx') {
+        const list: ImportCandidate[] = c.statement.transactions.map((t) => ({ externalId: `fitid:${t.fitid}`, date: t.date, amount: t.amount, descriptor: t.descriptor, memo: t.name && t.memo ? t.memo : '', source: { kind: 'ofx', batchId: `ofx-${c.name}` } }));
+        // A loan statement may state each payment's interest only as text (spec §4.8).
+        const into = app.state.accounts.find((a) => a.id === accountId);
+        return { list: into ? splitLoanInterest(list, into) : list, error: '' };
+      }
       if (c?.kind === 'csv' && profileDraft) return { list: candidatesFromCsv(c.rows, profileDraft, `csv-${c.name}`), error: '' };
     } catch (e) { return { list: [], error: (e as Error).message }; }
     return { list: [], error: '' };
@@ -124,6 +130,18 @@
       projected = working + p.created.reduce((s, c) => s + c.amount, 0);
     } catch { plan = null; projected = null; }
   });
+  // The file's balance as Magpie should show it (a loan's owed amount is negative here), and
+  // for a loan that disagrees, an adjustment the user may tick into the same import.
+  const fileCheck = $derived.by(() => {
+    const c = current;
+    const into = app.state.accounts.find((a) => a.id === accountId);
+    if (c?.kind !== 'ofx' || c.statement.ledgerBalance === undefined || projected === null || !into) return null;
+    const expected = expectedFileBalance(into, c.statement.ledgerBalance);
+    return { expected, delta: expected - projected, date: c.statement.ledgerDate ?? todayKey(), loan: into.kind === 'loan', name: into.name };
+  });
+  let adjust = $state(false);
+  // A tick belongs to one file into one account.
+  $effect(() => { void current; void accountId; adjust = false; });
   const resolution = (c: ImportCandidate) => plan?.skipped.includes(c) ? 'skip' : plan?.matched.some((m) => m.candidate === c) ? 'match' : 'new';
 
   async function commitPlan() {
@@ -156,7 +174,9 @@
         edits = foldEdits([...plan.edits, ...cp.edits]);
         applied = cp.applied.length;
       }
-      await app.applyEdits(edits, `import ${n} rows`);
+      const squared = adjust && fileCheck?.loan && fileCheck.delta !== 0 ? fileCheck : null;
+      adjust = false;
+      await app.applyEdits(squared ? [...edits, ...app.adjustmentEdits(accountId, squared.delta, squared.date)] : edits, `import ${n} rows`);
       if (c.kind === 'ofx' && c.statement.accountRef) await app.rememberAccountRef(accountId, c.statement.accountRef);
       undoToast(applied ? `${plan.summary}; ${applied} shared claims applied` : plan.summary);
       plan = null;
@@ -332,11 +352,15 @@
           </p>
           {#if plan}
             <p data-testid="imp-summary" class="ok">{plan.summary}</p>
-            {#if current.kind === 'ofx' && current.statement.ledgerBalance !== undefined && projected !== null}
-              <p data-testid="imp-ledger" class={projected === current.statement.ledgerBalance ? 'ok' : 'warn'}>
-                The file's balance is {formatMoney(current.statement.ledgerBalance)}; after import Magpie will show {formatMoney(projected)}.
-                {#if projected !== current.statement.ledgerBalance}A difference means rows are missing on one side or the file's balance is stale; the import is still safe.{/if}
+            {#if current.kind === 'ofx' && current.statement.ledgerBalance !== undefined && projected !== null && fileCheck}
+              <p data-testid="imp-ledger" class={fileCheck.delta === 0 ? 'ok' : 'warn'}>
+                The file's balance is {formatMoney(current.statement.ledgerBalance)}{#if fileCheck.loan} owed, {formatMoney(fileCheck.expected)} in Magpie{/if}; after import Magpie will show {formatMoney(projected)}.
+                {#if fileCheck.delta !== 0}A difference means rows are missing on one side or the file's balance is stale; the import is still safe.{/if}
               </p>
+              {#if fileCheck.loan && fileCheck.delta !== 0}
+                <label class="adjust" data-testid="imp-adjust-label"><input type="checkbox" data-testid="imp-adjust" bind:checked={adjust} />
+                  Also write an adjustment of {formatMoney(fileCheck.delta)} dated {fileCheck.date} so {fileCheck.name} matches the file</label>
+              {/if}
             {/if}
             <table>
               <thead><tr><th>Date</th><th>Description</th><th class="money">Amount</th><th>Result</th></tr></thead>
@@ -443,6 +467,7 @@
   .error { color: var(--red); }
   .ok { color: var(--teal); }
   .warn { color: var(--amber); }
+  .adjust { display: flex; gap: 6px; align-items: center; margin: 4px 0 8px; }
   .primary { border-color: var(--blue); color: var(--blue); }
   table { border-collapse: collapse; margin: 8px 0 16px; width: 100%; }
   th, td { padding: 4px 10px; border-bottom: 1px solid var(--line); text-align: left; }

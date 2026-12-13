@@ -5,7 +5,8 @@
   import { accountBalances } from '../domain/ledger';
   import { projectLoan, whatIf } from '../domain/loans';
   import { formatCents, formatMoney, parseCents } from '../domain/money';
-  import { monthLabel } from '../domain/month';
+  import { monthLabel, todayKey } from '../domain/month';
+  import { DEFAULT_INTEREST_LABEL } from '../domain/loanImport';
   import type { Account, LoanTerms } from '../domain/types';
   import { navigate } from './router.svelte';
   import { loanSeries } from '../domain/charts';
@@ -25,14 +26,17 @@
   const owedOf = (a: Account) => -(balances.get(a.id)?.working ?? 0);
 
   // Drafts of the terms per loan, as text, so a half-typed rate does not save.
-  let drafts = $state<Record<string, { rate: string; payment: string; generate: boolean; day: string }>>({});
+  type Draft = { rate: string; payment: string; generate: boolean; day: string; every: 'month' | 'two-weeks'; anchor: string; compounding: 'monthly' | 'semiannual'; label: string };
+  let drafts = $state<Record<string, Draft>>({});
   let lump = $state<Record<string, string>>({});
   let errors = $state<Record<string, string>>({});
-  const draftOf = (a: Account) => drafts[a.id] ?? {
+  const draftOf = (a: Account): Draft => drafts[a.id] ?? {
     rate: a.loan ? String(a.loan.annualRatePct) : '', payment: a.loan ? formatCents(a.loan.standardPayment) : '',
     generate: a.loan?.generateInterest ?? false, day: String(a.loan?.interestDay ?? 1),
+    every: a.loan?.schedule?.every ?? 'month', anchor: a.loan?.schedule?.every === 'two-weeks' ? a.loan.schedule.anchor : '',
+    compounding: a.loan?.compounding ?? 'monthly', label: a.loan?.interestLabel ?? DEFAULT_INTEREST_LABEL,
   };
-  function edit(a: Account, patch: Partial<{ rate: string; payment: string; generate: boolean; day: string }>) {
+  function edit(a: Account, patch: Partial<Draft>) {
     drafts[a.id] = { ...draftOf(a), ...patch };
   }
   async function save(a: Account) {
@@ -42,17 +46,28 @@
       errors[a.id] = 'Rate as a percentage, payment in dollars, interest day 1 to 28.';
       return;
     }
+    if (d.every === 'two-weeks' && !/^\d{4}-\d{2}-\d{2}$/.test(d.anchor)) {
+      errors[a.id] = 'A two-week schedule needs one payment date.';
+      return;
+    }
     delete errors[a.id];
-    const terms: LoanTerms = { annualRatePct: rate, standardPayment: payment, generateInterest: d.generate, interestDay: day };
+    const terms: LoanTerms = {
+      annualRatePct: rate, standardPayment: payment, generateInterest: d.generate, interestDay: day,
+      ...(d.every === 'two-weeks' ? { schedule: { every: 'two-weeks', anchor: d.anchor } } : {}),
+      ...(d.compounding === 'semiannual' ? { compounding: 'semiannual' } : {}),
+      // Absent keeps the default label, so a later change of default reaches loans never customised.
+      ...(d.label.trim() !== DEFAULT_INTEREST_LABEL ? { interestLabel: d.label.trim() } : {}),
+    };
     await app.setLoanTerms(a.id, terms);
     delete drafts[a.id];
     undoToast(`Loan terms for ${a.name}`);
   }
-  const projectionOf = (a: Account) => (a.loan && owedOf(a) > 0 ? projectLoan(owedOf(a), a.loan, app.currentMonth) : null);
+  const projectionOf = (a: Account) => (a.loan && owedOf(a) > 0 ? projectLoan(owedOf(a), a.loan, app.currentMonth, { today: todayKey() }) : null);
   const whatIfOf = (a: Account) => {
     const cents = parseCents(lump[a.id] ?? '');
-    return a.loan && cents && cents > 0 && owedOf(a) > 0 ? whatIf(owedOf(a), a.loan, app.currentMonth, cents) : null;
+    return a.loan && cents && cents > 0 && owedOf(a) > 0 ? whatIf(owedOf(a), a.loan, app.currentMonth, cents, todayKey()) : null;
   };
+  const per = (a: Account) => (a.loan?.schedule?.every === 'two-weeks' ? 'every two weeks' : 'a month');
 </script>
 
 <section class="loans">
@@ -72,17 +87,37 @@
       <div class="terms">
         <label>Annual rate % <input data-testid={`loan-rate-${a.id}`} value={d.rate} oninput={(e) => edit(a, { rate: e.currentTarget.value })} /></label>
         <label>Standard payment <input data-testid={`loan-payment-${a.id}`} class="money" value={d.payment} oninput={(e) => edit(a, { payment: e.currentTarget.value })} /></label>
+        <label>Paid
+          <select data-testid={`loan-every-${a.id}`} value={d.every} onchange={(e) => edit(a, { every: e.currentTarget.value as Draft['every'] })}>
+            <option value="month">every month</option>
+            <option value="two-weeks">every two weeks</option>
+          </select>
+        </label>
+        {#if d.every === 'two-weeks'}
+          <label>A payment date <input type="date" data-testid={`loan-anchor-${a.id}`} value={d.anchor} oninput={(e) => edit(a, { anchor: e.currentTarget.value })} /></label>
+        {/if}
+        <label>Interest compounds
+          <select data-testid={`loan-compounding-${a.id}`} value={d.compounding} onchange={(e) => edit(a, { compounding: e.currentTarget.value as Draft['compounding'] })}>
+            <option value="monthly">monthly</option>
+            <option value="semiannual">twice a year (Canadian fixed mortgage)</option>
+          </select>
+        </label>
         <label class="check"><input type="checkbox" data-testid={`loan-generate-${a.id}`} checked={d.generate} onchange={(e) => edit(a, { generate: e.currentTarget.checked })} /> Post monthly interest (no statements for this loan)</label>
-        <label>Interest day <input data-testid={`loan-day-${a.id}`} value={d.day} oninput={(e) => edit(a, { day: e.currentTarget.value })} /></label>
+        {#if d.generate}
+          <label>Interest day <input data-testid={`loan-day-${a.id}`} value={d.day} oninput={(e) => edit(a, { day: e.currentTarget.value })} /></label>
+        {:else}
+          <label title="Statement rows that say this, then an amount, bring that amount in as an interest row. Leave empty to import payments whole.">Interest label in statements
+            <input data-testid={`loan-label-${a.id}`} class="label" value={d.label} oninput={(e) => edit(a, { label: e.currentTarget.value })} /></label>
+        {/if}
         <button data-testid={`loan-save-${a.id}`} class="primary" onclick={() => void save(a)}>Save terms</button>
       </div>
       {#if errors[a.id]}<p class="error">{errors[a.id]}</p>{/if}
       {#if p}
-        <div class="projection">
+        <div class="projection" data-testid={`loan-projection-${a.id}`}>
           {#if p.stalls}
-            <p class="error" data-testid={`loan-stalls-${a.id}`}>At {formatMoney(a.loan!.standardPayment)} a month the payment does not cover the interest; the balance would never fall.</p>
+            <p class="error" data-testid={`loan-stalls-${a.id}`}>At {formatMoney(a.loan!.standardPayment)} {per(a)} the payment does not cover the interest; the balance would never fall.</p>
           {:else}
-            <p>At {formatMoney(a.loan!.standardPayment)} a month: paid off in <b data-testid={`loan-months-${a.id}`}>{p.months}</b> months
+            <p>At {formatMoney(a.loan!.standardPayment)} {per(a)}: paid off in <b data-testid={`loan-months-${a.id}`}>{p.months}</b> months
               ({#if p.payoffMonth}<span data-testid={`loan-payoff-${a.id}`}>{monthLabel(p.payoffMonth)}</span>{/if}),
               with <span class="money neg" data-testid={`loan-interest-${a.id}`}>{formatMoney(p.totalInterest)}</span> of interest still to come.</p>
           {/if}
@@ -116,6 +151,7 @@
   .terms label { display: grid; gap: 3px; color: var(--dim); font-size: 0.9rem; }
   .terms label.check { display: flex; align-items: center; gap: 6px; }
   .terms input { width: 120px; }
+  .terms input.label { width: 160px; }
   .terms input.money { text-align: right; font-family: var(--font-mono); }
   .primary { border-color: var(--blue); color: var(--blue); }
   .error { color: var(--red); }

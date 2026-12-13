@@ -84,9 +84,16 @@ export function loanSeries(account: Account, transactions: Transaction[], curren
     return { month, value: -(accountBalances([account], upTo).get(account.id)?.working ?? 0) };
   });
   const owed = history[history.length - 1]?.value ?? 0;
-  const proj = (lump: number) => account.loan && owed > 0
-    ? projectLoan(owed, account.loan, addMonths(currentMonth, 1), { lumpSum: lump, maxMonths: 360 }).steps.map((s) => ({ month: s.month, value: s.owed }))
-    : [];
+  // Projected points start the month after the history ends. A two-week loan pays two or three
+  // times a month; a month's point is what is owed after its last payment.
+  const nextMonth = addMonths(currentMonth, 1);
+  const proj = (lump: number) => {
+    if (!account.loan || owed <= 0) return [];
+    const steps = projectLoan(owed, account.loan, nextMonth, { lumpSum: lump, maxMonths: 360 }).steps;
+    const byMonth = new Map<MonthKey, Cents>();
+    for (const s of steps) byMonth.set(s.month, s.owed);
+    return [...byMonth].map(([month, value]) => ({ month, value }));
+  };
   return { history, projected: proj(0), whatIf: lumpSum > 0 ? proj(lumpSum) : [] };
 }
 
