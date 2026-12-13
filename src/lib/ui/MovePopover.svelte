@@ -1,5 +1,6 @@
 <!-- Move money from one category (or Ready to Assign) to another in the shown month (spec §4.2). -->
 <script lang="ts">
+  import { sums } from './sums';
   import { formatCents, parseCents } from '../domain/money';
   import { RTA, type Category, type CategoryGroup, type Cents } from '../domain/types';
   import { focusOnMount } from './focusOnMount';
@@ -29,7 +30,7 @@
 
 <div class="popover" data-testid="move-popover" role="dialog" aria-label="Move money">
   <div class="title">Move from {fromName}</div>
-  <label>Amount <input data-testid="move-amount" class:invalid bind:value={amount} use:focusOnMount onkeydown={onKey} /></label>
+  <label>Amount <input data-testid="move-amount" use:sums class:invalid bind:value={amount} use:focusOnMount onkeydown={onKey} /></label>
   <label>To
     <select data-testid="move-to" class:invalid={invalid && !to} bind:value={to} onkeydown={onKey}>
       {#if from !== RTA}<option value={RTA}>Ready to Assign</option>{/if}

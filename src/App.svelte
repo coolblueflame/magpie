@@ -56,7 +56,11 @@
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     const el = document.activeElement;
-    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return;
+    const inField = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
+    // A form marked data-app-undo has nothing typed into it yet, so its fields have nothing of their
+    // own to undo: quick add leaves the cursor in a fresh entry after every save.
+    const handsUndo = (mod && (key === 'z' || key === 'y')) && !!el?.closest('[data-app-undo]');
+    if (inField && !handsUndo) return;
     if (key === '/' && !mod) { e.preventDefault(); searchEl?.focus(); return; }
     if (key === 'n' && !mod && !e.altKey) { e.preventDefault(); navigate({ name: 'add' }); return; }
     if (!mod || (key !== 'z' && key !== 'y')) return;

@@ -1,5 +1,6 @@
 <!-- Inline editor for one transaction: date, payee, amounts, a target or split lines, cleared (spec §6 Ledger). -->
 <script lang="ts">
+  import { sums } from './sums';
   import { app } from '../state/app.svelte';
   import { formatCents, formatMoney, parseCents } from '../domain/money';
   import type { LineTarget, TxDraft } from '../domain/transactions';
@@ -14,7 +15,7 @@
     /** With chooseAccount: the receipt total to start with when a person paid. */
     receiptTotal?: string;
     /** Fields filled from a receipt photo that need checking, each with the reason; a field's warning goes when it is typed in. */
-    warn?: { card?: string; date?: string; amount?: string };
+    warn?: { card?: string; date?: string; amount?: string; payee?: string };
     /** A date backed by a bank row, offered as a button beside the date. */
     dateHint?: { date: string; label: string };
     /** Show a card-ending field and an account select as the first fields, for an editor not opened from a ledger. */
@@ -125,6 +126,9 @@
     d.target = categoryId ? { type: 'category', categoryId } : { type: 'none' };
     prefilled = categoryId ?? null;
   }
+  // A new entry handed a payee (one a receipt photo suggested) gets its category as if it were typed.
+  // svelte-ignore state_referenced_locally
+  if (!txId && initialPayee) prefillCategory();
 
   function setLineAmount(i: number, text: string) {
     lineText[i] = text;
@@ -168,7 +172,7 @@
   }
 </script>
 
-{#snippet flag(field: 'card' | 'date' | 'amount')}
+{#snippet flag(field: 'card' | 'date' | 'amount' | 'payee')}
   {#if warnings[field]}<span class="warn" data-testid={`ed-warn-${field}`} title={warnings[field]} aria-label={`Check this: ${warnings[field]}`}>⚠</span>{/if}
 {/snippet}
 
@@ -189,8 +193,8 @@
       </div>
       {#if paidByPerson}
         <div class="account">
-          <label><span>Receipt total{@render flag('amount')}</span> <input data-testid="ed-receipt-total" class="money" bind:value={receiptTotal} oninput={() => { warnings.amount = undefined; applyReceipt(); }} onkeydown={onKey} /></label>
-          <label>Their share % <input data-testid="ed-receipt-percent" class="money" bind:value={receiptPercent} oninput={applyReceipt} onkeydown={onKey} /></label>
+          <label><span>Receipt total{@render flag('amount')}</span> <input data-testid="ed-receipt-total" use:sums class="money" bind:value={receiptTotal} oninput={() => { warnings.amount = undefined; applyReceipt(); }} onkeydown={onKey} /></label>
+          <label>Their share % <input data-testid="ed-receipt-percent" use:sums={'number'} class="money" bind:value={receiptPercent} oninput={applyReceipt} onkeydown={onKey} /></label>
           <span class="hint">{accountsById.get(d.accountId)?.name} paid. This row holds your share (the outflow), so it says what you owe them.</span>
         </div>
       {/if}
@@ -200,10 +204,10 @@
         <button type="button" class="hint-btn" data-testid="ed-date-hint" title={dateHint.label} onclick={() => { d.date = dateHint.date; warnings.date = undefined; }}>Use {dateHint.date}</button>
       {/if}
     </label>
-    <label>Payee <input data-testid="ed-payee" list="payee-list" bind:value={payee} use:focusWhen={focus === 'payee'} oninput={prefillCategory} onkeydown={onKey} /></label>
+    <label><span>Payee{@render flag('payee')}</span> <input data-testid="ed-payee" list="payee-list" bind:value={payee} use:focusWhen={focus === 'payee'} oninput={() => { warnings.payee = undefined; prefillCategory(); }} onkeydown={onKey} /></label>
     <datalist id="payee-list">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>
-    <label><span>Outflow{#if !paidByPerson}{@render flag('amount')}{/if}</span> <input data-testid="ed-outflow" class="money" bind:value={outflow} oninput={() => { if (!paidByPerson) warnings.amount = undefined; }} onkeydown={onKey} /></label>
-    <label>Inflow <input data-testid="ed-inflow" class="money" bind:value={inflow} onkeydown={onKey} /></label>
+    <label><span>Outflow{#if !paidByPerson}{@render flag('amount')}{/if}</span> <input data-testid="ed-outflow" use:sums class="money" bind:value={outflow} oninput={() => { if (!paidByPerson) warnings.amount = undefined; }} onkeydown={onKey} /></label>
+    <label>Inflow <input data-testid="ed-inflow" use:sums class="money" bind:value={inflow} onkeydown={onKey} /></label>
     <label class="wide">Memo <input data-testid="ed-memo" bind:value={d.memo} onkeydown={onKey} /></label>
     <label class="check"><input type="checkbox" data-testid="ed-cleared" checked={d.cleared === 'cleared'}
       onchange={(e) => (d.cleared = e.currentTarget.checked ? 'cleared' : 'uncleared')} /> Cleared</label>
@@ -230,7 +234,7 @@
                 value={line.target.type === 'transfer' && line.target.categoryId ? { type: 'category', categoryId: line.target.categoryId } : { type: 'none' }}
                 onChange={(t) => (line.target = withCategory(line.target, t.type === 'category' ? t.categoryId : undefined))} /></td>
             {/if}
-            <td><input data-testid={`ed-line-${i}-amount`} class="money" value={lineText[i] ?? ''} oninput={(e) => setLineAmount(i, e.currentTarget.value)} /></td>
+            <td><input data-testid={`ed-line-${i}-amount`} use:sums class="money" value={lineText[i] ?? ''} oninput={(e) => setLineAmount(i, e.currentTarget.value)} /></td>
             <td><input data-testid={`ed-line-${i}-memo`} placeholder="Memo" bind:value={line.memo} /></td>
             <td><button data-testid={`ed-line-remove-${i}`} title="Remove line" onclick={() => removeLine(i)}>×</button></td>
           </tr>
@@ -251,7 +255,7 @@
         </select>
       </label>
       {#if sharedPerson}
-        <label>Their share % <input data-testid="ed-shared-percent" class="money" bind:value={sharedPercent} onkeydown={onKey} disabled={shareLocked} /></label>
+        <label>Their share % <input data-testid="ed-shared-percent" use:sums={'number'} class="money" bind:value={sharedPercent} onkeydown={onKey} disabled={shareLocked} /></label>
         {#if shareLocked}
           <span class="dim" data-testid="ed-shared-locked">Edit this one in the sheet: you both paid part of it.</span>
         {:else}

@@ -1,5 +1,6 @@
 <!-- One account's ledger: transfers on both sides, running balance, inline editing, a render budget (spec §6). -->
 <script lang="ts">
+  import { sums } from './sums';
   import { app } from '../state/app.svelte';
   import { undoStack } from '../state/undo.svelte';
   import { toast, undoToast } from './toast.svelte';
@@ -157,7 +158,7 @@
     {/if}
     {#if settingBalance}
       <div class="setbal" data-testid="set-balance-form">
-        <label>Balance today <input data-testid="sb-amount" class="money" bind:value={sbAmount} onkeydown={(e) => { if (e.key === 'Enter') void saveBalance(); if (e.key === 'Escape') settingBalance = false; }} /></label>
+        <label>Balance today <input data-testid="sb-amount" use:sums class="money" bind:value={sbAmount} onkeydown={(e) => { if (e.key === 'Enter') void saveBalance(); if (e.key === 'Escape') settingBalance = false; }} /></label>
         <label>Payee <input data-testid="sb-payee" list="payee-list-sb" bind:value={sbPayee} /></label>
         <datalist id="payee-list-sb">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>
         <label>Category (reporting only) <CategoryPicker testid="sb-category" mode="categories" value={sbTarget} accountId={id} onChange={(t) => (sbTarget = t)} /></label>
@@ -172,7 +173,7 @@
         <datalist id="coin-list">{#each KNOWN_COINS as c (c.id)}<option value={c.id}>{c.name} ({c.symbol})</option>{/each}</datalist>
         <!-- A coin page's address can differ from its id (bitcoin-sv vs bitcoin-cash-sv), so the hint names the field to copy. -->
         <span class="dim small"><a data-testid="crypto-find-id" href="https://www.coingecko.com/" target="_blank" rel="noopener noreferrer">Find a coin's id</a>: search the coin on CoinGecko and copy its API ID, not the page address.</span>
-        <label>Amount held <input data-testid="crypto-units" class="money" bind:value={cUnits} onkeydown={(e) => { if (e.key === 'Enter') void saveCrypto(); if (e.key === 'Escape') editingCrypto = false; }} /></label>
+        <label>Amount held <input data-testid="crypto-units" use:sums={'number'} class="money" bind:value={cUnits} onkeydown={(e) => { if (e.key === 'Enter') void saveCrypto(); if (e.key === 'Escape') editingCrypto = false; }} /></label>
         <label>Price rows: payee <input data-testid="crypto-payee" list="payee-list-crypto" bind:value={cPayee} /></label>
         <datalist id="payee-list-crypto">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>
         <label>Category (reporting only) <CategoryPicker testid="crypto-category" mode="categories" value={cTarget} accountId={id} onChange={(t) => (cTarget = t)} /></label>

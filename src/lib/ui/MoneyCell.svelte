@@ -1,5 +1,6 @@
 <!-- An inline-editable amount: click to edit, Enter or blur commits, Escape cancels, unparseable text keeps the editor open. -->
 <script lang="ts">
+  import { sums } from './sums';
   import { formatCents, formatMoney, parseCents } from '../domain/money';
   import { focusOnMount } from './focusOnMount';
   import type { Cents } from '../domain/types';
@@ -25,7 +26,7 @@
 </script>
 
 {#if editing}
-  <input data-testid={inputTestid} class:invalid bind:value={draft} use:focusOnMount
+  <input data-testid={inputTestid} use:sums class:invalid bind:value={draft} use:focusOnMount
     onkeydown={(e) => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') cancel(); }}
     onblur={commit} />
 {:else}

@@ -188,6 +188,8 @@ export interface Payee extends Row {
   /** Normalised raw import descriptors that resolve to this payee. */
   aliases: string[];
   note: string;
+  /** Header lines of receipts saved to this payee, as receiptKeys gives them; how a receipt photo suggests it. */
+  receiptLines?: string[];
 }
 
 /**

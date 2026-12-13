@@ -44,3 +44,41 @@ export function parseCents(text: string): Cents | null {
   const cents = whole * 100 + frac;
   return neg ? -cents : cents;
 }
+
+/**
+ * What a sum typed into a number field works out to: + - * / and brackets over numbers, each
+ * written as an amount may be ("$1,234.56"). "500 - 200" is 300.
+ * @returns null when the text is a plain number (no operator between two numbers) or not a sum,
+ *   so the field reads it as usual.
+ */
+export function sumOf(text: string): number | null {
+  const tokens = text.replace(/,/g, '').match(/\$?(?:\d+\.?\d*|\.\d+)|[-+*/()]|\S/g) ?? [];
+  let i = 0, operators = 0;
+  const peek = () => tokens[i];
+  // expr = term (± term)*; term = factor (×÷ factor)*; factor = -factor | (expr) | number.
+  function expr(): number {
+    let v = term();
+    while (peek() === '+' || peek() === '-') { const op = tokens[i++]; operators++; const r = term(); v = op === '+' ? v + r : v - r; }
+    return v;
+  }
+  function term(): number {
+    let v = factor();
+    while (peek() === '*' || peek() === '/') { const op = tokens[i++]; operators++; const r = factor(); v = op === '*' ? v * r : v / r; }
+    return v;
+  }
+  function factor(): number {
+    const t = tokens[i++];
+    if (t === '-') return -factor();
+    if (t === '(') { const v = expr(); return tokens[i++] === ')' ? v : NaN; }
+    return t !== undefined && /^\$?(?:\d+\.?\d*|\.\d+)$/.test(t) ? Number(t.replace('$', '')) : NaN;
+  }
+  const value = expr();
+  return i === tokens.length && operators && Number.isFinite(value) ? value : null;
+}
+
+/** sumOf in cents, rounded to the cent ("500 - 200" is 30000); null when sumOf is. */
+export function sumCents(text: string): Cents | null {
+  const v = sumOf(text);
+  // The nudge keeps a float like 15.969999… from rounding down a cent.
+  return v === null ? null : Math.round(v * 100 + (v >= 0 ? 1e-7 : -1e-7));
+}

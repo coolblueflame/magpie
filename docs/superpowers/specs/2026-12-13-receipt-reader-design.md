@@ -96,11 +96,15 @@ offered as the fix (shown, not silently applied).
 ### Reading a photo
 
 1. Decode: HEIC through libheif-js; JPEG and PNG through the browser.
-2. Prepare: scale to at most about 3000 px on the long side; find the paper (bright, colourless
-   cells; the widest run of paper columns, padded) and crop to it; grey and stretch the
-   1st..99th percentile to full range.
-3. Recognise the full photo and the cropped one. When confidence is under 60, recognise it
-   turned over as well and keep the better.
+2. Find the way up: recognise the whole photo at 1600 px (Tesseract straightens slight tilts).
+   With fewer than 8 clearly read words (three or more letters at word confidence 80 or more),
+   try it turned a quarter, a half and three quarters and keep the turn that reads the most
+   clearly; ties keep the photo as saved. Phones pointed straight down save photos sideways or
+   upside down. Page confidence was tried first and picked wrong turns on real photos: a turned
+   reading of noise can outscore a noisy upright one.
+3. Find the paper in the photo, turned that way (bright, colourless cells; the widest run of
+   paper columns, padded), crop it from the full-resolution photo, grey it and stretch the
+   1st..99th percentile to full range, and recognise the crop.
 4. Read fields from each result's lines and merge: readings that agree keep the surer one;
    readings that disagree leave the field unsure with both values offered.
 
@@ -120,6 +124,25 @@ offered as the fix (shown, not silently applied).
   ignored. A TIP value is noted and taken off its line. Sure when the winner was seen twice
   (or on a tender and a total line) with no rival, or the rival is the winner minus the tip.
 - **Two subtotals:** two or more subtotal lines, or a "pre-scanned items" section.
+
+### Payee (added after the first release; approved 2026-12-13)
+
+The store's name is usually near the top, but often as a logo OCR cannot read; the address,
+phone and store number under it do read. So the payee is suggested from what Magpie knows,
+never invented from OCR text, which would fill the payee list with garbled names.
+
+- The header is the lines above the first price, at most 15, from both readings.
+- Existing payees are compared with it: a name or bank descriptor whose words all appear on one
+  header line is a strong hit; most of its words, a name glued to other letters
+  ("Windependent"), or a word one letter off is a weak one.
+- Saving, merging or marking a photo's receipt as already entered remembers the paper reading's
+  header lines (as word keys, at most 40 per payee) on the payee the row ends up with, in the
+  same undo entry. A remembered line whose words all reappear is a strong hit, so a store
+  whose logo never reads is suggested from its address after one receipt. The keys sync with
+  the payee and are unioned when payees are merged.
+- One payee with a strong hit fills in without a warning. Several, or only weak hits, fill in
+  the best (most hits, then most used) with a warning naming what was read. Nothing found
+  leaves the payee blank. A prefilled payee prefills its category as typing it would.
 
 ### Where it lives
 

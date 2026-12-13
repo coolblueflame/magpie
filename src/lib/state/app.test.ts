@@ -58,6 +58,50 @@ describe('AppStore', () => {
     const reloaded = new AppStore();
     await reloaded.init(s.dbName);
     expect(await reloaded.receiptPhotosDone()).toEqual(new Set(['IMG_1.HEIC|10|1', 'IMG_2.HEIC|20|2']));
+    await reloaded.unmarkReceiptPhotoDone('IMG_1.HEIC|10|1');
+    expect(await reloaded.receiptPhotosDone()).toEqual(new Set(['IMG_2.HEIC|20|2']));
+  });
+
+  test('a receipt saved to a payee remembers its header lines there, in the same undo entry', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    undoStack.clear();
+    const payeeOf = (t: Transaction) => s.state.payees.find((p) => p.id === t.payeeId)!;
+    const first = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500 }, 'Corner Grocer', undefined, ['115 marquis', 'corner grocer']);
+    expect(payeeOf(first).receiptLines).toEqual(['115 marquis', 'corner grocer']);
+    const second = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-02'), outflow: 700 }, 'corner grocer', undefined, ['corner grocer', '306 555 0199']);
+    expect(payeeOf(second).id).toBe(payeeOf(first).id);
+    expect(payeeOf(second).receiptLines).toEqual(['115 marquis', 'corner grocer', '306 555 0199']);
+    expect(undoStack.entries).toHaveLength(2);
+    await undoStack.undo();
+    expect(payeeOf(first).receiptLines).toEqual(['115 marquis', 'corner grocer']);
+    // Saving without a photo leaves them alone.
+    await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-03'), outflow: 900 }, 'Corner Grocer');
+    expect(payeeOf(first).receiptLines).toEqual(['115 marquis', 'corner grocer']);
+  });
+
+  test('a receipt merged into a row, or marked already entered, teaches the payee the row ends up with', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const tx = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500 }, 'Paper Shop');
+    await s.mergeReceipt(tx.id, { ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500 }, '', null, ['paper shop']);
+    const payee = () => s.state.payees.find((p) => p.id === s.state.transactions.find((t) => t.id === tx.id)!.payeeId)!;
+    expect(payee().receiptLines).toEqual(['paper shop']);
+    await s.rememberReceipt(tx.id, ['12 example']);
+    expect(payee().receiptLines).toEqual(['paper shop', '12 example']);
+    // Lines it already has change nothing, so leave no undo entry behind.
+    const entries = undoStack.entries.length;
+    await s.rememberReceipt(tx.id, ['12 example']);
+    expect(undoStack.entries).toHaveLength(entries);
+  });
+
+  test('merging payees keeps the receipt lines of all of them', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const a = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500 }, 'Shop A', undefined, ['line one']);
+    const b = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 600 }, 'Shop B', undefined, ['line two']);
+    await s.mergePayees([a.payeeId!, b.payeeId!], a.payeeId!);
+    expect(s.state.payees.find((p) => p.id === a.payeeId)!.receiptLines).toEqual(['line one', 'line two']);
   });
 
   test('loadSeed populates the mirror', async () => {

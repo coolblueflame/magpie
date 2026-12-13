@@ -1,5 +1,6 @@
 <!-- Accounts with working and cleared balances, budget accounts apart from tracking accounts (spec §6). -->
 <script lang="ts">
+  import { sums } from './sums';
   import { app } from '../state/app.svelte';
   import { accountBalances } from '../domain/ledger';
   import { formatCents, formatMoney, parseCents } from '../domain/money';
@@ -174,7 +175,7 @@
               {:else}{a.kind}{#if a.crypto} <span class="dim" data-testid={`acct-crypto-${a.id}`}>· {formatUnits(a.crypto.units)} {coinLabel(a.crypto.coinId)}</span>{/if}{/if}
               {#if editingMin === a.id}
                 <span class="kindform">
-                  <input data-testid={`acct-min-${a.id}`} class="min" placeholder="Minimum" bind:value={minDraft} use:focusOnMount
+                  <input data-testid={`acct-min-${a.id}`} use:sums class="min" placeholder="Minimum" bind:value={minDraft} use:focusOnMount
                     onkeydown={(e) => { if (e.key === 'Enter') void saveMin(a); if (e.key === 'Escape') editingMin = null; }} />
                   <button data-testid={`acct-min-save-${a.id}`} onclick={() => void saveMin(a)}>Save</button>
                   <button onclick={() => (editingMin = null)}>Cancel</button>

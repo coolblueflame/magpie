@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
 async function resetWithSeed(page: Page) {
@@ -23,6 +23,27 @@ async function receiptPhoto(browser: Browser, path: string, lines: string[]) {
   // Spaced like a thermal printer's characters: tightly set asterisks run into the digits after them.
   await page.setContent(`<div id="r" style="display:inline-block;background:#fff;color:#000;padding:40px 50px;font:bold 34px/1.6 monospace;letter-spacing:0.15em;white-space:pre">${lines.join('\n')}</div>`);
   await page.locator('#r').screenshot({ path });
+  await page.close();
+}
+
+/** The photo at `path` turned a quarter turn clockwise, as a phone pointed straight down can save it. */
+async function turnQuarter(browser: Browser, path: string) {
+  const page = await browser.newPage();
+  const png = readFileSync(path).toString('base64');
+  const turned = await page.evaluate(async (src) => {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.height;
+    c.height = img.width;
+    const ctx = c.getContext('2d')!;
+    ctx.translate(c.width, 0);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(img, 0, 0);
+    return c.toDataURL('image/png').split(',')[1]!;
+  }, `data:image/png;base64,${png}`);
+  writeFileSync(path, Buffer.from(turned, 'base64'));
   await page.close();
 }
 
@@ -79,4 +100,65 @@ test('quick add works through a folder of receipt photos, prefilling what it rea
   await expect(page.getByTestId('qa-queue')).toContainText('Receipt 1 of 1');
   await expect(page.getByTestId('qa-queue')).toContainText('IMG_0002.png');
   expect(cdn).toEqual([]);
+});
+
+test('a sideways photo is read, a payee is learned from its receipt, sums work out in the amount, and one Ctrl+Z puts back the row and the photo', async ({ page, browser }, testInfo) => {
+  test.setTimeout(180_000);
+  const day = yesterday();
+  const folder = testInfo.outputPath('receipts');
+  mkdirSync(folder, { recursive: true });
+  await receiptPhoto(browser, `${folder}/IMG_0010.png`, ['MAPLE LANE BAKERY', '12 Example Street', `DATE/TIME: ${day.printed} 14:05`, 'ACCT: XXXXXXXXXXXX4321', 'TOTAL $42.10']);
+  await turnQuarter(browser, `${folder}/IMG_0010.png`);
+  // The same shop with its name printed as a logo OCR cannot read: only the address is left.
+  await receiptPhoto(browser, `${folder}/IMG_0011.png`, ['~ ~ ~', '12 Example Street', `DATE/TIME: ${day.printed} 10:30`, 'ACCT: XXXXXXXXXXXX4321', 'TOTAL $10.00']);
+
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  await page.getByTestId('acct-menu-acc_card').locator('summary').click();
+  await page.getByTestId('acct-menu-acc_card-cards').click();
+  await page.getByTestId('acct-cards-acc_card').fill('4321');
+  await page.getByTestId('acct-cards-acc_card').press('Enter');
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('qa-folder').setInputFiles(folder);
+
+  // Turned a quarter turn, the first photo still reads.
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('42.10', { timeout: 90_000 });
+  await expect(page.getByTestId('ed-card')).toHaveValue('4321');
+  // No payee has this shop's name yet: the payee is left empty, not invented.
+  await expect(page.getByTestId('ed-payee')).toHaveValue('');
+  await page.getByTestId('ed-payee').fill('Neighbourhood Market');
+  await page.getByTestId('ed-save').click();
+
+  // The second receipt names no shop, but its address was remembered on the payee.
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('10.00', { timeout: 90_000 });
+  await expect(page.getByTestId('ed-payee')).toHaveValue('Neighbourhood Market');
+  await expect(page.getByTestId('ed-warn-payee')).toHaveCount(0);
+
+  // Enter on a sum works it out and stays; Enter on the amount then saves.
+  await page.getByTestId('ed-outflow').fill('10 - 2.50');
+  await page.getByTestId('ed-outflow').press('Enter');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('7.50');
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
+  await page.getByTestId('ed-outflow').press('Enter');
+  await expect(page.getByTestId('qa-queue')).toContainText('All 2 receipts gone through');
+  await expect(page.getByTestId('qa-added')).toContainText('7.50');
+
+  // Ctrl+Z with the cursor in the fresh entry undoes the save and shows the photo again.
+  await expect(page.getByTestId('ed-payee')).toBeFocused();
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
+  await expect(page.getByTestId('qa-photo')).toBeVisible();
+  await expect(page.getByTestId('qa-added')).not.toContainText('7.50');
+  // Typed-in text keeps Ctrl+Z for itself.
+  await page.getByTestId('ed-memo').fill('kept');
+  await page.getByTestId('ed-memo').press('Control+z');
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
+  await expect(page.getByTestId('qa-added')).toContainText('42.10');
+
+  // The undone photo is not remembered as done: the next visit shows it.
+  await page.reload();
+  await page.getByTestId('qa-folder').setInputFiles(folder);
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 1 of 1');
+  await expect(page.getByTestId('qa-queue')).toContainText('IMG_0011.png');
 });

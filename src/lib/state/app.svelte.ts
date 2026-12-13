@@ -10,6 +10,7 @@ import { movePatches, type MoveEnd } from '../domain/moves';
 import { formatMoney } from '../domain/money';
 import { shareSplit } from '../domain/shares';
 import { autoPayeeId, normalisePayeeKey, payeeLastCategory } from '../domain/payees';
+import { rememberKeys } from '../domain/receiptPayee';
 import { needsCategory } from '../domain/ledger';
 import { draftFromTransaction, emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
 import { dueInterest } from '../domain/loans';
@@ -678,10 +679,12 @@ export class AppStore {
     return { fields: { ...fields, payeeId: payee.id }, edits: payee.edits };
   }
 
-  async addTransaction(draft: TxDraft, payeeName?: string, shared?: { accountId: string; percent: number } | null): Promise<Transaction> {
+  /** @param receiptLines The header of the receipt photo this row was read from (receiptKeys), remembered on its payee. */
+  async addTransaction(draft: TxDraft, payeeName?: string, shared?: { accountId: string; percent: number } | null, receiptLines?: string[]): Promise<Transaction> {
     const id = nanoid();
     const sheet = await this.sheetShareEdits(id, this.draftBase(draft), this.draftPayeeName(draft, payeeName), shared);
     const { fields, edits } = this.resolveDraft(draft, payeeName, shared, undefined, sheet.claim);
+    edits.push(...this.receiptLineEdits(fields.payeeId, edits, receiptLines));
     edits.push({ table: 'transactions', id, create: { ...fields, source: { kind: 'manual', batchId: 'manual' } } }, ...sheet.edits);
     await this.commitEdits(edits, 'add transaction');
     return this.transaction(id);
@@ -703,7 +706,7 @@ export class AppStore {
    * is marked so the next sheet sync writes the total and percent to the partner's row. Any
    * other row keeps its amount, so a typed total must equal it; throws when it does not.
    */
-  async mergeReceipt(id: string, draft: TxDraft, payeeName: string, receipt: { total: Cents; percent: number } | null): Promise<void> {
+  async mergeReceipt(id: string, draft: TxDraft, payeeName: string, receipt: { total: Cents; percent: number } | null, receiptLines?: string[]): Promise<void> {
     // Plain copies: a patch built from the live proxies cannot be stored by IndexedDB.
     const existing = this.transactionsSnap.find((t) => t.id === id && !t.deleted);
     if (!existing) throw new Error('That row is gone.');
@@ -737,11 +740,41 @@ export class AppStore {
     // The receipt is kept whenever the row ends up as the user's share of it.
     if (receipt && receipt.total > 0 && -shareSplit(receipt.total, receipt.percent).mine === amount) merged.receipt = receipt;
     const { fields, edits } = this.resolveDraft(merged, typedPayee, undefined, existing);
+    edits.push(...this.receiptLineEdits(fields.payeeId, edits, receiptLines));
     edits.push({ table: 'transactions', id, patch: fields as Partial<Row> });
     // `seen` rides along unchanged so that undo, after the sheet took the write, puts back the
     // last read: the sheet's new numbers then come back as a sheet edit to review, not silently kept.
     if (toSheet) edits.push({ table: 'sheetRows', id: link!.id, patch: { want: { total: receipt!.total, percent: receipt!.percent }, seen: link!.seen } as Partial<Row> });
     await this.commitEdits(edits, `merge a receipt into ${typedPayee?.trim() || this.state.payees.find((p) => p.id === existing.payeeId)?.name || 'a row'}`);
+  }
+
+  /**
+   * Remember a receipt photo's header on the payee of a row it was already entered as, so the
+   * next receipt from that store suggests it. Nothing when the row has no payee or the payee
+   * already has every line.
+   * @param receiptLines The photo's header (receiptKeys).
+   */
+  async rememberReceipt(transactionId: string, receiptLines: string[]): Promise<void> {
+    const payeeId = this.state.transactions.find((t) => t.id === transactionId)?.payeeId;
+    const edits = this.receiptLineEdits(payeeId, [], receiptLines);
+    if (edits.length) await this.commitEdits(edits, `remember a receipt for ${this.state.payees.find((p) => p.id === payeeId)?.name ?? 'a payee'}`);
+  }
+
+  /**
+   * The edits that remember a receipt's header lines on a payee: folded into its create when
+   * `edits` creates it, else a patch, or nothing when it already has them all.
+   */
+  private receiptLineEdits(payeeId: string | undefined, edits: Edit[], lines: string[] | undefined): Edit[] {
+    if (!payeeId || !lines?.length) return [];
+    const create = edits.find((e): e is Extract<Edit, { create: unknown }> => e.table === 'payees' && e.id === payeeId && 'create' in e);
+    if (create) {
+      (create.create as Partial<Payee>).receiptLines = rememberKeys([], lines);
+      return [];
+    }
+    const have = [...(this.state.payees.find((p) => p.id === payeeId)?.receiptLines ?? [])];
+    const next = rememberKeys(have, lines);
+    if (next.length === have.length && next.every((k, i) => k === have[i])) return [];
+    return [{ table: 'payees', id: payeeId, patch: { receiptLines: next } as Partial<Row> }];
   }
 
   /** The fields of a draft the claim matcher compares, before any share is applied. */
@@ -975,10 +1008,11 @@ export class AppStore {
     if (!survivor || !others.length) throw new Error('pick at least two payees');
     const gone = this.state.payees.filter((p) => others.includes(p.id));
     const aliases = [...new Set([...survivor.aliases, ...gone.flatMap((p) => [normalisePayeeKey(p.name), ...p.aliases])])];
+    const receiptLines = gone.reduce((have, p) => rememberKeys(have, [...(p.receiptLines ?? [])]), [...(survivor.receiptLines ?? [])]);
     const edits: Edit[] = this.state.transactions
       .filter((t) => t.payeeId && others.includes(t.payeeId))
       .map((t) => ({ table: 'transactions', id: t.id, patch: { payeeId: into } as Partial<Row> }));
-    edits.push({ table: 'payees', id: into, patch: { aliases } as Partial<Row> });
+    edits.push({ table: 'payees', id: into, patch: (receiptLines.length ? { aliases, receiptLines } : { aliases }) as unknown as Partial<Row> });
     for (const p of gone) edits.push({ table: 'payees', id: p.id, patch: { deleted: true } });
     return this.commitEdits(edits, `merge ${ids.length} payees`);
   }
@@ -1219,6 +1253,12 @@ export class AppStore {
     const done = await this.receiptPhotosDone();
     done.add(key);
     await this.repo.setDevice('receiptPhotosDone', [...done]);
+  }
+
+  /** Forgets that a receipt photo was finished, so the folder shows it again: undoing what finished it. */
+  async unmarkReceiptPhotoDone(key: string): Promise<void> {
+    const done = await this.receiptPhotosDone();
+    if (done.delete(key)) await this.repo.setDevice('receiptPhotosDone', [...done]);
   }
 
   /**

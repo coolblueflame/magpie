@@ -8,10 +8,21 @@
 import type { Worker as OcrWorker } from 'tesseract.js';
 import { greyStretch, paperBox, type Pixels } from '../domain/receiptPaper';
 import { mergeReads, readReceipt, type OcrLine, type ReceiptRead } from '../domain/receiptText';
+import { receiptHeader } from '../domain/receiptPayee';
 import type { IsoDate } from '../domain/types';
 
-/** What one photo gave: the fields (null when it could not be read) and a JPEG to show. */
-export interface PhotoRead { read: ReceiptRead | null; previewUrl: string; error?: string }
+/**
+ * What one photo gave: the fields (null when it could not be read), a JPEG to show, and the
+ * header lines of each reading (receiptHeader). The payee is matched at show time, not here,
+ * because a photo is read ahead while the one before it can still teach a payee.
+ */
+export interface PhotoRead {
+  read: ReceiptRead | null;
+  previewUrl: string;
+  /** `paper` is the paper-only reading's, the cleaner one, and the one remembered on a payee. */
+  header: { photo: string[]; paper: string[] };
+  error?: string;
+}
 
 /**
  * The whole photo is read at this size: larger only slows OCR down and lets wood grain and
@@ -23,8 +34,16 @@ const WHOLE_SIDE = 1600;
 const SHOW_SIDE = 3000;
 /** Paper is found on a small copy: the search samples cells anyway. */
 const FIND_SIDE = 600;
-/** Below this page confidence a read is mostly noise, often because the photo is upside down. */
-const TURN_BELOW = 60;
+/**
+ * With fewer clearly read words than this, the photo may be the wrong way up: a phone pointed
+ * straight down can save it upside down or on its side. Words, not page confidence, decide the
+ * way up: measured on real photos, a turned reading of noise can score a higher confidence than
+ * a noisy upright one, while clearly read words come only from upright print (12 to 41 of them
+ * upright, 0 to 2 in the other three turns).
+ */
+const TURN_BELOW = 8;
+/** A clearly read word: three or more letters at this word confidence or above. */
+const CLEAR_WORD = 80;
 
 function canvasOf(width: number, height: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -79,6 +98,17 @@ function paperOnly(photo: HTMLCanvasElement): HTMLCanvasElement {
   return c;
 }
 
+/** `source` turned clockwise by `quarters` quarter turns. */
+function turned(source: HTMLCanvasElement, quarters: number): HTMLCanvasElement {
+  const odd = quarters % 2 === 1;
+  const c = canvasOf(odd ? source.height : source.width, odd ? source.width : source.height);
+  const ctx = c.getContext('2d')!;
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((quarters * Math.PI) / 2);
+  ctx.drawImage(source, -source.width / 2, -source.height / 2);
+  return c;
+}
+
 function toJpegUrl(c: HTMLCanvasElement): Promise<string> {
   return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(URL.createObjectURL(b)) : reject(new Error('Could not show this photo'))), 'image/jpeg', 0.85));
 }
@@ -96,18 +126,30 @@ export function createPhotoReader(cards: () => string[], today: () => IsoDate) {
     // Absolute URLs: the worker runs from a blob URL, against which relative paths resolve to nothing.
     createWorker('eng', 1, { workerPath: `${base}worker.min.js`, corePath: base, langPath: base.replace(/\/$/, ''), gzip: true })));
 
-  /** One OCR pass, turned over and read again when the first pass is mostly noise. */
-  async function recognise(image: HTMLCanvasElement): Promise<OcrLine[]> {
+  /** One OCR pass: its lines and how many words it read clearly. */
+  async function recognise(image: HTMLCanvasElement): Promise<{ lines: OcrLine[]; clear: number }> {
     const w = await ocr();
-    const lines = (page: { blocks: { paragraphs: { lines: { text: string; confidence: number }[] }[] }[] | null }) =>
-      (page.blocks ?? []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines.map((l) => ({ text: l.text.trim(), confidence: Math.round(l.confidence) }))));
     // rotateAuto straightens a photo taken at a slight angle; without it tilted lines break apart.
-    let { data } = await w.recognize(image, { rotateAuto: true }, { text: true, blocks: true });
-    if (data.confidence < TURN_BELOW) {
-      const turned = (await w.recognize(image, { rotateRadians: Math.PI }, { text: true, blocks: true })).data;
-      if (turned.confidence > data.confidence) data = turned;
+    const { data } = await w.recognize(image, { rotateAuto: true }, { text: true, blocks: true });
+    const read = (data.blocks ?? []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
+    const clear = read.flatMap((l) => l.words).filter((x) => x.confidence >= CLEAR_WORD && /^[A-Za-z]{3,}$/.test(x.text)).length;
+    return { lines: read.map((l) => ({ text: l.text.trim(), confidence: Math.round(l.confidence) })), clear };
+  }
+
+  /**
+   * The whole photo's reading, the way up it reads best: as saved, or when that reads few words
+   * clearly, turned a quarter, a half and three quarters until one does. A turn is kept only when
+   * it reads more words clearly; a photo nothing reads clearly stays as saved.
+   * @returns The reading and how many quarter turns it took.
+   */
+  async function upright(photo: HTMLCanvasElement) {
+    const small = scaled(photo, WHOLE_SIDE);
+    let best = { ...(await recognise(small)), quarters: 0 };
+    for (let q = 1; q <= 3 && best.clear < TURN_BELOW; q++) {
+      const r = await recognise(turned(small, q));
+      if (r.clear > best.clear) best = { ...r, quarters: q };
     }
-    return lines(data);
+    return best;
   }
 
   return {
@@ -115,13 +157,15 @@ export function createPhotoReader(cards: () => string[], today: () => IsoDate) {
     async read(file: File): Promise<PhotoRead> {
       let previewUrl = '';
       try {
-        const photo = await decode(file);
+        const saved = await decode(file);
+        const { lines: whole, quarters } = await upright(saved);
+        const photo = quarters ? turned(saved, quarters) : saved;
         previewUrl = await toJpegUrl(scaled(photo, SHOW_SIDE));
-        const reads = [];
-        for (const image of [scaled(photo, WHOLE_SIDE), paperOnly(photo)]) reads.push(readReceipt(await recognise(image), cards(), today()));
-        return { read: mergeReads(reads), previewUrl };
+        const { lines: paper } = await recognise(paperOnly(photo));
+        const read = mergeReads([whole, paper].map((lines) => readReceipt(lines, cards(), today())));
+        return { read, previewUrl, header: { photo: receiptHeader(whole), paper: receiptHeader(paper) } };
       } catch (e) {
-        return { read: null, previewUrl, error: (e as Error).message || 'Could not read this photo' };
+        return { read: null, previewUrl, header: { photo: [], paper: [] }, error: (e as Error).message || 'Could not read this photo' };
       }
     },
     /** Ends the OCR worker. */

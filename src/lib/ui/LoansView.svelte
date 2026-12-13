@@ -1,5 +1,6 @@
 <!-- Loans (spec §4.8): terms, what is owed, the projection at the standard payment, and a lump-sum what-if. -->
 <script lang="ts">
+  import { sums } from './sums';
   import { app } from '../state/app.svelte';
   import { undoToast } from './toast.svelte';
   import { accountBalances } from '../domain/ledger';
@@ -104,8 +105,8 @@
         <span class="dim">owed</span> <span class="money big neg" data-testid={`loan-owed-${a.id}`}>{formatMoney(owedOf(a))}</span>
       </header>
       <div class="terms">
-        <label>Annual rate % <input data-testid={`loan-rate-${a.id}`} value={d.rate} oninput={(e) => edit(a, { rate: e.currentTarget.value })} /></label>
-        <label>Standard payment <input data-testid={`loan-payment-${a.id}`} class="money" value={d.payment} oninput={(e) => edit(a, { payment: e.currentTarget.value })} /></label>
+        <label>Annual rate % <input data-testid={`loan-rate-${a.id}`} use:sums={'number'} value={d.rate} oninput={(e) => edit(a, { rate: e.currentTarget.value })} /></label>
+        <label>Standard payment <input data-testid={`loan-payment-${a.id}`} use:sums class="money" value={d.payment} oninput={(e) => edit(a, { payment: e.currentTarget.value })} /></label>
         <label>Paid
           <select data-testid={`loan-every-${a.id}`} value={d.every} onchange={(e) => edit(a, { every: e.currentTarget.value as Draft['every'] })}>
             <option value="month">every month</option>
@@ -123,7 +124,7 @@
         </label>
         <label class="check"><input type="checkbox" data-testid={`loan-generate-${a.id}`} checked={d.generate} onchange={(e) => edit(a, { generate: e.currentTarget.checked })} /> Post monthly interest (no statements for this loan)</label>
         {#if d.generate}
-          <label>Interest day <input data-testid={`loan-day-${a.id}`} value={d.day} oninput={(e) => edit(a, { day: e.currentTarget.value })} /></label>
+          <label>Interest day <input data-testid={`loan-day-${a.id}`} use:sums={'number'} value={d.day} oninput={(e) => edit(a, { day: e.currentTarget.value })} /></label>
         {:else}
           <label title="Statement rows that say this, then an amount, bring that amount in as an interest row. Leave empty to import payments whole.">Interest label in statements
             <input data-testid={`loan-label-${a.id}`} class="label" value={d.label} oninput={(e) => edit(a, { label: e.currentTarget.value })} /></label>
@@ -131,8 +132,8 @@
         <label class="check" title="Each year owes what is left divided by the years left, by day 60 of the next year, as an RRSP Home Buyers' Plan withdrawal does. Review warns from six months before each deadline.">
           <input type="checkbox" data-testid={`loan-repay-${a.id}`} checked={d.repay} onchange={(e) => edit(a, { repay: e.currentTarget.checked })} /> Yearly minimums (like the Home Buyers' Plan)</label>
         {#if d.repay}
-          <label>First repayment year <input data-testid={`loan-repay-first-${a.id}`} value={d.firstYear} placeholder="2029" oninput={(e) => edit(a, { firstYear: e.currentTarget.value })} /></label>
-          <label>Over how many years <input data-testid={`loan-repay-years-${a.id}`} value={d.years} oninput={(e) => edit(a, { years: e.currentTarget.value })} /></label>
+          <label>First repayment year <input data-testid={`loan-repay-first-${a.id}`} use:sums={'number'} value={d.firstYear} placeholder="2029" oninput={(e) => edit(a, { firstYear: e.currentTarget.value })} /></label>
+          <label>Over how many years <input data-testid={`loan-repay-years-${a.id}`} use:sums={'number'} value={d.years} oninput={(e) => edit(a, { years: e.currentTarget.value })} /></label>
         {/if}
         <button data-testid={`loan-save-${a.id}`} class="primary" onclick={() => void save(a)}>Save terms</button>
       </div>
@@ -164,7 +165,7 @@
               ({#if p.payoffMonth}<span data-testid={`loan-payoff-${a.id}`}>{monthLabel(p.payoffMonth)}</span>{/if}),
               with <span class="money neg" data-testid={`loan-interest-${a.id}`}>{formatMoney(p.totalInterest)}</span> of interest still to come.</p>
           {/if}
-          <label>What if you paid a lump sum now? <input data-testid={`loan-lump-${a.id}`} class="money" placeholder="0.00" bind:value={lump[a.id]} /></label>
+          <label>What if you paid a lump sum now? <input data-testid={`loan-lump-${a.id}`} use:sums class="money" placeholder="0.00" bind:value={lump[a.id]} /></label>
           {#if w}
             <p data-testid={`loan-saved-${a.id}`}>
               {#if w.withLump.months === 0}That clears the loan today and saves {formatMoney(w.interestSaved)} of interest.

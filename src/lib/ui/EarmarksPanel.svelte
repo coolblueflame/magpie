@@ -1,5 +1,6 @@
 <!-- Earmarks on a tracking account (design 2026-12-13): what each goal holds, set up from a start date, moved by hand. -->
 <script lang="ts">
+  import { sums } from './sums';
   import { app } from '../state/app.svelte';
   import { ledgerRows } from '../domain/ledger';
   import { formatMoney, parseCents } from '../domain/money';
@@ -90,7 +91,7 @@
           {#each result.goals as g (g.categoryId)}<option value={g.categoryId}>{goalName(g.categoryId)}</option>{/each}
         </select></label>
         <label>To <select data-testid="ear-move-to" bind:value={moveTo}><option value="">Unassigned</option>{@render categoryOptions()}</select></label>
-        <label>Amount <input data-testid="ear-move-amount" class="money" bind:value={moveAmount}
+        <label>Amount <input data-testid="ear-move-amount" use:sums class="money" bind:value={moveAmount}
           onkeydown={(e) => { if (e.key === 'Enter') void saveMove(); if (e.key === 'Escape') moving = false; }} /></label>
         <label>Date <input type="date" data-testid="ear-move-date" bind:value={moveDate} /></label>
         <button data-testid="ear-move-save" class="primary" onclick={() => void saveMove()}>Move</button>
@@ -104,7 +105,7 @@
       {#each lines as l, i (i)}
         <span class="line">
           <select data-testid={`ear-line-goal-${i}`} bind:value={l.goal}><option value="">Choose a goal…</option>{@render categoryOptions()}</select>
-          <input data-testid={`ear-line-amount-${i}`} class="money" placeholder="0.00" bind:value={l.amount} />
+          <input data-testid={`ear-line-amount-${i}`} use:sums class="money" placeholder="0.00" bind:value={l.amount} />
         </span>
       {/each}
       <button data-testid="ear-add-line" onclick={() => lines.push({ goal: '', amount: '' })}>Add goal</button>

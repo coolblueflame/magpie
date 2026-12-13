@@ -7,6 +7,9 @@
   import { todayKey } from '../domain/month';
   import { cardAccount, dateFromRows, receiptLabel } from '../domain/receipts';
   import { photoKey, photoQueue } from '../domain/receiptQueue';
+  import { readPayee, receiptKeys, type PayeeHint } from '../domain/receiptPayee';
+  import { payeeUsage } from '../domain/payees';
+  import { undoStack } from '../state/undo.svelte';
   import { shareSplit } from '../domain/shares';
   import { emptyDraft, type TxDraft } from '../domain/transactions';
   import { RTA, type Transaction } from '../domain/types';
@@ -33,6 +36,8 @@
   let share = $state<Share>(null);
   /** Bumped to mount a fresh editor for the next entry. */
   let entry = $state(0);
+  /** The entry something was last typed into. */
+  let typedIn = $state(-1);
   /** This visit's entries, newest first; undone ones drop out because their rows go. */
   let addedIds = $state<string[]>([]);
   let percent = $state(localStorage.getItem(PERCENT_KEY) ?? '');
@@ -52,20 +57,25 @@
     if (percent.trim()) localStorage.setItem(PERCENT_KEY, percent.trim());
   }
   function note(id: string, merged: boolean) { matched = [{ id, merged }, ...matched.filter((m) => m.id !== id)]; }
+  function unnote(id: string) { matched = matched.filter((m) => m.id !== id); }
   async function skip(tx: Transaction, nextAccount: string, nextDate: string) {
+    const before = undoStack.latest?.id;
+    const keys = learnKeys();
+    if (keys) await app.rememberReceipt(tx.id, keys);
     keep(nextAccount, nextDate);
     note(tx.id, false);
     entry++;
-    await finishPhoto(true);
+    await finishPhoto(true, before, `already entered: ${payeeName(tx.payeeId) || 'a row'}`, () => unnote(tx.id));
   }
   /** Throws to the editor, which shows why the merge was refused. */
   async function merge(tx: Transaction, draft: TxDraft, payee: string, receipt: { total: number; percent: number } | null) {
-    await app.mergeReceipt(tx.id, draft, payee, receipt);
+    const before = undoStack.latest?.id;
+    await app.mergeReceipt(tx.id, draft, payee, receipt, learnKeys());
     keep(draft.accountId, draft.date);
     note(tx.id, true);
     entry++;
+    await finishPhoto(true, before, '', () => unnote(tx.id));
     undoToast(`Merged into ${payeeName(tx.payeeId) || 'the row'}`);
-    await finishPhoto(true);
   }
 
   const added = $derived(addedIds
@@ -84,13 +94,14 @@
   async function save(draft: TxDraft, payee: string, shared: Share | undefined) {
     // The editor reports an untouched share as undefined, meaning "as handed in": the kept one.
     const nextShare = shared === undefined ? share : shared;
-    const tx = await app.addTransaction(draft, payee, nextShare);
+    const before = undoStack.latest?.id;
+    const tx = await app.addTransaction(draft, payee, nextShare, learnKeys());
     keep(draft.accountId, draft.date);
     share = nextShare;
     addedIds = [tx.id, ...addedIds];
     entry++;
+    await finishPhoto(true, before);
     undoToast(`Added ${payee || 'transaction'}`);
-    await finishPhoto(true);
   }
 
   // ── a folder of receipt photos, worked through one at a time ──
@@ -100,13 +111,32 @@
   let position = $state(0);
   let current = $state<{ file: File; result: PhotoRead } | null>(null);
   let reading = $state(false);
-  /** What the shown photo prefilled: a warning per field and a date a bank row backs. */
-  let warn = $state<{ card?: string; date?: string; amount?: string }>({});
+  /** What the shown photo prefilled: a warning per field, the payee, and a date a bank row backs. */
+  let warn = $state<{ card?: string; date?: string; amount?: string; payee?: string }>({});
   let dateHint = $state<{ date: string; label: string } | undefined>(undefined);
   let receiptTotal = $state('');
+  let payeeText = $state('');
   let reader: { read(file: File): Promise<PhotoRead>; dispose(): Promise<void> } | null = null;
-  /** The next photo, read while the owner checks this one. */
-  let ahead: Promise<PhotoRead> | null = null;
+  /**
+   * Reads started this visit: the photo shown, the next one (read while the owner checks this
+   * one), and the last KEEP_FINISHED finished ones, so an undo can show a photo again at once.
+   */
+  const reads = new Map<File, Promise<PhotoRead>>();
+  const KEEP_FINISHED = 10;
+  let finished: File[] = [];
+  let destroyed = false;
+  function readOf(file: File): Promise<PhotoRead> {
+    let r = reads.get(file);
+    if (!r) { r = reader!.read(file); reads.set(file, r); }
+    return r;
+  }
+  function forget(file: File) {
+    const r = reads.get(file);
+    reads.delete(file);
+    void r?.then((x) => URL.revokeObjectURL(x.previewUrl));
+  }
+  /** The shown photo's header, for its payee to remember; nothing without a photo. */
+  const learnKeys = () => (current ? receiptKeys(current.result.header.paper) : undefined);
   const queued = $derived(queue.length > 0);
   const myCards = () => app.state.accounts.filter((a) => !a.deleted && !a.closed).flatMap((a) => a.cards ?? []);
 
@@ -114,9 +144,9 @@
     const input = e.currentTarget as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     input.value = '';
-    if (current) URL.revokeObjectURL(current.result.previewUrl);
+    for (const f of [...reads.keys()]) forget(f);
+    finished = [];
     current = null;
-    ahead = null;
     queue = photoQueue(files, await app.receiptPhotosDone());
     position = 0;
     if (!queue.length) return;
@@ -131,19 +161,30 @@
     if (!reader || position >= queue.length) { current = null; return; }
     reading = true;
     const file = queue[position]!;
-    const result = await (ahead ?? reader.read(file));
-    ahead = position + 1 < queue.length ? reader.read(queue[position + 1]!) : null;
+    const result = await readOf(file);
+    if (position + 1 < queue.length) void readOf(queue[position + 1]!);
+    // An undo can bring an earlier photo back while this one was being read; that show() wins.
+    if (queue[position] !== file) return;
     reading = false;
     current = { file, result };
     prefill(result);
     entry++;
   }
 
-  /** Fills card, account, date and amount from what the photo gave, with a warning on each unsure field. */
-  function prefill({ read }: PhotoRead) {
+  /** Fills card, account, date, amount and payee from what the photo gave, with a warning on each unsure field. */
+  function prefill({ read, header }: PhotoRead) {
     warn = {};
     dateHint = undefined;
     receiptTotal = '';
+    payeeText = '';
+    const usage = payeeUsage(app.transactionsSnap);
+    const hints: PayeeHint[] = app.state.payees.filter((p) => !p.deleted)
+      .map((p) => ({ id: p.id, name: p.name, aliases: p.aliases, learned: p.receiptLines ?? [], uses: usage.get(p.id)?.count ?? 0 }));
+    const payee = readPayee([...header.paper, ...header.photo], hints);
+    if (payee.value) {
+      payeeText = app.state.payees.find((p) => p.id === payee.value)?.name ?? '';
+      if (!payee.sure) warn.payee = payee.why;
+    }
     if (!read) return;
     const kept = 'kept from the last receipt';
     if (read.card.value) card = read.card.value;
@@ -174,21 +215,62 @@
     return percent.trim() && Number.isFinite(p) ? { ...draft, outflow: shareSplit(amount, p).mine } : draft;
   }
 
-  /** Moves past the shown photo; `done` remembers it so the next visit to the folder leaves it out. */
-  async function finishPhoto(done: boolean) {
+  /**
+   * Moves past the shown photo. `done` remembers it so the next visit to the folder leaves it out,
+   * and folds the undo entry pushed since `before` (the row the photo became, if any) into one
+   * that also forgets the photo was done and shows it again: one Ctrl+Z puts both back.
+   * @param label The entry's label when nothing was pushed since `before`.
+   * @param alsoUndo Undoes what the caller changed in this screen's lists.
+   */
+  async function finishPhoto(done: boolean, before = undoStack.latest?.id, label = '', alsoUndo?: () => void) {
     if (!current) return;
-    const { file, result } = current;
-    if (done) await app.markReceiptPhotoDone(photoKey(file));
-    URL.revokeObjectURL(result.previewUrl);
+    const { file } = current;
+    if (done) {
+      const key = photoKey(file);
+      await app.markReceiptPhotoDone(key);
+      const own = undoStack.latest && undoStack.latest.id !== before ? undoStack.takeLatest() : null;
+      undoStack.push(own?.label ?? (label || `finish ${file.name}`), async () => {
+        await own?.run();
+        await app.unmarkReceiptPhotoDone(key);
+        alsoUndo?.();
+        bringBack(file);
+      }, own && !own.redo ? undefined : async () => {
+        await own?.redo?.();
+        await app.markReceiptPhotoDone(key);
+        if (current?.file === file) await advance();
+      });
+    }
+    await advance();
+  }
+
+  /** Leaves the shown photo for the next in the queue, letting go of the preview of one finished long ago. */
+  async function advance() {
+    const file = current?.file;
     current = null;
+    if (file) {
+      finished = [...finished.filter((f) => f !== file), file];
+      while (finished.length > KEEP_FINISHED) forget(finished.shift()!);
+    }
     position++;
     if (position < queue.length) await show();
-    else { warn = {}; dateHint = undefined; receiptTotal = ''; entry++; }
+    else { warn = {}; dateHint = undefined; receiptTotal = ''; payeeText = ''; entry++; }
+  }
+
+  /** Shows again a photo whose finishing was undone, ahead of the one on screen. */
+  function bringBack(file: File) {
+    if (destroyed) return;
+    const at = queue.indexOf(file);
+    if (at === -1 || at >= position) return;
+    const rest = queue.filter((f) => f !== file);
+    position--;
+    queue = [...rest.slice(0, position), file, ...rest.slice(position)];
+    finished = finished.filter((f) => f !== file);
+    void show();
   }
 
   onDestroy(() => {
-    if (current) URL.revokeObjectURL(current.result.previewUrl);
-    void ahead?.then((r) => URL.revokeObjectURL(r.previewUrl));
+    destroyed = true;
+    for (const f of [...reads.keys()]) forget(f);
     void reader?.dispose();
   });
 </script>
@@ -210,7 +292,8 @@
             Receipt {position + 1} of {queue.length} · {queue[position]!.name}
             {#if reading}<span class="dim">Reading the photo…</span>{/if}
             <button type="button" data-testid="qa-photo-skip" disabled={!current} onclick={() => finishPhoto(false)} title="Leave it for a later visit">Skip</button>
-            <button type="button" data-testid="qa-photo-none" disabled={!current} onclick={() => finishPhoto(true)} title="Nothing to enter; don't show it again">Not an expense</button>
+            <button type="button" data-testid="qa-photo-none" disabled={!current} title="Nothing to enter; don't show it again"
+              onclick={async () => { await finishPhoto(true, undoStack.latest?.id, `not an expense: ${current?.file.name}`); undoToast('Not an expense'); }}>Not an expense</button>
           {:else}
             All {queue.length} receipts gone through.
           {/if}
@@ -224,9 +307,12 @@
       <p class="note" data-testid="qa-two-totals">This receipt has two subtotals. If part of it was bought for someone else, enter only your part.</p>
     {/if}
     {#key entry}
+      <!-- Until something is typed into this entry, Ctrl+Z undoes the last save rather than the empty field. -->
+      <div data-app-undo={typedIn === entry ? undefined : ''} oninput={() => (typedIn = entry)}>
       <TransactionEditor draft={current ? photoDraft() : emptyDraft(accountId, date)} shared={share} chooseAccount focus="payee"
-        warn={current ? warn : {}} dateHint={current ? dateHint : undefined} receiptTotal={current ? receiptTotal : ''}
+        payeeName={current ? payeeText : ''} warn={current ? warn : {}} dateHint={current ? dateHint : undefined} receiptTotal={current ? receiptTotal : ''}
         bind:card bind:receiptPercent={percent} onSkip={skip} onMerge={merge} onSave={save} onCancel={() => entry++} />
+      </div>
     {/key}
     {#if skipped.length}
       <h3>Already entered</h3>

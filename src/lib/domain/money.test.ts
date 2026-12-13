@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest';
-import { formatCents, formatMoney, parseCents, roundHalfAway } from './money';
+import { describe, expect, it, test } from 'vitest';
+import { formatCents, formatMoney, parseCents, roundHalfAway, sumCents, sumOf } from './money';
 
 describe('formatCents', () => {
   test('groups thousands and always shows two decimals', () => {
@@ -46,5 +46,37 @@ describe('parseCents', () => {
   test('never goes through floating point', () => {
     expect(parseCents('0.29')).toBe(29);
     expect(parseCents('1000000.01')).toBe(100000001);
+  });
+});
+
+describe('sumCents', () => {
+  it('works out a sum typed into an amount', () => {
+    expect(sumCents('500 - 200')).toBe(30000);
+    expect(sumCents('$1,234.56-34.56')).toBe(120000);
+    expect(sumCents('3 * 4.99 + 1')).toBe(1597);
+    expect(sumCents('(10 + 20) / 4')).toBe(750);
+    expect(sumCents('10 / 3')).toBe(333);
+  });
+
+  it('is null for a plain amount, so Enter still saves it', () => {
+    expect(sumCents('42.10')).toBeNull();
+    expect(sumCents('-42.10')).toBeNull();
+    expect(sumCents('(42.10)')).toBeNull();
+    expect(sumCents('')).toBeNull();
+  });
+
+  it('is null for something that is not a sum', () => {
+    expect(sumCents('500 -')).toBeNull();
+    expect(sumCents('5 / 0')).toBeNull();
+    expect(sumCents('abc + 1')).toBeNull();
+    expect(sumCents('(1 + 2')).toBeNull();
+  });
+});
+
+describe('sumOf', () => {
+  it('works out a sum of plain numbers, for percents and rates', () => {
+    expect(sumOf('100 / 3')).toBeCloseTo(33.3333, 4);
+    expect(sumOf('60 - 12.5')).toBe(47.5);
+    expect(sumOf('12')).toBeNull();
   });
 });
