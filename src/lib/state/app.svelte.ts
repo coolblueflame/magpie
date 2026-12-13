@@ -14,6 +14,7 @@ import { emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../d
 import { dueInterest } from '../domain/loans';
 import { repaymentAlerts, repaymentYears, SHORTFALL_BATCH, type RepaymentAlert } from '../domain/repayment';
 import { lowBalances, type LowBalance } from '../domain/minimum';
+import { earmarkBuckets, type EarmarkResult } from '../domain/earmarks';
 import { isPriced, priceAdjustments, priceRowId } from '../domain/crypto';
 import { fetchCadPrices } from '../prices/coingecko';
 import { accountBalances } from '../domain/ledger';
@@ -21,7 +22,7 @@ import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
 import { nanoid } from 'nanoid';
 import { monthKeyOf } from '../domain/month';
-import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, IsoDate, LoanTerms, MonthKey, Payee, Row, Settings, ShareClaim, SheetRowLink, Transaction } from '../domain/types';
+import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, EarmarkMove, IsoDate, LoanTerms, MonthKey, Payee, Row, Settings, ShareClaim, SheetRowLink, Transaction } from '../domain/types';
 import { assignmentId, DEFAULT_SETTINGS } from '../domain/types';
 import { openDb } from '../storage/db';
 import { Repo, type AppState, type BatchOp, type Snapshot, type TableName } from '../storage/repo';
@@ -719,6 +720,50 @@ export class AppStore {
   setMinBalance(id: string, minimum: Cents | null): Promise<void> {
     const name = this.state.accounts.find((a) => a.id === id)?.name ?? 'account';
     return this.patchRow<Account>('accounts', id, { minBalance: minimum ?? undefined }, `change the minimum for ${name}`);
+  }
+
+  /**
+   * Start earmarking a tracking account from `start`, with each goal's amount as it stands that
+   * day; the rest is Unassigned. Replaces any earlier earmarks on the account.
+   */
+  async startEarmarks(accountId: string, start: IsoDate, split: { categoryId: string; amount: Cents }[]): Promise<void> {
+    const a = this.earmarkAccount(accountId);
+    if (split.some((x) => x.amount <= 0)) throw new Error('Each goal needs an amount more than zero.');
+    if (new Set(split.map((x) => x.categoryId)).size !== split.length) throw new Error('Each goal can appear once.');
+    const plain = split.map((x) => ({ categoryId: x.categoryId, amount: x.amount }));
+    return this.patchRow<Account>('accounts', accountId, { earmarks: { start, split: plain, moves: [] } }, `start earmarks in ${a.name}`);
+  }
+
+  /** Move earmarked money between goals, or to or from Unassigned (an absent side). */
+  async moveEarmark(accountId: string, move: { date: IsoDate; from?: string; to?: string; amount: Cents }): Promise<void> {
+    const a = this.earmarkAccount(accountId);
+    if (!a.earmarks) throw new Error('Start earmarking this account first.');
+    if (move.amount <= 0) throw new Error('Move an amount more than zero.');
+    if ((move.from ?? '') === (move.to ?? '')) throw new Error('Move between two different buckets.');
+    const m: EarmarkMove = { id: nanoid(), date: move.date, amount: move.amount, ...(move.from ? { from: move.from } : {}), ...(move.to ? { to: move.to } : {}) };
+    // A plain copy: IndexedDB in the browser cannot store the reactive proxies `state` holds.
+    const current = $state.snapshot(a.earmarks);
+    return this.patchRow<Account>('accounts', accountId, { earmarks: { ...current, moves: [...current.moves, m] } }, `move earmarked money in ${a.name}`);
+  }
+
+  /** Stop earmarking an account; undo brings the earmarks back. */
+  async stopEarmarks(accountId: string): Promise<void> {
+    const a = this.earmarkAccount(accountId);
+    return this.patchRow<Account>('accounts', accountId, { earmarks: undefined }, `stop earmarks in ${a.name}`);
+  }
+
+  /** What each goal holds of a tracking account; null when it is not earmarked. */
+  earmarks(accountId: string): EarmarkResult | null {
+    const a = this.accountsSnap.find((x) => x.id === accountId);
+    return a ? earmarkBuckets(a, this.transactionsSnap) : null;
+  }
+
+  /** Earmarks belong on tracking accounts: on budget, the budget already gives every dollar a job. */
+  private earmarkAccount(accountId: string): Account {
+    const a = this.state.accounts.find((x) => x.id === accountId && !x.deleted);
+    if (!a) throw new Error('No such account.');
+    if (a.onBudget) throw new Error('Earmarks are for tracking accounts.');
+    return a;
   }
 
   /** Open accounts under their minimum balance, in list order. */

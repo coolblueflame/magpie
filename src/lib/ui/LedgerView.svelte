@@ -12,6 +12,7 @@
   import { navigate } from './router.svelte';
   import TransactionEditor from './TransactionEditor.svelte';
   import CategoryPicker from './CategoryPicker.svelte';
+  import EarmarksPanel from './EarmarksPanel.svelte';
   import { formatCents, parseCents } from '../domain/money';
   import type { LineTarget } from '../domain/transactions';
   import { coinLabel, formatUnits, KNOWN_COINS, parseUnits } from '../domain/crypto';
@@ -151,6 +152,9 @@
       <button data-testid="import-here" onclick={() => navigate({ name: 'import', accountId: id })}>Import</button>
       <button data-testid="add-tx" class="primary" onclick={() => (editing = 'new')}>Add transaction</button>
     </header>
+    {#if !account.onBudget && account.kind !== 'loan'}
+      <EarmarksPanel accountId={id} />
+    {/if}
     {#if settingBalance}
       <div class="setbal" data-testid="set-balance-form">
         <label>Balance today <input data-testid="sb-amount" class="money" bind:value={sbAmount} onkeydown={(e) => { if (e.key === 'Enter') void saveBalance(); if (e.key === 'Escape') settingBalance = false; }} /></label>

@@ -39,6 +39,26 @@ export interface Account extends Row {
   crypto?: CryptoHolding;
   /** The working balance this account should stay at or above; below it, Accounts and Review warn. */
   minBalance?: Cents;
+  /** A tracking account's balance split across goals (budget categories); amounts are derived by `earmarkBuckets`. */
+  earmarks?: Earmarks;
+}
+
+/** Earmarking from `start` on: history before it is one opening balance in Unassigned. */
+export interface Earmarks {
+  start: IsoDate;
+  /** Each goal's share of the balance at the start of the start day; the rest is Unassigned. */
+  split: { categoryId: string; amount: Cents }[];
+  /** Later moves between buckets, each counted after its day's rows. */
+  moves: EarmarkMove[];
+}
+
+/** Money moved between buckets at the end of `date`; an absent `from` or `to` is Unassigned. */
+export interface EarmarkMove {
+  id: string;
+  date: IsoDate;
+  amount: Cents;
+  from?: string;
+  to?: string;
 }
 
 export interface CryptoHolding {

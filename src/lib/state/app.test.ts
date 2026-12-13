@@ -253,6 +253,33 @@ describe('AppStore', () => {
     expect(s.state.assignments.some((a) => a.month === '2026-08' && a.amount === 100)).toBe(false);
   });
 
+  test('earmarks start from a split, move between goals, follow a tagged contribution, and stop, each one undo entry', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const opening = accountBalances(s.accountsSnap, s.transactionsSnap).get('acc_inv')!.working;
+    await expect(s.startEarmarks('acc_chq', '2030-01-01', [])).rejects.toThrow('tracking');
+    await expect(s.startEarmarks('acc_inv', '2030-01-01', [{ categoryId: 'cat_save', amount: 0 }])).rejects.toThrow('more than zero');
+
+    await s.startEarmarks('acc_inv', '2030-01-01', [{ categoryId: 'cat_save', amount: 10000 }]);
+    expect(s.earmarks('acc_inv')).toEqual({ unassigned: opening - 10000, goals: [{ categoryId: 'cat_save', amount: 10000 }] });
+
+    await s.moveEarmark('acc_inv', { date: '2030-01-02', from: 'cat_save', to: 'cat_fun', amount: 4000 });
+    await expect(s.moveEarmark('acc_inv', { date: '2030-01-02', from: 'cat_fun', to: 'cat_fun', amount: 1 })).rejects.toThrow('different');
+    expect(s.earmarks('acc_inv')!.goals).toEqual([{ categoryId: 'cat_save', amount: 6000 }, { categoryId: 'cat_fun', amount: 4000 }]);
+
+    // A contribution from the budget account carries its budget category into the bucket.
+    await s.addTransaction({ ...emptyDraft('acc_chq', '2030-01-03'), outflow: 2500, target: { type: 'transfer', accountId: 'acc_inv', categoryId: 'cat_fun' } });
+    expect(s.earmarks('acc_inv')!.goals).toEqual([{ categoryId: 'cat_save', amount: 6000 }, { categoryId: 'cat_fun', amount: 6500 }]);
+
+    await undoStack.undo();
+    expect(await undoStack.undo()).toBe('move earmarked money in Brokerage');
+    expect(s.earmarks('acc_inv')!.goals).toEqual([{ categoryId: 'cat_save', amount: 10000 }]);
+    await s.stopEarmarks('acc_inv');
+    expect(s.earmarks('acc_inv')).toBeNull();
+    expect(await undoStack.undo()).toBe('stop earmarks in Brokerage');
+    expect(s.earmarks('acc_inv')).not.toBeNull();
+  });
+
   test('a minimum balance flags the account while it is under, and clears with undo or by removing it', async () => {
     const s = await fresh();
     await s.loadSeed();
