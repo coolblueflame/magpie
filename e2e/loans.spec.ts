@@ -105,6 +105,18 @@ async function reviewCount(page: Page): Promise<number> {
   return (await badge.count()) ? Number(await badge.textContent()) : 0;
 }
 
+/** The alerts bell's count; 0 when it shows none. */
+async function alertCount(page: Page): Promise<number> {
+  const badge = page.getByTestId('nav-alerts-count');
+  return (await badge.count()) ? Number(await badge.textContent()) : 0;
+}
+
+/** Open the bell's list, which closes again on a click elsewhere or Escape. */
+async function openAlerts(page: Page) {
+  const bell = page.getByTestId('nav-alerts');
+  if (!(await bell.evaluate((d) => (d as HTMLDetailsElement).open))) await bell.locator('summary').click();
+}
+
 /** An off-budget loan holding a $15,000 withdrawal, repaid over 15 years from 2029; returns its account id. */
 async function addRepaymentLoan(page: Page): Promise<string> {
   await page.goto('./#/accounts');
@@ -130,10 +142,10 @@ async function addRepaymentLoan(page: Page): Promise<string> {
   return id;
 }
 
-test('a repayment window: the yearly minimum on Loans, a Review alert six months out that stays until paid', async ({ page }) => {
+test('a repayment window: the yearly minimum on Loans, a bell alert six months out that stays until paid', async ({ page }) => {
   await page.clock.setFixedTime(new Date(2029, 7, 31, 12));
   await resetWithSeed(page);
-  // The seed already has rows waiting in Review.
+  // The seed already has rows waiting in Review; alerts are counted apart from them.
   const seeded = await reviewCount(page);
   const id = await addRepaymentLoan(page);
   const status = page.getByTestId(`loan-repay-status-${id}`);
@@ -141,12 +153,13 @@ test('a repayment window: the yearly minimum on Loans, a Review alert six months
   await expect(status).toContainText('Mar 1, 2030');
   // A loan with no regular payment shows its window, not a projection that never ends.
   await expect(page.getByTestId(`loan-projection-${id}`)).toHaveCount(0);
-  await expect.poll(() => reviewCount(page)).toBe(seeded);   // August 31: not six months out yet
+  await expect.poll(() => alertCount(page)).toBe(0);   // August 31: not six months out yet
 
   await page.clock.setFixedTime(new Date(2029, 8, 1, 12));
   await page.reload();
-  await expect(page.getByTestId('nav-review-count')).toHaveText(String(seeded + 1));
-  await page.getByTestId('nav-review').click();
+  await expect(page.getByTestId('nav-alerts-count')).toHaveText('1');
+  await expect.poll(() => reviewCount(page)).toBe(seeded);
+  await openAlerts(page);
   const due = page.getByTestId(`repay-due-${id}-2029`);
   await expect(due).toContainText('RRSP loan');
   await expect(due).toContainText('$1,000.00');
@@ -161,12 +174,12 @@ test('a repayment window: the yearly minimum on Loans, a Review alert six months
     await page.getByTestId('ed-inflow').fill(amount!);
     await page.getByTestId('ed-save').click();
     if (amount === '400') {
-      await page.getByTestId('nav-review').click();
+      await openAlerts(page);
       await expect(due).toContainText('$600.00');
-      await page.goto(`./#/account/${id}`);
+      await page.keyboard.press('Escape');
     }
   }
-  await expect.poll(() => reviewCount(page)).toBe(seeded);
+  await expect.poll(() => alertCount(page)).toBe(0);
   await page.getByTestId('nav-loans').click();
   await expect(status).toContainText('2029 minimum met');
 });
@@ -174,21 +187,20 @@ test('a repayment window: the yearly minimum on Loans, a Review alert six months
 test('a missed repayment year records as added to income, and undo brings the alert back', async ({ page }) => {
   await page.clock.setFixedTime(new Date(2030, 2, 2, 12));
   await resetWithSeed(page);
-  const seeded = await reviewCount(page);
   const id = await addRepaymentLoan(page);
-  await expect(page.getByTestId('nav-review-count')).toHaveText(String(seeded + 1));
-  await page.getByTestId('nav-review').click();
+  await expect(page.getByTestId('nav-alerts-count')).toHaveText('1');
+  await openAlerts(page);
   const missed = page.getByTestId(`repay-missed-${id}-2029`);
   await expect(missed).toContainText('$1,000.00');
   await expect(missed).toContainText('2029 income');
   await page.getByTestId(`repay-record-${id}-2029`).click();
   await expect(missed).toHaveCount(0);
-  await expect.poll(() => reviewCount(page)).toBe(seeded);
+  await expect.poll(() => alertCount(page)).toBe(0);
   await page.getByTestId('nav-loans').click();
   await expect(page.getByTestId(`loan-owed-${id}`)).toHaveText('$14,000.00');
   await page.keyboard.press('ControlOrMeta+z');
   await expect(page.getByTestId(`loan-owed-${id}`)).toHaveText('$15,000.00');
-  await expect(page.getByTestId('nav-review-count')).toHaveText(String(seeded + 1));
+  await expect(page.getByTestId('nav-alerts-count')).toHaveText('1');
 });
 
 test('an asset account is valued with Set balance and counts toward net worth', async ({ page }) => {

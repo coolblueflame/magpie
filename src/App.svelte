@@ -16,6 +16,7 @@
   import UndoHistory from './lib/ui/UndoHistory.svelte';
   import SearchView from './lib/ui/SearchView.svelte';
   import QuickAddView from './lib/ui/QuickAddView.svelte';
+  import AlertsBell from './lib/ui/AlertsBell.svelte';
   const hasLoans = $derived(app.state.accounts.some((a) => a.kind === 'loan' && !a.closed));
   const syncLabel = $derived.by(() => {
     switch (app.syncStatus) {
@@ -28,9 +29,8 @@
   });
 
   const onBudgetIds = $derived(new Set(app.state.accounts.filter((a) => a.onBudget).map((a) => a.id)));
-  // Sheet rows waiting on a decision count too: Review is where they are settled.
-  const reviewCount = $derived(app.state.transactions.filter((t) => t.status === 'new' && onBudgetIds.has(t.accountId)).length + app.sheetFlags.length
-    + app.repaymentAlerts().length + app.lowBalances().length);
+  // Sheet rows waiting on a decision count too: Review is where they are settled. Alerts have their own bell.
+  const reviewCount = $derived(app.state.transactions.filter((t) => t.status === 'new' && onBudgetIds.has(t.accountId)).length + app.sheetFlags.length);
   const sheetLabel = $derived.by(() => {
     switch (app.sheetStatus) {
       case 'working': return 'Sheet…';
@@ -103,6 +103,7 @@
         <span class="dot"></span>{sheetLabel}
       </button>
     {/if}
+    <AlertsBell />
     <UndoHistory />
   </nav>
   {#if router.current.name === 'settings'}

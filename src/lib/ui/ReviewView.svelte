@@ -5,7 +5,6 @@
   import { toast, undoToast } from './toast.svelte';
   import { payeeLastCategories, suggestPayee } from '../domain/payees';
   import { formatMoney } from '../domain/money';
-  import { dayLabel } from '../domain/month';
   import type { LineTarget } from '../domain/transactions';
   import type { SheetFlag } from '../domain/sheetLink';
   import CategoryPicker from './CategoryPicker.svelte';
@@ -65,10 +64,6 @@
     await app.dismissClaim(id);
     undoToast('Dismissed claim');
   }
-  // Loans repaid as yearly minimums: a year short within six months of its deadline, or missed.
-  const repay = $derived(app.repaymentAlerts());
-  // Accounts under their minimum balance; each clears itself once the balance is back up.
-  const low = $derived(app.lowBalances());
 
   // Shared sheet decisions (design D§4.6): recomputed by every sheet cycle, settled here.
   const flags = $derived(app.sheetFlags);
@@ -134,40 +129,6 @@
     {/if}
   </header>
   {#if error}<p class="error" data-testid="rv-error">{error}</p>{/if}
-  {#if low.length}
-    <h3>Low balances</h3>
-    <ul class="flags">
-      {#each low as l (l.accountId)}
-        <li data-testid={`low-${l.accountId}`}>
-          <b>{accountName(l.accountId)}</b>
-          <span>{formatMoney(l.short)} under its {formatMoney(l.minimum)} minimum (working balance {formatMoney(l.balance)}).</span>
-          <span class="dim">Move money in to clear this.</span>
-        </li>
-      {/each}
-    </ul>
-  {/if}
-  {#if repay.length}
-    <h3>Loans</h3>
-    <ul class="flags">
-      {#each repay as r (`${r.kind}-${r.accountId}-${r.year}`)}
-        {#if r.kind === 'due'}
-          <li data-testid={`repay-due-${r.accountId}-${r.year}`}>
-            <b>{accountName(r.accountId)}</b>
-            <span>{formatMoney(r.remaining)} still needed for {r.year} by {dayLabel(r.deadline)}, or it is added to your {r.year} income.</span>
-            <span class="dim">Pay it into the loan to clear this.</span>
-          </li>
-        {:else}
-          <li data-testid={`repay-missed-${r.accountId}-${r.year}`}>
-            <b>{accountName(r.accountId)}</b>
-            <span>{formatMoney(r.remaining)} of the {r.year} minimum was not repaid by {dayLabel(r.deadline)}, so it is added to your {r.year} income.</span>
-            <button data-testid={`repay-record-${r.accountId}-${r.year}`} class="primary"
-              onclick={() => void settle(() => app.recordShortfall(r.accountId, r.year), `Recorded ${r.year} as added to income`)}>Record it</button>
-            <span class="dim">If you did repay it, add that payment to the loan instead.</span>
-          </li>
-        {/if}
-      {/each}
-    </ul>
-  {/if}
   {#if flags.length}
     <h3>Shared sheet <span class="dim" data-testid="flag-count">{flags.length} to settle</span></h3>
     <ul class="flags">

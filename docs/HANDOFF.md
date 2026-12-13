@@ -43,14 +43,15 @@ This file records where the project stands and what is left, so work can resume 
 ## Loan repayment window (2026-12-13)
 
 - A loan can be repaid as yearly minimums over a window ("Yearly minimums" on the Loans screen: first repayment year, number of years), the shape of an RRSP Home Buyers' Plan withdrawal. Each year owes what is left divided by the years left, by day 60 of the next year.
-- Review lists a year still short from six months before its deadline until it is paid; after the deadline, "Record it" writes an "Added to income" row (`source.batchId` `shortfall:<year>`) that lowers what is owed.
+- The alerts bell lists a year still short from six months before its deadline until it is paid; after the deadline, "Record it" writes an "Added to income" row (`source.batchId` `shortfall:<year>`) that lowers what is owed.
 - Design: `docs/superpowers/specs/2026-12-13-loan-repayment-window-design.md`. Rules: `src/lib/domain/repayment.ts`.
 
 ## Smaller additions (2026-12-13)
 
 - **Change all shown** on the Search screen points every ticked result at one category or transfer account in one undo entry (`retargetAll` in the store). Splits and rows of the target account are left alone. Built for turning a run of bank-side loan payments into transfers before a lender file is imported.
 - **Asset** account kind for things valued by hand (a house, a vehicle, a collection). Set balance on an asset or a loan starts from a plain "Balance adjustment" and leaves the investment payee and category memory alone. Automatic pricing (e.g. collection price sites) would be a new network destination and is not built.
-- **Minimum balance** per account (the row's "…" menu). Below it, the Accounts row turns red and Review lists it, counted in the badge, until the working balance is back up. Rule: `src/lib/domain/minimum.ts`.
+- **Minimum balance** per account (the row's "…" menu). Below it, the Accounts row turns red and the alerts bell lists it until the working balance is back up. Rule: `src/lib/domain/minimum.ts`.
+- **Alerts bell** in the header (`src/lib/ui/AlertsBell.svelte`): conditions to act on, apart from Review's work queue, which no longer counts them. Low balances and repayment years; each entry links to where it is fixed.
 - **Earmarks** on tracking accounts: the balance split across goals (budget categories) from a start date; price moves spread by bucket size, transfers carry their budget category into its bucket. Design: `docs/superpowers/specs/2026-12-13-earmarks-design.md`. Rule: `src/lib/domain/earmarks.ts`.
 - The owner's mortgage is migrated (2026-12-13): lender file imported, two-week transfers matched, interest twice-yearly compounding confirmed against every interest row in the file.
 

@@ -81,11 +81,13 @@ test('accounts move up and down within their list, with undo', async ({ page }) 
   await expect.poll(budgetRows).toEqual(['acct-acc_card', 'acct-acc_chq']);
 });
 
-test('a minimum balance warns on Accounts and in Review until the balance is back up', async ({ page }) => {
+test('a minimum balance warns on Accounts and in the alerts bell until the balance is back up', async ({ page }) => {
   await resetWithSeed(page);
   await page.goto('./#/accounts');
-  const badge = page.getByTestId('nav-review-count');
-  const reviewBefore = (await badge.count()) ? Number(await badge.textContent()) : 0;
+  const reviewBadge = page.getByTestId('nav-review-count');
+  const reviewBefore = await reviewBadge.textContent();
+  const badge = page.getByTestId('nav-alerts-count');
+  await expect(badge).toHaveCount(0);
   const working = Number((await page.getByTestId('acct-working-acc_chq').textContent())!.replace(/[$,]/g, ''));
   await expect(page.getByTestId('acct-low-acc_chq')).toHaveCount(0);
 
@@ -95,10 +97,16 @@ test('a minimum balance warns on Accounts and in Review until the balance is bac
   await page.getByTestId('acct-min-acc_chq').press('Enter');
   await expect(page.getByTestId('acct-low-acc_chq')).toHaveText('$100.00 under its minimum');
   await expect(page.getByTestId('acct-acc_chq')).toHaveClass(/low/);
-  await expect(badge).toHaveText(String(reviewBefore + 1));
-  await page.getByTestId('nav-review').click();
+  await expect(badge).toHaveText('1');
+  // Review counts work to do; an alert is not one of its items.
+  await expect(reviewBadge).toHaveText(reviewBefore!);
+  await page.getByTestId('nav-alerts').locator('summary').click();
   await expect(page.getByTestId('low-acc_chq')).toContainText('Chequing');
   await expect(page.getByTestId('low-acc_chq')).toContainText('$100.00 under');
+  // An alert opens where it is acted on.
+  await page.getByTestId('low-acc_chq').getByRole('button', { name: 'Chequing' }).click();
+  await expect(page).toHaveURL(/#\/account\/acc_chq$/);
+  await expect(page.getByTestId('low-acc_chq')).toBeHidden();
 
   // Lowering the minimum to the balance clears both warnings.
   await page.goto('./#/accounts');
@@ -108,8 +116,7 @@ test('a minimum balance warns on Accounts and in Review until the balance is bac
   await page.getByTestId('acct-min-save-acc_chq').click();
   await expect(page.getByTestId('acct-low-acc_chq')).toHaveCount(0);
   await expect(page.getByTestId('acct-minimum-acc_chq')).toContainText('min');
-  if (reviewBefore) await expect(badge).toHaveText(String(reviewBefore));
-  else await expect(badge).toHaveCount(0);
+  await expect(badge).toHaveCount(0);
 
   // An empty minimum stops watching the account.
   await page.getByTestId('acct-menu-acc_chq').locator('summary').click();
