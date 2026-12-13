@@ -43,10 +43,16 @@
   let editingCrypto = $state(false);
   let cCoin = $state('');
   let cUnits = $state('');
+  let cPayee = $state('');
+  let cTarget = $state<LineTarget>({ type: 'none' });
   let cError = $state('');
   function startCrypto() {
     cCoin = account?.crypto?.coinId ?? '';
     cUnits = account?.crypto ? formatUnits(account.crypto.units) : '';
+    // Booking for price rows: this holding's, else another holding's, else Set balance's last choice.
+    const like = account?.crypto ?? app.state.accounts.find((a) => a.crypto)?.crypto ?? app.state.settings.adjustment;
+    cPayee = like?.payeeName ?? 'Balance adjustment';
+    cTarget = like?.categoryId ? { type: 'category', categoryId: like.categoryId } : { type: 'none' };
     cError = '';
     editingCrypto = true;
   }
@@ -55,7 +61,8 @@
     if (!/^[a-z0-9-]+$/.test(coinId)) { cError = 'Enter a CoinGecko coin id, such as bitcoin.'; return; }
     const units = parseUnits(cUnits);
     if (units === null) { cError = 'Enter the amount held, such as 0.05.'; return; }
-    await app.setCrypto(id, { coinId, units });
+    const categoryId = cTarget.type === 'category' ? cTarget.categoryId : undefined;
+    await app.setCrypto(id, { coinId, units, payeeName: cPayee.trim() || 'Balance adjustment', ...(categoryId ? { categoryId } : {}) });
     editingCrypto = false;
     undoToast(`Holding set to ${formatUnits(units)} ${coinLabel(coinId)}`);
   }
@@ -160,6 +167,9 @@
         <label>Coin (CoinGecko id) <input data-testid="crypto-coin" list="coin-list" bind:value={cCoin} /></label>
         <datalist id="coin-list">{#each KNOWN_COINS as c (c.id)}<option value={c.id}>{c.name} ({c.symbol})</option>{/each}</datalist>
         <label>Amount held <input data-testid="crypto-units" class="money" bind:value={cUnits} onkeydown={(e) => { if (e.key === 'Enter') void saveCrypto(); if (e.key === 'Escape') editingCrypto = false; }} /></label>
+        <label>Price rows: payee <input data-testid="crypto-payee" list="payee-list-crypto" bind:value={cPayee} /></label>
+        <datalist id="payee-list-crypto">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>
+        <label>Category (reporting only) <CategoryPicker testid="crypto-category" mode="categories" value={cTarget} accountId={id} onChange={(t) => (cTarget = t)} /></label>
         <button data-testid="crypto-save" class="primary" onclick={() => void saveCrypto()}>Save</button>
         {#if account.crypto}<button data-testid="crypto-remove" onclick={() => void removeCrypto()}>Stop pricing</button>{/if}
         <button data-testid="crypto-cancel" onclick={() => (editingCrypto = false)}>Cancel</button>

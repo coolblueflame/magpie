@@ -40,6 +40,13 @@ export interface CryptoHolding {
   coinId: string;
   /** Amount of the coin held, edited by hand after a buy or sell. */
   units: number;
+  /**
+   * Payee and optional reporting-only category for this account's price rows. Kept on the
+   * holding, not taken from Set balance's last choice, so a Set balance on another account
+   * never changes how price moves are booked.
+   */
+  payeeName: string;
+  categoryId?: string;
 }
 
 export interface LoanTerms {

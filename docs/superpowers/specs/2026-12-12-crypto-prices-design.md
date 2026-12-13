@@ -45,8 +45,11 @@ balance adjustment itself, on a button and at most once a day on opening the app
 
 ## Design
 
-- **Data.** `Account.crypto?: { coinId: string; units: number }` (`coinId` is CoinGecko's
-  id; `units` the amount held). An optional field on an existing synced row, like
+- **Data.** `Account.crypto?: { coinId: string; units: number; payeeName: string;
+  categoryId?: string }` (`coinId` is CoinGecko's id; `units` the amount held; payee and
+  reporting-only category for this account's price rows, prefilled from another holding or
+  Set balance's last choice but then kept on the holding, so a later Set balance on another
+  account never changes how price moves are booked). An optional field on an existing synced row, like
   `Account.loan`: patches are partial, so an older build keeps it, and no `SCHEMA_VERSION`
   bump is needed. A sync round-trip test with the field populated pins that.
 - **Domain** (`src/lib/domain/crypto.ts`, pure, tested): given accounts, transactions, a
@@ -59,8 +62,7 @@ balance adjustment itself, on a button and at most once a day on opening the app
   or a second device, replaces the day's row instead of stacking another (the interest rows'
   trick, spec §4.8). A day whose row would be $0 writes nothing, or removes that day's row.
 - **Store.** `updatePrices()` fetches once for every distinct coin, then writes all rows in
-  one `commitEdits` batch with the payee and reporting category from `settings.adjustment`
-  (falling back to "Balance adjustment" with no category): one undo entry. The daily refresh
+  one `commitEdits` batch with each holding's own payee and category: one undo entry. The daily refresh
   runs from the existing pull-then-sweep hook after the pull, so it sees a row another device
   wrote; it writes through the no-undo path the interest sweep uses, and records the date it
   last ran in the device table (per device, never synced). A failed fetch on the daily path

@@ -266,8 +266,9 @@ for the difference, with a payee and an optional reporting-only category remembe
 settings (Ben's YNAB habit: payee "The Ether", category "Investment Income"), so investment
 gains over time are a category report while the budget never sees them.
 
-A tracking account may hold an amount of one coin (`Account.crypto`); a price update writes
-the same adjustment, as one row per account per day (`px_<accountId>_<date>`), bringing the
+A tracking account may hold an amount of one coin (`Account.crypto`, with its own payee and
+reporting category); a price update writes the same kind of adjustment, as one row per
+account per day (`px_<accountId>_<date>`), bringing the
 balance to amount × CAD price. Design: `2026-12-12-crypto-prices-design.md`.
 
 ## 5. Import

@@ -671,7 +671,8 @@ export class AppStore {
   /**
    * Fetch prices and turn each account's day row into an edit: patch a living row, revive a
    * tombstoned one, create a missing one, and tombstone a living row the balance no longer
-   * needs. Throws the price client's error.
+   * needs. Each row takes the payee and category on its account's holding. Throws the price
+   * client's error.
    */
   private async priceEdits(today: IsoDate): Promise<{ edits: Edit[]; updated: number; missing: string[] }> {
     const coins = this.heldCoins();
@@ -682,16 +683,21 @@ export class AppStore {
     const ids = this.state.accounts.filter(isPriced).map((a) => priceRowId(a.id, today));
     const onDisk = await this.repo.rowsOnDisk('transactions', ids);
     const adjustments = priceAdjustments(this.accountsSnap, this.transactionsSnap, prices, today);
-    const { payeeName = 'Balance adjustment', categoryId } = this.state.settings.adjustment ?? {};
-    let payee: { id?: string; edits: Edit[] } | undefined;
+    // One resolution per payee name: ensurePayee mints a fresh id for an unknown name on
+    // every call, so two holdings naming the same new payee would otherwise create two.
+    const payees = new Map<string, { id?: string; edits: Edit[] }>();
+    const accounts = new Map(this.state.accounts.map((acc) => [acc.id, acc]));
     const edits: Edit[] = [];
     for (const a of adjustments) {
+      const { payeeName, categoryId } = accounts.get(a.accountId)!.crypto!;
       const live = this.state.transactions.some((t) => t.id === a.id);
       if (!a.amount) {
         if (live) edits.push({ table: 'transactions', id: a.id, patch: { deleted: true } as Partial<Row> });
         continue;
       }
-      payee ??= this.ensurePayee(payeeName);
+      const key = normalisePayeeKey(payeeName);
+      if (!payees.has(key)) payees.set(key, this.ensurePayee(payeeName));
+      const payee = payees.get(key)!;
       const fields: Partial<Transaction> = {
         memo: a.memo, amount: a.amount, payeeId: payee.id,
         lines: [{ amount: a.amount, memo: '', ...(categoryId ? { categoryId } : {}) }],
@@ -706,7 +712,7 @@ export class AppStore {
         ...fields, accountId: a.accountId, date: a.date, cleared: 'cleared', status: 'ok', source: { kind: 'manual', batchId: 'prices' },
       } as Omit<Transaction, keyof Row> });
     }
-    if (payee) edits.unshift(...payee.edits);
+    edits.unshift(...[...payees.values()].flatMap((p) => p.edits));
     return { edits, updated: adjustments.length, missing: coins.filter((c) => !prices.has(c)) };
   }
 

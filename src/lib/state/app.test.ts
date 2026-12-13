@@ -382,6 +382,8 @@ describe('AppStore', () => {
 
   describe('crypto prices', () => {
     const TODAY = '2026-12-12';
+    /** A holding booked the way the owner books investment drift. */
+    const hold = (units: number, coinId = 'bitcoin') => ({ coinId, units, payeeName: 'The Ether', categoryId: 'cat_save' });
     /** A seeded store whose Brokerage holds 0.5 bitcoin, with a fetcher that serves `price.cad` and counts calls. */
     async function cryptoStore() {
       const s = await fresh();
@@ -392,8 +394,7 @@ describe('AppStore', () => {
         if (price.fail) throw new Error('Could not reach CoinGecko.');
         return new Map(ids.filter((id) => id === 'bitcoin').map((id) => [id, price.cad]));
       };
-      await s.updateSettings({ adjustment: { payeeName: 'The Ether', categoryId: 'cat_save' } });
-      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 0.5 });
+      await s.setCrypto('acc_inv', hold(0.5));
       undoStack.clear();
       const balance = () => accountBalances(s.accountsSnap, s.transactionsSnap).get('acc_inv')!.working;
       const dayRows = () => s.state.transactions.filter((t) => t.id.startsWith('px_acc_inv_'));
@@ -402,8 +403,8 @@ describe('AppStore', () => {
 
     test('setCrypto stores the holding and undoes', async () => {
       const { s } = await cryptoStore();
-      expect(s.state.accounts.find((a) => a.id === 'acc_inv')!.crypto).toEqual({ coinId: 'bitcoin', units: 0.5 });
-      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 0.75 });
+      expect(s.state.accounts.find((a) => a.id === 'acc_inv')!.crypto).toEqual(hold(0.5));
+      await s.setCrypto('acc_inv', hold(0.75));
       await undoStack.undo();
       expect(s.state.accounts.find((a) => a.id === 'acc_inv')!.crypto!.units).toBe(0.5);
     });
@@ -438,9 +439,26 @@ describe('AppStore', () => {
       expect(dayRows()).toHaveLength(1);
       expect(balance()).toBe(2500000);
 
-      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 0 });
+      await s.setCrypto('acc_inv', hold(0));
       await s.updatePrices(TODAY);
       expect(balance()).toBe(0);
+    });
+
+    test('price rows use the holding\'s own payee and category, whatever Set balance used last', async () => {
+      const { s, dayRows } = await cryptoStore();
+      const mortgage = await s.addAccount('Mortgage', 'other', false);
+      await s.setBalance(mortgage.id, -100000, 'Reconciliation Balance Adjustment');
+      await s.updatePrices(TODAY);
+      const row = dayRows()[0]!;
+      expect(s.state.payees.find((p) => p.id === row.payeeId)!.name).toBe('The Ether');
+      expect(row.lines[0]!.categoryId).toBe('cat_save');
+      // A second holding with its own new payee gets that payee, created once.
+      const other = await s.addAccount('Other coin', 'investment', false);
+      await s.setCrypto(other.id, { coinId: 'bitcoin', units: 1, payeeName: 'Coin drift' });
+      await s.updatePrices(TODAY);
+      const otherRow = s.state.transactions.find((t) => t.id === `px_${other.id}_${TODAY}`)!;
+      expect(s.state.payees.filter((p) => p.name === 'Coin drift').map((p) => p.id)).toEqual([otherRow.payeeId]);
+      expect(otherRow.lines[0]!.categoryId).toBeUndefined();
     });
 
     test('undo of a revived day row restores what was deleted, and redo revives it again', async () => {
@@ -465,9 +483,9 @@ describe('AppStore', () => {
     test('undo of a day row removed for being $0 brings it back', async () => {
       const { s, balance, dayRows } = await cryptoStore();
       const start = balance();
-      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 1 });
+      await s.setCrypto('acc_inv', hold(1));
       await s.updatePrices(TODAY);
-      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: start / 100 / 50000 });
+      await s.setCrypto('acc_inv', hold(start / 100 / 50000));
       await s.updatePrices(TODAY);
       expect(dayRows()).toHaveLength(0);
       await undoStack.undo();
@@ -508,14 +526,14 @@ describe('AppStore', () => {
       const { s, balance, dayRows } = await cryptoStore();
       const start = balance();
       // Units × price equal to the balance already: nothing to write.
-      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: start / 100 / 50000 });
+      await s.setCrypto('acc_inv', hold(start / 100 / 50000));
       await s.updatePrices(TODAY);
       expect(dayRows()).toHaveLength(0);
       // A row written earlier today goes away once the balance needs no adjustment.
-      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: 1 });
+      await s.setCrypto('acc_inv', hold(1));
       await s.updatePrices(TODAY);
       expect(dayRows()).toHaveLength(1);
-      await s.setCrypto('acc_inv', { coinId: 'bitcoin', units: start / 100 / 50000 });
+      await s.setCrypto('acc_inv', hold(start / 100 / 50000));
       await s.updatePrices(TODAY);
       expect(dayRows()).toHaveLength(0);
       expect(balance()).toBe(start);
@@ -524,7 +542,7 @@ describe('AppStore', () => {
     test('an unknown coin is reported and the others still update', async () => {
       const { s, balance } = await cryptoStore();
       const other = await s.addAccount('Odd coin', 'investment', false);
-      await s.setCrypto(other.id, { coinId: 'not-a-coin', units: 3 });
+      await s.setCrypto(other.id, hold(3, 'not-a-coin'));
       expect(await s.updatePrices(TODAY)).toEqual({ updated: 1, missing: ['not-a-coin'] });
       expect(balance()).toBe(2500000);
     });

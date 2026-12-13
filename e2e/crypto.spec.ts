@@ -29,8 +29,15 @@ test('a coin holding priced from CoinGecko: one day row, replaced on the next up
   await page.getByTestId('crypto-save').click();
   await expect(page.getByTestId('crypto-error')).toBeVisible();
   await page.getByTestId('crypto-units').fill('0.5');
+  await expect(page.getByTestId('crypto-payee')).toHaveValue('Balance adjustment');
+  await page.getByTestId('crypto-payee').fill('The Ether');
+  await page.getByTestId('crypto-category').selectOption('cat:cat_save');
   await page.getByTestId('crypto-save').click();
   await expect(page.getByTestId('crypto-summary')).toHaveText('0.5 BTC');
+  await page.getByTestId('crypto-edit').click();
+  await expect(page.getByTestId('crypto-payee')).toHaveValue('The Ether');
+  await expect(page.getByTestId('crypto-category')).toHaveValue('cat:cat_save');
+  await page.getByTestId('crypto-cancel').click();
 
   await page.goto('./#/accounts');
   await expect(page.getByTestId('acct-crypto-acc_inv')).toHaveText('· 0.5 BTC');
@@ -45,6 +52,7 @@ test('a coin holding priced from CoinGecko: one day row, replaced on the next up
   await page.getByTestId('acct-acc_inv').click();
   await expect(page.getByTestId('ledger-working')).toHaveText('$30,000.00');
   await expect(page.getByText('0.5 BTC @ $60,000.00')).toHaveCount(1);
+  await expect(page.locator('tr', { hasText: '0.5 BTC @ $60,000.00' })).toContainText('The Ether');
   await expect(page.getByText('0.5 BTC @ $50,000.00')).toHaveCount(0);
 
   // Only coin ids and the currency left the page (a stray visibility refresh may add a call).

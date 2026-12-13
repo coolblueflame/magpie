@@ -18,19 +18,19 @@ describe('crypto', () => {
   });
 
   test('the day row carries the difference between units × price and the balance', () => {
-    const accounts = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0.5 } })];
+    const accounts = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0.5, payeeName: 'P' } })];
     const [adj] = priceAdjustments(accounts, [tx('t1', 'btc', 2000000)], new Map([['bitcoin', 50000]]), TODAY);
     expect(adj).toEqual({ id: 'px_btc_2026-12-12', accountId: 'btc', date: TODAY, target: 2500000, amount: 500000, memo: '0.5 BTC @ $50,000.00' });
   });
 
   test('target rounds to the cent', () => {
-    const accounts = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0.5 } })];
+    const accounts = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0.5, payeeName: 'P' } })];
     expect(priceAdjustments(accounts, [], new Map([['bitcoin', 0.03]]), TODAY)[0]!.target).toBe(2);
     expect(priceAdjustments(accounts, [], new Map([['bitcoin', 0.01]]), TODAY)[0]!.target).toBe(1);
   });
 
   test('an existing day row is replaced, not stacked: its own amount is left out of the base', () => {
-    const accounts = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0.5 } })];
+    const accounts = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0.5, payeeName: 'P' } })];
     const rows = [tx('t1', 'btc', 2000000), tx('px_btc_2026-12-12', 'btc', 500000, TODAY)];
     const [adj] = priceAdjustments(accounts, rows, new Map([['bitcoin', 60000]]), TODAY);
     expect(adj!.amount).toBe(1000000);   // 30,000.00 target − 20,000.00 without the day row
@@ -40,17 +40,17 @@ describe('crypto', () => {
   });
 
   test('units of 0 bring the account to zero; a balance already right gives amount 0', () => {
-    const sold = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0 } })];
+    const sold = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0, payeeName: 'P' } })];
     expect(priceAdjustments(sold, [tx('t1', 'btc', 12345)], new Map([['bitcoin', 50000]]), TODAY)[0]).toMatchObject({ target: 0, amount: -12345 });
-    const held = [acct('btc', { crypto: { coinId: 'bitcoin', units: 1 } })];
+    const held = [acct('btc', { crypto: { coinId: 'bitcoin', units: 1, payeeName: 'P' } })];
     expect(priceAdjustments(held, [tx('t1', 'btc', 5000000)], new Map([['bitcoin', 50000]]), TODAY)[0]!.amount).toBe(0);
   });
 
   test('closed, on-budget, loan, unpriced and coinless accounts are skipped', () => {
-    const c = { crypto: { coinId: 'bitcoin', units: 1 } };
+    const c = { crypto: { coinId: 'bitcoin', units: 1, payeeName: 'P' } };
     const accounts = [
       acct('closed', { ...c, closed: true }), acct('onb', { ...c, onBudget: true, kind: 'chequing' }), acct('loan', { ...c, kind: 'loan' }),
-      acct('nopx', { crypto: { coinId: 'mystery', units: 1 } }), acct('plain'), acct('ok', c),
+      acct('nopx', { crypto: { coinId: 'mystery', units: 1, payeeName: 'P' } }), acct('plain'), acct('ok', c),
     ];
     const out = priceAdjustments(accounts, [], new Map([['bitcoin', 10], ['plain', 10]]), TODAY);
     expect(out.map((a) => a.accountId)).toEqual(['ok']);
