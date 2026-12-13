@@ -12,7 +12,7 @@ import type { Table } from 'dexie';
 import {
   assignmentId, DEFAULT_SETTINGS,
   type Account, type Assignment, type Category, type CategoryGroup, type Cents, type CsvProfile, type MonthKey,
-  type Payee, type Row, type Settings, type ShareClaim, type Transaction, type YnabHistory,
+  type Payee, type Row, type Settings, type ShareClaim, type SheetRowLink, type Transaction, type YnabHistory,
 } from '../domain/types';
 import type { MagpieDb } from './db';
 import { canonical, supersedes } from '../sync/merge';
@@ -20,7 +20,7 @@ import { ROW_TABLES } from '../sync/files';
 
 export type TableName =
   | 'accounts' | 'groups' | 'categories' | 'assignments' | 'transactions'
-  | 'payees' | 'claims' | 'profiles' | 'history';
+  | 'payees' | 'claims' | 'profiles' | 'history' | 'sheetRows';
 
 export interface AppState {
   accounts: Account[];
@@ -32,6 +32,7 @@ export interface AppState {
   claims: ShareClaim[];
   profiles: CsvProfile[];
   history: YnabHistory[];
+  sheetRows: SheetRowLink[];
   settings: Settings;
   /** Merge key for the settings singleton; 0 = never written. */
   settingsUpdatedAt: number;
@@ -47,6 +48,7 @@ export interface Snapshot {
   claims: ShareClaim[];
   profiles: CsvProfile[];
   history: YnabHistory[];
+  sheetRows: SheetRowLink[];
   settings: Partial<Settings>;
   settingsUpdatedAt: number;
 }
@@ -79,18 +81,18 @@ export class Repo {
   }
 
   async loadState(): Promise<AppState> {
-    const [accounts, groups, categories, assignments, transactions, payees, claims, profiles, history, settingsRow] = await Promise.all([
+    const [accounts, groups, categories, assignments, transactions, payees, claims, profiles, history, sheetRows, settingsRow] = await Promise.all([
       this.db.accounts.toArray(), this.db.groups.toArray(), this.db.categories.toArray(),
       this.db.assignments.toArray(), this.db.transactions.toArray(), this.db.payees.toArray(),
       this.db.claims.toArray(), this.db.profiles.toArray(), this.db.history.toArray(),
-      this.db.kv.get('settings'),
+      this.db.sheetRows.toArray(), this.db.kv.get('settings'),
     ]);
     const live = <T extends Row>(rows: T[]) => rows.filter((r) => !r.deleted);
     const s = (settingsRow?.value ?? { data: {}, updatedAt: 0 }) as Stamped<Partial<Settings>>;
     return {
       accounts: live(accounts), groups: live(groups), categories: live(categories),
       assignments: live(assignments), transactions: live(transactions), payees: live(payees),
-      claims: live(claims), profiles: live(profiles), history: live(history),
+      claims: live(claims), profiles: live(profiles), history: live(history), sheetRows: live(sheetRows),
       settings: { ...DEFAULT_SETTINGS, ...s.data },
       settingsUpdatedAt: s.updatedAt,
     };
@@ -194,13 +196,13 @@ export class Repo {
 
   /** Every row of every table, tombstones included, plus sparse settings: the JSON export and, later, sync. */
   async loadSnapshot(): Promise<Snapshot> {
-    const [accounts, groups, categories, assignments, transactions, payees, claims, profiles, history, settingsRow] = await Promise.all([
+    const [accounts, groups, categories, assignments, transactions, payees, claims, profiles, history, sheetRows, settingsRow] = await Promise.all([
       this.db.accounts.toArray(), this.db.groups.toArray(), this.db.categories.toArray(), this.db.assignments.toArray(),
       this.db.transactions.toArray(), this.db.payees.toArray(), this.db.claims.toArray(), this.db.profiles.toArray(),
-      this.db.history.toArray(), this.db.kv.get('settings'),
+      this.db.history.toArray(), this.db.sheetRows.toArray(), this.db.kv.get('settings'),
     ]);
     const s = (settingsRow?.value ?? { data: {}, updatedAt: 0 }) as Stamped<Partial<Settings>>;
-    return { accounts, groups, categories, assignments, transactions, payees, claims, profiles, history, settings: s.data, settingsUpdatedAt: s.updatedAt };
+    return { accounts, groups, categories, assignments, transactions, payees, claims, profiles, history, sheetRows, settings: s.data, settingsUpdatedAt: s.updatedAt };
   }
 
   /** Write settings and their stamp exactly as given: a backup restore keeps the merge key it had. */
@@ -230,6 +232,11 @@ export class Repo {
         || (snap.settingsUpdatedAt === prior.updatedAt && canonical(snap.settings) < canonical(prior.data));
       if (newer) await this.db.kv.put({ key: 'settings', value: { data: { ...snap.settings }, updatedAt: snap.settingsUpdatedAt } });
     });
+  }
+
+  /** Every row of one table, tombstones included. */
+  async allRows(table: TableName): Promise<Row[]> {
+    return this.table(table).toArray();
   }
 
   /** Which of the given ids exist on disk, tombstones included. */

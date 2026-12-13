@@ -1,6 +1,9 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
 
+  const SHEET_PRIVACY = 'With the shared sheet connected, Magpie also talks to script.google.com, which runs the script attached to your sheet, and to script.googleusercontent.com, where Google sends back its answers. '
+    + 'Anyone with the web address and the secret can read and change the sheet. The secret stays on this device and is never synced or exported.';
+
   let error = $state('');
   let armed = $state(false);
   let owner = $state('');
@@ -16,6 +19,40 @@
     finally { connecting = false; }
   }
   const lastSync = $derived(app.lastSyncAt ? new Date(app.lastSyncAt).toLocaleTimeString() : 'never');
+
+  // ── the shared sheet (design D§4.8, §4.9) ──
+  const personAccounts = $derived(app.state.accounts.filter((a) => a.kind === 'person' && !a.closed));
+  // Pre-filled from the answers a sheet import already gave; the form is mounted per visit.
+  // svelte-ignore state_referenced_locally
+  let sheetPerson = $state(app.state.settings.sheet?.personAccountId ?? '');
+  // svelte-ignore state_referenced_locally
+  let sheetMineFirst = $state(app.state.settings.sheet?.mineFirst ?? true);
+  let sheetUrl = $state('');
+  let sheetSecret = $state('');
+  let sheetError = $state('');
+  let sheetConnecting = $state(false);
+  const lastSheet = $derived(app.lastSheetSyncAt ? new Date(app.lastSheetSyncAt).toLocaleTimeString() : 'never');
+  /** 24 random bytes as base64url: 32 characters the script's SECRET property can hold as is. */
+  function makeSecret() {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    sheetSecret = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  async function connectSheet() {
+    sheetError = '';
+    // The privacy note names Google's two script hosts as the only new destinations; hold the address to the one asked for.
+    if (!sheetUrl.trim().startsWith('https://script.google.com/')) { sheetError = 'Paste the web app address from Deploy. It starts with https://script.google.com/.'; return; }
+    sheetConnecting = true;
+    try {
+      const cur = app.state.settings.sheet;
+      if (!cur || cur.personAccountId !== sheetPerson || cur.mineFirst !== sheetMineFirst) {
+        await app.updateSettings({ sheet: { mineFirst: sheetMineFirst, personAccountId: sheetPerson } });
+      }
+      await app.connectSheet({ url: sheetUrl.trim(), secret: sheetSecret.trim() });
+      sheetSecret = '';
+      sheetUrl = '';
+    } catch (err) { sheetError = (err as Error).message; }
+    finally { sheetConnecting = false; }
+  }
   let armTimer: ReturnType<typeof setTimeout> | undefined;
 
   async function loadSeed() {
@@ -80,10 +117,42 @@
     everything ever synced, including deleted rows. The token is stored unencrypted on this device only and is never
     synced or included in a backup. Never make the data repository public.
   </p>
+  <p class="dim small">{SHEET_PRIVACY}</p>
   <p class="dim small" data-testid="prices-privacy">
     Once an account holds a coin, price updates ask api.coingecko.com for CAD prices. The request carries coin ids only
     (such as bitcoin), with no key, account or amounts.
   </p>
+
+  <h3>Shared sheet</h3>
+  {#if app.sheetConnected}
+    <p data-testid="sheet-status">Connected: {app.sheetStatus}{app.sheetDetail ? `, ${app.sheetDetail}` : ''}. Last refresh <span data-testid="sheet-last">{lastSheet}</span>.</p>
+    <p><button data-testid="sheet-refresh" onclick={() => void app.sheetSyncNow()}>Refresh now</button> <button data-testid="sheet-disconnect" onclick={() => void app.disconnectSheet()}>Disconnect</button></p>
+  {:else}
+    <p class="dim">Write the purchases you share into the expense sheet you keep with your partner, and read theirs back. Setup is in docs/SHEET-LINK-SETUP.md.</p>
+    <div class="row">
+      <label>Partner's account
+        <select data-testid="sheet-person" bind:value={sheetPerson}>
+          <option value="">Choose…</option>
+          {#each personAccounts as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        </select>
+      </label>
+      <fieldset>
+        <legend>Your Paid column</legend>
+        <label class="inline"><input type="radio" name="sheet-mine" data-testid="sheet-mine-first" checked={sheetMineFirst} onchange={() => (sheetMineFirst = true)} /> The first</label>
+        <label class="inline"><input type="radio" name="sheet-mine" data-testid="sheet-mine-second" checked={!sheetMineFirst} onchange={() => (sheetMineFirst = false)} /> The second</label>
+      </fieldset>
+    </div>
+    <div class="row">
+      <label class="grow">Script web address <input data-testid="sheet-url" bind:value={sheetUrl} placeholder="https://script.google.com/macros/s/…/exec" /></label>
+      <label>Secret <input data-testid="sheet-secret" type="password" bind:value={sheetSecret} /></label>
+      <button data-testid="sheet-make-secret" onclick={makeSecret}>Make a secret</button>
+      <button data-testid="sheet-connect" disabled={sheetConnecting || !sheetPerson || !sheetUrl.trim() || !sheetSecret.trim()} onclick={() => void connectSheet()}>{sheetConnecting ? 'Connecting…' : 'Connect'}</button>
+    </div>
+    {#if !personAccounts.length}<p class="dim small">Add a person account for your partner on the Accounts screen first.</p>{/if}
+    {#if sheetSecret && !app.sheetConnected}<p class="dim small" data-testid="sheet-secret-shown">Put this secret in the script's SECRET property: <code>{sheetSecret}</code></p>{/if}
+    {#if sheetError}<p class="error" data-testid="sheet-error">{sheetError}</p>{/if}
+  {/if}
+  <p class="dim small" data-testid="sheet-privacy">{SHEET_PRIVACY}</p>
 
   <h3>Data</h3>
   <p><button data-testid="export-json" onclick={() => void exportJson()}>Export backup (JSON)</button></p>
@@ -103,6 +172,11 @@
   .small { font-size: 0.85rem; max-width: 720px; }
   .row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
   .row label { display: grid; gap: 3px; color: var(--dim); font-size: 0.9rem; }
+  .row label.grow { flex: 1; min-width: 320px; }
+  .row label.inline { display: inline-flex; gap: 6px; align-items: center; margin-right: 12px; }
+  .row select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
+  fieldset { border: none; padding: 0; margin: 0; color: var(--dim); font-size: 0.9rem; }
+  legend { padding: 0; margin-bottom: 3px; }
   .warn { color: var(--amber); margin-left: 8px; }
   button.armed { border-color: var(--red); color: var(--red); }
 </style>

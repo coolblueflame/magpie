@@ -64,13 +64,22 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
 - Shared expenses: the partner is an on-budget "person" account; a percentage split per row;
   share claims from the sheet export match bank rows. The general rule (both people may have
   paid part) is in spec §4.4.
+- The shared sheet is linked live (`docs/superpowers/specs/2026-12-12-sheet-link-design.md`):
+  Magpie writes the user's shared bank rows into it and reads the partner's rows back, through
+  a script bound to the sheet. Decisions live in TypeScript; the script only reads tabs and
+  applies writes, and skips any write to a row that changed since Magpie read it. Edits made in
+  the sheet are flagged in Review, never overwritten; rows Magpie can't read are flagged, never
+  ignored. The sheet's pre-filled default rows ($0.00, $0.00, a percent) are padding.
 - Investment accounts track a CAD total only; the drift is a transaction with a designated
   payee and a reporting-only category. Loans carry terms; loans without statements get
   generated monthly interest (spec §4.8).
 - A tracking account can hold an amount of one coin; prices come from CoinGecko's keyless
   API (coin ids only, no key) and write one adjustment row per account per day
-  (`docs/superpowers/specs/2026-12-12-crypto-prices-design.md`). That is the one network
-  destination besides GitHub for sync; prices are not bank sync and need no file.
+  (`docs/superpowers/specs/2026-12-12-crypto-prices-design.md`). Prices are not bank sync and
+  need no file.
+- Network destinations: api.github.com (sync), api.coingecko.com (prices), and, with the sheet
+  linked, script.google.com and script.googleusercontent.com (Google answers from the second).
+  Settings and the README name each one; a new destination updates both.
 - Nothing personal in the public repo: institution names, card products, merchants, the
   partner's name, real amounts and account digits stay in `private/`. Import adapters are
   keyed by format (OFX/QFX; CSV column profiles stored as user data), never by institution.
@@ -169,6 +178,14 @@ check the importer against them without the UI: `npx vite-node private/verify-yn
   scripts exist for that, and every import rule so far was corrected by one of them.
 - Reviews run as bounded workflows (a few dimension reviewers, one skeptic per batch), and
   findings are fixed by root cause, never by patching each symptom.
+- The sheet's script (`scripts/sheet-link.js`) is pasted into the sheet by hand and runs on
+  Google, so a change reaches nobody until the user re-pastes it and redeploys: Extensions →
+  Apps Script, replace the code, then Deploy → Manage deployments → pencil → Version "New
+  version" (keeps the web address). Bump its `VERSION` and `SCRIPT_VERSION` in
+  `src/lib/sheetlink/protocol.ts` together (`protocol.test.ts` fails otherwise), and change
+  `src/lib/sheetlink/fakeScript.ts`, the stand-in the unit and e2e tests use, in the same
+  commit. Check a new script against a copy of the real sheet before the real one;
+  `private/verify-sheet-live.ts` runs Magpie's reader over a live tab without writing.
 - `@playwright/test` is pinned exact to match the chromium build already in
   `~/Library/Caches/ms-playwright`; bumping it means a browser download outside the project,
   which needs the owner's go-ahead.
@@ -176,7 +193,9 @@ check the importer against them without the UI: `npx vite-node private/verify-yn
 Deploy: `.github/workflows/deploy.yml` runs check → vitest → chromium e2e → build → GitHub
 Pages on every push to `main` (Pages must be enabled with source "GitHub Actions"). Sync:
 Settings → Sync connects a private data repo via a fine-grained PAT (`docs/BEN-PAT-SETUP.md`);
-the token lives in the `device` table only. e2e blocks service workers so route stubs work;
+the token lives in the `device` table only. The sheet link (Settings → Shared sheet) keeps its
+web address and secret in the `device` table too; setup is `docs/SHEET-LINK-SETUP.md`. e2e
+blocks service workers so route stubs work, and routes script.google.com to the fake script;
 nothing tests offline behaviour.
 
 ## Working style

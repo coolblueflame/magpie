@@ -26,6 +26,23 @@ describe('files', () => {
     expect(() => fromFiles({ ...files, 'meta.json': { schema: SCHEMA_VERSION + 1 } })).toThrow(SchemaTooNewError);
     expect(() => fromFiles({ ...files, 'tx-2026.json': { schema: SCHEMA_VERSION + 1, transactions: [] } })).toThrow(SchemaTooNewError);
   });
+  test('toFiles puts sheetRows in active.json and fromFiles reads them back', () => {
+    const files = toFiles(fullSnapshot(), NOW);
+    expect((files['active.json'] as { sheetRows: { id: string }[] }).sheetRows.map((r) => r.id)).toEqual(['mg_t1']);
+    expect(fromFiles(files).sheetRows).toEqual(fullSnapshot().sheetRows);
+  });
+  test('the layout is schema 2, so a schema 1 build refuses it instead of dropping sheetRows', () => {
+    expect(SCHEMA_VERSION).toBe(2);
+    expect(toFiles(fullSnapshot(), NOW)['meta.json']).toEqual({ schema: 2 });
+    expect(() => fromFiles({ 'meta.json': { schema: 3 } })).toThrow(SchemaTooNewError);
+  });
+  test('reads a schema 1 remote with no sheetRows as empty', () => {
+    const files = toFiles(fullSnapshot(), NOW);
+    const { sheetRows, ...active } = files['active.json'] as Record<string, unknown>;
+    void sheetRows;
+    const old = { ...files, 'meta.json': { schema: 1 }, 'active.json': { ...active, schema: 1 } };
+    expect(fromFiles(old).sheetRows).toEqual([]);
+  });
   test('missing files read as empty; a row in two year files keeps the newest', () => {
     expect(fromFiles({})).toMatchObject({ accounts: [], transactions: [], settings: {}, settingsUpdatedAt: 0 });
     const snap = fullSnapshot();

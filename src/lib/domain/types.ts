@@ -159,6 +159,35 @@ export interface ShareClaim extends Row {
   transactionId?: string;
 }
 
+/**
+ * One row of the shared sheet Magpie knows about (design D§4.3); `id` is the row's
+ * Magpie ID. Kept apart from `Transaction` because sync merges whole rows by last
+ * write: recording a push on one device must not race an edit of the same
+ * transaction on another.
+ */
+export interface SheetRowLink extends Row {
+  /** The year tab the row lives in. */
+  year: string;
+  /** 'magpie': Magpie writes the row and the sheet mirrors it; 'sheet': Magpie only reads it. */
+  owner: 'magpie' | 'sheet';
+  transactionId?: string;
+  claimId?: string;
+  /**
+   * For a Magpie-owned row: the person account it is shared with. A share with anyone else (or
+   * none) clears the row, whatever the sheet setting says now.
+   */
+  personAccountId?: string;
+  /**
+   * The row's cells as the sheet showed them right after Magpie wrote (or took over) the row;
+   * absent means not written. A different read later is an edit made in the sheet.
+   */
+  pushed?: string;
+  /** The content Magpie meant to write that time; a transaction whose content differs is rewritten. */
+  wrote?: string;
+  /** Hash of the cells last read, to notice an edit made in the sheet. */
+  seen?: string;
+}
+
 export interface CsvProfile extends Row {
   headerSignature: string;
   name: string;

@@ -51,11 +51,11 @@ export interface SheetRow {
   what: string;
 }
 
-function money(s: string | undefined): Cents {
+export function money(s: string | undefined): Cents {
   return parseCents((s ?? '').trim() || '0') ?? 0;
 }
 
-function parseDate(s: string): IsoDate | null {
+export function parseDate(s: string): IsoDate | null {
   for (const f of ['MMM D, YYYY', 'YYYY-MM-DD', 'MM/DD/YYYY'] as const) {
     const d = parseDateWith(f, s);
     if (d) return d;
@@ -69,6 +69,8 @@ export function parseSheet(rows: string[][], mineFirst: boolean): SheetRow[] {
   if (!cols) throw new Error('This is not a shared expense sheet export.');
   const out: SheetRow[] = [];
   const seen = new Map<string, number>();
+  // An export of a sheet the link has stamped: rows key by their ID, as the link keys them.
+  const idCol = rows[0]!.findIndex((h) => h.trim().toLowerCase() === 'magpie id');
   for (const r of rows.slice(1)) {
     const date = parseDate(r[cols.date] ?? '');
     if (!date) continue;
@@ -86,7 +88,10 @@ export function parseSheet(rows: string[][], mineFirst: boolean): SheetRow[] {
     const base = fnv1a([date, mine, theirs, percent, where, what].join('|'));
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
-    out.push({ key: `${base}:${n}`, date, mine, theirs, percent, where, what });
+    const id = idCol >= 0 ? (r[idCol] ?? '').trim() : '';
+    // Magpie's own rows mirror transactions it already has.
+    if (id.startsWith('mg_')) continue;
+    out.push({ key: id || `${base}:${n}`, date, mine, theirs, percent, where, what });
   }
   return out;
 }

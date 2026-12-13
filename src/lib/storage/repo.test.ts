@@ -21,6 +21,16 @@ describe('nextStamp', () => {
   });
 });
 
+describe('sheetRows', () => {
+  test('sheetRows round-trip through snapshot and replaceAll', async () => {
+    const link = { id: 'mg_t1', updatedAt: 5, editedAt: 5, deleted: false, year: '2026', owner: 'magpie' as const, transactionId: 't1', pushed: 'h1' };
+    const snap = { ...(await repo.loadSnapshot()), sheetRows: [link] };
+    await repo.replaceAll(snap);
+    expect((await repo.loadSnapshot()).sheetRows).toEqual([link]);
+    expect((await repo.loadState()).sheetRows).toEqual([link]);
+  });
+});
+
 describe('Repo', () => {
   test('create stamps and loadState returns it', async () => {
     const a = await repo.create<Account>('accounts', draft);
@@ -105,6 +115,14 @@ describe('Repo', () => {
     expect((await db.accounts.get('acc_x'))!).toMatchObject({ deleted: true, name: 'Chequing' });
     expect(await repo.existingIds('accounts', ['acc_x', 'acc_y', 'acc_z'])).toEqual(new Set(['acc_x', 'acc_y']));
     void a;
+  });
+
+  test('allRows returns tombstones too; loadState does not', async () => {
+    const live = await repo.create<Account>('accounts', draft);
+    const gone = await repo.create<Account>('accounts', { ...draft, name: 'Old' });
+    await repo.patch('accounts', gone.id, { deleted: true });
+    expect((await repo.allRows('accounts')).map((r) => r.id).sort()).toEqual([live.id, gone.id].sort());
+    expect((await repo.loadState()).accounts.map((r) => r.id)).toEqual([live.id]);
   });
 
   test('device values are separate from snapshots', async () => {

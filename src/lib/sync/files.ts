@@ -1,7 +1,7 @@
 /**
  * Sync file layout (spec §7, PB §2.6). The data repo holds:
  *   meta.json          { schema }                      the version gate
- *   active.json        accounts, groups, categories, payees, claims, profiles, settings
+ *   active.json        accounts, groups, categories, payees, claims, profiles, sheetRows, settings
  *   assignments.json   every assignment row
  *   history.json       YNAB history (static after import)
  *   tx-<year>.json     transactions by the year of their date
@@ -12,8 +12,12 @@
 import type { Snapshot } from '../storage/repo';
 import type { Row, Settings, Transaction } from '../domain/types';
 
-/** Bump whenever the layout changes; an older build must fail loudly rather than read a new layout as empty. */
-export const SCHEMA_VERSION = 1;
+/**
+ * Bump whenever the layout changes; an older build must fail loudly rather than read a new
+ * layout as empty. 2 added `sheetRows` to active.json: a schema 1 build would rewrite
+ * active.json without them and lose every sheet link.
+ */
+export const SCHEMA_VERSION = 2;
 const TOMBSTONE_TTL_MS = 90 * 86_400_000;
 
 /** Thrown when the remote was written by a newer app; never clobber it. */
@@ -26,12 +30,12 @@ export class SchemaTooNewError extends Error {
 export type SyncFilePayloads = Record<string, unknown>;
 
 /** The row tables in the order files list them; every one of these must appear in toFiles and fromFiles. */
-export const ROW_TABLES = ['accounts', 'groups', 'categories', 'assignments', 'transactions', 'payees', 'claims', 'profiles', 'history'] as const;
+export const ROW_TABLES = ['accounts', 'groups', 'categories', 'assignments', 'transactions', 'payees', 'claims', 'profiles', 'history', 'sheetRows'] as const;
 export type RowTable = (typeof ROW_TABLES)[number];
 
 interface ActiveFile {
   schema: number;
-  accounts: Row[]; groups: Row[]; categories: Row[]; payees: Row[]; claims: Row[]; profiles: Row[];
+  accounts: Row[]; groups: Row[]; categories: Row[]; payees: Row[]; claims: Row[]; profiles: Row[]; sheetRows: Row[];
   settings: Partial<Settings>;
   settingsUpdatedAt: number;
 }
@@ -48,6 +52,7 @@ export function toFiles(snap: Snapshot, now: Date, opts: { keep?: Set<string> } 
     schema: SCHEMA_VERSION,
     accounts: snap.accounts.filter(keep), groups: snap.groups.filter(keep), categories: snap.categories.filter(keep),
     payees: snap.payees.filter(keep), claims: snap.claims.filter(keep), profiles: snap.profiles.filter(keep),
+    sheetRows: snap.sheetRows.filter(keep),
     settings: snap.settings, settingsUpdatedAt: snap.settingsUpdatedAt,
   };
   const files: SyncFilePayloads = { 'active.json': active };
@@ -93,6 +98,7 @@ export function fromFiles(files: SyncFilePayloads): Snapshot {
     claims: (active.claims ?? []) as Snapshot['claims'],
     profiles: (active.profiles ?? []) as Snapshot['profiles'],
     history: (history.history ?? []) as Snapshot['history'],
+    sheetRows: (active.sheetRows ?? []) as Snapshot['sheetRows'],
     settings: active.settings ?? {},
     settingsUpdatedAt: active.settingsUpdatedAt ?? 0,
   };

@@ -4,7 +4,7 @@
  * version() block with a migration (PB §2.4).
  */
 import Dexie, { type Table } from 'dexie';
-import type { Account, Assignment, Category, CategoryGroup, CsvProfile, Payee, ShareClaim, Transaction, YnabHistory } from '../domain/types';
+import type { Account, Assignment, Category, CategoryGroup, CsvProfile, Payee, ShareClaim, SheetRowLink, Transaction, YnabHistory } from '../domain/types';
 
 export class MagpieDb extends Dexie {
   accounts!: Table<Account, string>;
@@ -16,6 +16,7 @@ export class MagpieDb extends Dexie {
   claims!: Table<ShareClaim, string>;
   profiles!: Table<CsvProfile, string>;
   history!: Table<YnabHistory, string>;
+  sheetRows!: Table<SheetRowLink, string>;
   /** Singletons: settings (sparse, stamped). The sync token lives in `device`. */
   kv!: Table<{ key: string; value: unknown }, string>;
   /** Device-local values that never sync. */
@@ -36,6 +37,8 @@ export class MagpieDb extends Dexie {
       kv: 'key',
       device: 'key',
     });
+    // Adding a store needs no upgrade body: existing databases gain it empty.
+    this.version(2).stores({ sheetRows: 'id, transactionId, updatedAt' });
   }
 }
 

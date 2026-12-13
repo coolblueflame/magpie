@@ -25,6 +25,13 @@ This file records where the project stands and what is left, so work can resume 
 - Enter saves and mounts a fresh editor. Account, date and share carry over; the account is also remembered per device in localStorage (`magpie:quickadd-account`).
 - Typing a known payee in any editor fills in that payee's last category (`categoryForPayee`), unless a category was picked by hand.
 
+## Shared sheet link (2026-12-12)
+
+- Magpie keeps the shared expense sheet in step with the ledger through a small script pasted into the sheet (`scripts/sheet-link.js`, set up with `docs/SHEET-LINK-SETUP.md`). Shared bank rows are written to the sheet. The partner's rows come back as claims or person-account rows. Review lists what only the user can settle, including rows typed into the sheet that Magpie can't read.
+- Design: `docs/superpowers/specs/2026-12-12-sheet-link-design.md`, with its plan beside it. The synced `sheetRows` table bumped the sync schema to 2.
+- Checked live on a copy of the real sheet, with the script at version 2: placement in the sheet's pre-filled default rows, sorting, formulas, totals, text kept as text, writes skipped when the row changed since Magpie read it, and the unreadable-row flag. It is not connected to the real sheet yet; that setup comes first after the push.
+- `private/verify-sheet-live.ts` runs Magpie's reader over a live sheet without writing: `SHEET_URL=… SHEET_SECRET=… npx vite-node private/verify-sheet-live.ts 2026`.
+
 ## Picking it up on another machine
 
 1. Clone the repo and run `npm ci`. Read `CLAUDE.md` and the spec before changing anything.
@@ -44,10 +51,9 @@ This file records where the project stands and what is left, so work can resume 
    - Texture fill, so series read without colour (colour-vision deficiency, print).
    - Several categories at once. Small multiples would be the form.
    - Assigned vs spent over time (spec §10). The budget header already shows both for one month.
-5. **Live sheet link:** read the shared sheet directly instead of importing a CSV export (spec §10).
-6. **Mobile helper view:** a read-mostly companion, now that sync exists (spec §10).
+5. **Mobile helper view:** a read-mostly companion, now that sync exists (spec §10).
 
-Items 2 to 6 are in the order the last notes left them, not ranked. Spec §10 also lists the loan chart and payee suggestions for new descriptors, and both are built (phase 6b, `8435cb9`). A light theme is not planned, since the app is dark only. Spec §11 lists what is out of scope.
+Items 2 to 5 are in the order the last notes left them, not ranked. Spec §10 also lists the loan chart, payee suggestions for new descriptors and the live sheet link, and all three are built (phase 6b, `8435cb9`, and the sheet link above). A light theme is not planned, since the app is dark only. Spec §11 lists what is out of scope.
 
 ## Every change
 

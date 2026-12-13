@@ -39,6 +39,14 @@ describe('mergeSnapshots', () => {
     const r2 = mergeSnapshots(local, local);
     expect(r2).toMatchObject({ localChanged: false, remoteChanged: false });
   });
+  test('sheetRows merge newest-wins like other tables', () => {
+    const local = fullSnapshot();
+    const remote = JSON.parse(JSON.stringify(local)) as typeof local;
+    remote.sheetRows[0] = { ...remote.sheetRows[0]!, pushed: 'h2', updatedAt: remote.sheetRows[0]!.updatedAt + 1 };
+    const r = mergeSnapshots(local, remote);
+    expect(r.merged.sheetRows[0]!.pushed).toBe('h2');
+    expect(r).toMatchObject({ localChanged: true, remoteChanged: false });
+  });
   test('key order is layout, not content', () => {
     const local = fullSnapshot();
     const reordered = JSON.parse(JSON.stringify(local)) as typeof local;

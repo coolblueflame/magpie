@@ -33,7 +33,7 @@ private GitHub repository you own.
   that matches no payee yet offers its likely twin ("Same as Grocer?"), recording the alias
   when you accept.
 
-**Imports** (files only, never a live connection)
+**Imports** (bank data from files only, never a live bank connection)
 - OFX/QFX statements. Rows already imported are skipped by the bank's own id; rows you
   entered by hand, or the other side of a transfer imported from the other account, are
   matched by exact amount, a directional date window and payee similarity; the rest are new.
@@ -46,6 +46,10 @@ private GitHub repository you own.
 - A shared-expense sheet (two people, a percentage split per row): rows you paid become
   claims that match your bank rows and split them between your category and the other
   person's account; rows they paid become your share in that account.
+- Or link the shared sheet itself, through a small script attached to it
+  (docs/SHEET-LINK-SETUP.md). Share a bank row in Magpie and its line appears in the sheet,
+  in date order, and follows your edits; rows your partner adds arrive on their own. Magpie
+  never overwrites a row someone else typed, and asks in Review when the two disagree.
 
 **And**
 - Payees: rename, merge, aliases, usage counts.
@@ -66,6 +70,10 @@ api.github.com; GitHub can read a private repository; git history keeps
 everything ever synced, including deleted rows; the token is stored unencrypted on the
 device and never synced or exported. Keep the data repository private. Once an account
 holds a coin, price updates ask api.coingecko.com for CAD prices, sending coin ids only.
+
+With the shared sheet linked, Magpie also talks to script.google.com, which runs the script
+attached to your sheet, and to script.googleusercontent.com, where Google sends back its answers. Anyone with the script's web address and its secret can read and
+change the sheet. The secret stays on the device and is never synced or exported.
 
 ## Run it
 

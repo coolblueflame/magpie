@@ -441,7 +441,8 @@ Each phase ends with gates green, a commit pushed, and the memory file updated.
   `similarity`) with a one-click accept that also records the alias. YNAB's history holds
   the same merchants under both bank-importer names and raw statement names, so this is
   where most first-import cleanup will go.
-- **Live sheet link**: read the shared sheet directly instead of a CSV export.
+- **Live sheet link** (built): Magpie reads and writes the shared sheet through a script
+  bound to it; design in `2026-12-12-sheet-link-design.md`.
 - **Mobile helper view**: a read-mostly companion once sync exists.
 
 ## 11. Out of scope
