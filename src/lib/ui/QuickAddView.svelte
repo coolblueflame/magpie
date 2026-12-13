@@ -1,0 +1,96 @@
+<!-- Quick add: enter receipts one after another into any account. The account, date and share carry from one entry to the next, since receipts come in batches. -->
+<script lang="ts">
+  import { app } from '../state/app.svelte';
+  import { undoToast } from './toast.svelte';
+  import { formatMoney } from '../domain/money';
+  import { todayKey } from '../domain/month';
+  import { emptyDraft, type TxDraft } from '../domain/transactions';
+  import { RTA, type Transaction } from '../domain/types';
+  import TransactionEditor from './TransactionEditor.svelte';
+
+  type Share = { accountId: string; percent: number } | null;
+  /** Remembers the account across visits on this device; it is a convenience, not budget data. */
+  const ACCOUNT_KEY = 'magpie:quickadd-account';
+
+  const open = $derived(app.state.accounts.filter((a) => !a.closed));
+  function startAccount(): string {
+    const saved = localStorage.getItem(ACCOUNT_KEY);
+    if (saved && open.some((a) => a.id === saved)) return saved;
+    const firstOnBudget = [...open].filter((a) => a.onBudget && a.kind !== 'person').sort((a, b) => a.sortOrder - b.sortOrder)[0];
+    return firstOnBudget?.id ?? open[0]?.id ?? '';
+  }
+
+  let accountId = $state(startAccount());
+  let date = $state(todayKey());
+  let share = $state<Share>(null);
+  /** Bumped to mount a fresh editor for the next entry. */
+  let entry = $state(0);
+  /** This visit's entries, newest first; undone ones drop out because their rows go. */
+  let addedIds = $state<string[]>([]);
+
+  const added = $derived(addedIds
+    .map((id) => app.state.transactions.find((t) => t.id === id && !t.deleted))
+    .filter((t) => t !== undefined));
+  const accountName = (id: string) => app.state.accounts.find((a) => a.id === id)?.name ?? '?';
+  const payeeName = (id?: string) => (id ? app.state.payees.find((p) => p.id === id)?.name ?? '' : '');
+  function categoryLabel(t: Transaction): string {
+    if (t.lines.length > 1) return `Split (${t.lines.length})`;
+    const line = t.lines[0];
+    if (line?.transferAccountId) return `Transfer: ${accountName(line.transferAccountId)}`;
+    if (line?.categoryId === RTA) return 'Ready to Assign';
+    return app.state.categories.find((c) => c.id === line?.categoryId)?.name ?? 'No category';
+  }
+
+  async function save(draft: TxDraft, payee: string, shared: Share | undefined) {
+    // The editor reports an untouched share as undefined, meaning "as handed in": the kept one.
+    const nextShare = shared === undefined ? share : shared;
+    const tx = await app.addTransaction(draft, payee, nextShare);
+    accountId = draft.accountId;
+    date = draft.date;
+    share = nextShare;
+    localStorage.setItem(ACCOUNT_KEY, accountId);
+    addedIds = [tx.id, ...addedIds];
+    entry++;
+    undoToast(`Added ${payee || 'transaction'}`);
+  }
+</script>
+
+<section class="quick">
+  <h2>Add transactions</h2>
+  {#if !accountId}
+    <p class="dim">Add an account first, on the Accounts screen.</p>
+  {:else}
+    <p class="dim small">Enter saves and starts the next one. Account, date and share stay as you left them.</p>
+    {#key entry}
+      <TransactionEditor draft={emptyDraft(accountId, date)} shared={share} chooseAccount focus="payee"
+        onSave={save} onCancel={() => entry++} />
+    {/key}
+    {#if added.length}
+      <h3>Added this visit</h3>
+      <ul data-testid="qa-added">
+        {#each added as t (t.id)}
+          <li>
+            <span class="date">{t.date}</span>
+            <span>{accountName(t.accountId)}</span>
+            <span class="payee">{payeeName(t.payeeId)}</span>
+            <span class="dim">{categoryLabel(t)}</span>
+            <span class="money">{formatMoney(t.amount)}</span>
+            {#if t.shared}<span class="dim">shared {t.shared.percent}%</span>{/if}
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {/if}
+</section>
+
+<style>
+  .quick { max-width: 960px; margin: 0 auto; padding: 16px 24px; }
+  h2 { margin: 0 0 4px; }
+  h3 { color: var(--blue); margin: 20px 0 6px; }
+  .dim { color: var(--dim); }
+  .small { font-size: 0.85rem; margin: 0 0 10px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { display: grid; grid-template-columns: 110px 150px 1fr 170px 110px 100px; gap: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .date { color: var(--dim); font-family: var(--font-mono); }
+  .money { text-align: right; font-family: var(--font-mono); }
+</style>

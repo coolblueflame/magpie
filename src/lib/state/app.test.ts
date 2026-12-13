@@ -304,6 +304,16 @@ describe('AppStore', () => {
     expect([...s.state.groups].sort((a, b) => a.sortOrder - b.sortOrder).map((g) => g.id)).toEqual(['grp_bills', 'grp_every']);
   });
 
+  test('categoryForPayee: a typed name finds its payee usual category, case and alias included', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    expect(s.categoryForPayee('Landlord')).toBe('cat_rent');
+    expect(s.categoryForPayee('  grocer ')).toBe('cat_groc');   // its newest confirmed row, not the one in review
+    expect(s.categoryForPayee('Mystery')).toBeUndefined();       // only an unconfirmed row
+    expect(s.categoryForPayee('Nobody we know')).toBeUndefined();
+    expect(s.categoryForPayee('')).toBeUndefined();
+  });
+
   test('accounts move within their own list, past closed ones, in one undo entry', async () => {
     const s = await fresh();
     await s.loadSeed();

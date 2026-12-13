@@ -6,8 +6,12 @@
   import CategoryPicker from './CategoryPicker.svelte';
   import { focusOnMount } from './focusOnMount';
 
-  let { draft: initial, payeeName: initialPayee = '', note = '', shared: initialShared = null, onSave, onCancel, onDelete }: {
+  let { draft: initial, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', onSave, onCancel, onDelete }: {
     draft: TxDraft; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
+    /** Show an account select as the first field, for an editor not opened from a ledger. */
+    chooseAccount?: boolean;
+    /** The field that takes the keyboard on mount. */
+    focus?: 'date' | 'payee';
     /** shared: undefined = unchanged (keep the stored split as edited), an object = re-derive, null = clear. */
     onSave: (draft: TxDraft, payeeName: string, shared: { accountId: string; percent: number } | null | undefined) => void | Promise<void>;
     onCancel: () => void; onDelete?: () => void;
@@ -29,6 +33,8 @@
   let sharedPerson = $state(initialShared?.accountId ?? '');
   // svelte-ignore state_referenced_locally
   let sharedPercent = $state(initialShared ? String(initialShared.percent) : '');
+  const openAccounts = $derived(app.state.accounts.filter((a) => !a.closed)
+    .sort((a, b) => Number(b.onBudget) - Number(a.onBudget) || a.sortOrder - b.sortOrder));
   const personAccounts = $derived(app.state.accounts.filter((a) => a.kind === 'person' && !a.closed));
   const canShare = $derived(() => { const a = app.state.accounts.find((x) => x.id === d.accountId); return !!a?.onBudget && a.kind !== 'person' && personAccounts.length > 0; });
   const sharedChoice = $derived.by((): { accountId: string; percent: number } | null => {
@@ -46,6 +52,19 @@
   /** A transfer between a budget account and a tracking account also needs a category (spec §4.3). */
   const xferNeedsCategory = (t: LineTarget) =>
     t.type === 'transfer' && accountsById.get(d.accountId)?.onBudget !== accountsById.get(t.accountId)?.onBudget;
+
+  function focusWhen(node: HTMLElement, on: boolean) { if (on) focusOnMount(node); }
+
+  // The category last pre-filled from the payee, so a later payee may replace it but never one the person picked.
+  let prefilled = $state<string | null>(null);
+  function prefillCategory() {
+    if (d.split || !accountsById.get(d.accountId)?.onBudget) return;
+    const mine = d.target.type === 'none' || (d.target.type === 'category' && d.target.categoryId === prefilled);
+    if (!mine) return;
+    const categoryId = app.categoryForPayee(payee);
+    d.target = categoryId ? { type: 'category', categoryId } : { type: 'none' };
+    prefilled = categoryId ?? null;
+  }
 
   function setLineAmount(i: number, text: string) {
     lineText[i] = text;
@@ -90,8 +109,15 @@
 <div class="editor" data-testid="editor">
   {#if note}<p class="note">{note}</p>{/if}
   <div class="grid">
-    <label>Date <input type="date" data-testid="ed-date" bind:value={d.date} use:focusOnMount onkeydown={onKey} /></label>
-    <label>Payee <input data-testid="ed-payee" list="payee-list" bind:value={payee} onkeydown={onKey} /></label>
+    {#if chooseAccount}
+      <label class="account">Account
+        <select data-testid="ed-account" bind:value={d.accountId} onkeydown={onKey}>
+          {#each openAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+        </select>
+      </label>
+    {/if}
+    <label>Date <input type="date" data-testid="ed-date" bind:value={d.date} use:focusWhen={focus === 'date'} onkeydown={onKey} /></label>
+    <label>Payee <input data-testid="ed-payee" list="payee-list" bind:value={payee} use:focusWhen={focus === 'payee'} oninput={prefillCategory} onkeydown={onKey} /></label>
     <datalist id="payee-list">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>
     <label>Outflow <input data-testid="ed-outflow" class="money" bind:value={outflow} onkeydown={onKey} /></label>
     <label>Inflow <input data-testid="ed-inflow" class="money" bind:value={inflow} onkeydown={onKey} /></label>
@@ -164,6 +190,8 @@
   label { display: grid; gap: 3px; color: var(--dim); min-width: 0; }
   .grid input { width: 100%; min-width: 0; }
   label.wide { grid-column: 1 / 3; }
+  label.account { grid-column: 1 / -1; max-width: 320px; }
+  label.account select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
   label.check { display: flex; align-items: center; gap: 6px; }
   .money { text-align: right; font-family: var(--font-mono); }
   .target { display: flex; gap: 14px; }

@@ -8,7 +8,7 @@ import type { YnabImport } from '../domain/ynab';
 import { fillPatches, type AssignmentPatch } from '../domain/goals';
 import { movePatches, type MoveEnd } from '../domain/moves';
 import { formatMoney } from '../domain/money';
-import { autoPayeeId, normalisePayeeKey } from '../domain/payees';
+import { autoPayeeId, normalisePayeeKey, payeeLastCategory } from '../domain/payees';
 import { needsCategory } from '../domain/ledger';
 import { emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
 import { dueInterest } from '../domain/loans';
@@ -380,6 +380,18 @@ export class AppStore {
     const t = this.state.transactions.find((x) => x.id === id);
     if (!t) throw new Error(`no transaction ${id}`);
     return t;
+  }
+
+  /**
+   * The category to pre-fill when someone types a payee name: that payee's newest confirmed
+   * single-category row (payeeLastCategory).
+   * @param name A payee name or alias as typed; case and spacing do not matter.
+   * @returns The category id, or undefined for an unknown payee or one with no such row.
+   */
+  categoryForPayee(name: string): string | undefined {
+    const key = normalisePayeeKey(name);
+    const payee = key ? this.payeeByKey(key) : undefined;
+    return payee ? payeeLastCategory(payee.id, this.state.transactions, this.accountsById()) : undefined;
   }
 
   /** The living payee whose name or alias has this key. */

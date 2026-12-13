@@ -15,6 +15,7 @@
   import ChartsView from './lib/ui/ChartsView.svelte';
   import UndoHistory from './lib/ui/UndoHistory.svelte';
   import SearchView from './lib/ui/SearchView.svelte';
+  import QuickAddView from './lib/ui/QuickAddView.svelte';
   const hasLoans = $derived(app.state.accounts.some((a) => a.kind === 'loan' && !a.closed));
   const syncLabel = $derived.by(() => {
     switch (app.syncStatus) {
@@ -39,7 +40,7 @@
     navigate({ name: 'search', q: query.trim() });
   }
 
-  // Global keys: / focuses search; Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z and Ctrl+Y (Windows) undo and redo.
+  // Global keys: / focuses search; N opens quick add; Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z and Ctrl+Y (Windows) undo and redo.
   // A focused text field owns its own keys.
   function onKey(e: KeyboardEvent) {
     const mod = e.metaKey || e.ctrlKey;
@@ -47,6 +48,7 @@
     const el = document.activeElement;
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return;
     if (key === '/' && !mod) { e.preventDefault(); searchEl?.focus(); return; }
+    if (key === 'n' && !mod && !e.altKey) { e.preventDefault(); navigate({ name: 'add' }); return; }
     if (!mod || (key !== 'z' && key !== 'y')) return;
     e.preventDefault();
     const redo = key === 'y' || e.shiftKey;
@@ -69,6 +71,7 @@
 {:else}
   <nav>
     <span class="brand"><img class="mark" src={`${import.meta.env.BASE_URL}icons/icon.svg`} alt="" width="22" height="22" /> Magpie</span>
+    <button data-testid="nav-add" class="add" title="Add transactions (N)" onclick={() => navigate({ name: 'add' })}>+ Add</button>
     <button data-testid="nav-budget" onclick={() => navigate({ name: 'budget' })}>Budget</button>
     <button data-testid="nav-accounts" onclick={() => navigate({ name: 'accounts' })}>Accounts</button>
     <button data-testid="nav-review" onclick={() => navigate({ name: 'review' })}>Review{#if reviewCount} <span class="badge" data-testid="nav-review-count">{reviewCount}</span>{/if}</button>
@@ -105,6 +108,8 @@
     <ChartsView />
   {:else if router.current.name === 'search'}
     <SearchView />
+  {:else if router.current.name === 'add'}
+    <QuickAddView />
   {:else}
     <BudgetView />
   {/if}
@@ -124,4 +129,5 @@
   .mark { border-radius: 5px; display: block; }
   .badge { background: var(--amber); color: var(--bg0); border-radius: 999px; padding: 0 6px; font-size: 0.8rem; font-weight: 600; }
   .boot { color: var(--dim); padding: 24px; }
+  .add { border-color: var(--blue); color: var(--blue); }
 </style>

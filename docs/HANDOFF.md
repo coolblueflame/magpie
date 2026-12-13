@@ -19,6 +19,12 @@ This file records where the project stands and what is left, so work can resume 
 - "Update prices" on Accounts fetches CAD prices from CoinGecko's keyless API and writes one adjustment row per account per day. The app also refreshes once a day per device on opening.
 - Design: `docs/superpowers/specs/2026-12-12-crypto-prices-design.md`. The fallback, typing one price per coin, is not built. It becomes the plan if CoinGecko drops its keyless tier.
 
+## Quick add (2026-12-13)
+
+- "+ Add" in the nav, or N anywhere outside a text field, opens `#/add`: the transaction editor with an account select, for entering receipts back to back.
+- Enter saves and mounts a fresh editor. Account, date and share carry over; the account is also remembered per device in localStorage (`magpie:quickadd-account`).
+- Typing a known payee in any editor fills in that payee's last category (`categoryForPayee`), unless a category was picked by hand.
+
 ## Picking it up on another machine
 
 1. Clone the repo and run `npm ci`. Read `CLAUDE.md` and the spec before changing anything.
