@@ -19,6 +19,14 @@ This file records where the project stands and what is left, so work can resume 
 - "Update prices" on Accounts fetches CAD prices from CoinGecko's keyless API and writes one adjustment row per account per day. The app also refreshes once a day per device on opening.
 - Design: `docs/superpowers/specs/2026-12-12-crypto-prices-design.md`. The fallback, typing one price per coin, is not built. It becomes the plan if CoinGecko drops its keyless tier.
 
+## Loan statement import (2026-12-12)
+
+- A loan now imports from its lender's QFX. A payment that states "Interest Payment <amount>" gains an interest row, so the loan moves by principal only. The label is set per loan on the Loans screen.
+- The import compares the loan with the file's balance (what is owed, sign flipped), and on a mismatch offers an adjustment you can tick into the same import. Set balance also shows on loans.
+- Projections follow a two-week schedule and semi-annual compounding when a loan's terms say so. Design and evidence: `docs/superpowers/specs/2026-12-12-loan-statement-import-design.md`. Plan: `docs/superpowers/plans/2026-12-12-loan-statement-import.md`.
+- The owner's mortgage migration is a checklist in `private/mortgage-migration.md`, with real numbers, never committed. `private/verify-loan.ts` replays the shipped code on a real file: `npx vite-node private/verify-loan.ts <file.qfx> <openingCents> <preFileCents> <ratePct>`.
+- e2e: `reuseExistingServer` lets Playwright test another worktree's preview server if one holds port 4173. Run `CI=1 npx playwright test` whenever more than one worktree is active.
+
 ## Picking it up on another machine
 
 1. Clone the repo and run `npm ci`. Read `CLAUDE.md` and the spec before changing anything.

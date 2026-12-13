@@ -246,15 +246,34 @@ with a budget category (§4.3), so the budget sees the payment and the loan sees
 and interest.
 
 - **Statements available** (the mortgage): interest arrives in the file; `generateInterest`
-  is off and the rate only drives projections.
+  is off and the rate only drives projections. Some lenders send each payment as one credit
+  for the whole amount and state the interest only as text in NAME or MEMO ("Principal 210.40
+  Interest Payment 512.94"). Importing into a loan, a credit whose text holds the loan's
+  `interestLabel` (default "Interest Payment"; empty turns it off) followed by an amount gains
+  an interest row of minus that amount, external id `<payment id>:interest`, so the loan moves
+  by principal only and a re-import skips both (`loanImport.ts`). Interest above the payment
+  leaves the row whole. A loan that generates interest never splits, so interest is not
+  counted twice. A payment from an account in Magpie pairs as a transfer when the paying
+  row is turned into "Transfer to <loan>" before the loan's file is imported; converting it
+  afterwards would double the payment on the loan.
+- **The file's balance** for a loan is what is owed; the import compares it as `−|LEDGERBAL|`
+  whatever sign the lender uses, and on a mismatch offers an unticked adjustment dated the
+  file's balance date, written in the same undo entry. Loans take Set balance like other
+  tracking accounts.
 - **No statements** (a family loan): `generateInterest` is on and the app posts one interest
   row per elapsed month, `−roundHalfAway(owed × rate / 1200)` on the balance owed at the start
   of that day, dated `interestDay` of the month, id `int_<accountId>_<YYYY-MM>` so two devices
   mint the same row. The sweep runs at boot and when the tab becomes visible, from the loan's
   first month to the current one, and only for months with no row yet; changing the rate
   affects months not yet posted.
-- **Projection**: from the balance owed now, month by month: interest, then the standard
-  payment (capped at what is owed). Reports the payoff month, months to go, total interest to
+- **Projection**: from the balance owed now, payment by payment: interest, then the standard
+  payment (capped at what is owed). `schedule` is monthly (default) or every two weeks from an
+  anchor payment date, paying on `anchor + 14k` after today. `compounding` is monthly (default,
+  `j/1200` a month exactly) or semi-annual (Canadian fixed mortgages): a period that is f of a
+  year accrues `(1 + j/m)^(m × f) − 1`, f = 14/365 or 1/12. Semi-annual over 14/365 reproduced
+  every two-week interest row of a real lender file to the cent; 1/26 of a year and simple
+  daily interest did not. The monthly semi-annual case uses the textbook 1/12, unverified
+  against a real file. Reports the payoff month, months to go, total interest to
   come, and flags a payment that cannot outrun the interest. The **what-if** applies a lump sum
   first and reports months and interest saved against the standard projection.
 - **Rate changes** (a mortgage renewal) are edits to `annualRatePct`; posted interest rows
