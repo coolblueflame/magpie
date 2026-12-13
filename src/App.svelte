@@ -27,7 +27,16 @@
   });
 
   const onBudgetIds = $derived(new Set(app.state.accounts.filter((a) => a.onBudget).map((a) => a.id)));
-  const reviewCount = $derived(app.state.transactions.filter((t) => t.status === 'new' && onBudgetIds.has(t.accountId)).length);
+  // Sheet rows waiting on a decision count too: Review is where they are settled.
+  const reviewCount = $derived(app.state.transactions.filter((t) => t.status === 'new' && onBudgetIds.has(t.accountId)).length + app.sheetFlags.length);
+  const sheetLabel = $derived.by(() => {
+    switch (app.sheetStatus) {
+      case 'working': return 'Sheet…';
+      case 'error': return 'Sheet error';
+      case 'offline': return 'Sheet offline';
+      default: return app.lastSheetSyncAt ? `Sheet ${new Date(app.lastSheetSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Sheet';
+    }
+  });
   import UndoToast from './lib/ui/UndoToast.svelte';
 
   /** The nav search box. Typing on the results screen narrows live; Enter searches from anywhere. */
@@ -83,6 +92,11 @@
     {#if app.syncTarget}
       <button class={`sync ${app.syncStatus}`} data-testid="nav-sync" title={app.syncDetail || app.syncStatus} onclick={() => navigate({ name: 'settings' })}>
         <span class="dot"></span>{syncLabel}
+      </button>
+    {/if}
+    {#if app.sheetConnected}
+      <button class={`sync ${app.sheetStatus === 'working' ? 'syncing' : app.sheetStatus}`} data-testid="nav-sheet" title={app.sheetDetail || app.sheetStatus} onclick={() => navigate({ name: 'settings' })}>
+        <span class="dot"></span>{sheetLabel}
       </button>
     {/if}
     <UndoHistory />

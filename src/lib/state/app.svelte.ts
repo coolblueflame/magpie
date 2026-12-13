@@ -268,6 +268,15 @@ export class AppStore {
     await this.commitEdits(edits, deleteTransaction ? 'delete the partner row' : 'keep the partner row');
   }
 
+  /** Stop sharing a transaction: the whole amount goes back on the category the user's share had. */
+  async unshareTransaction(txId: string): Promise<void> {
+    const tx = this.transaction(txId);
+    const categoryId = tx.lines.find((l) => !l.transferAccountId)?.categoryId;
+    await this.commitEdits([{ table: 'transactions', id: txId, patch: {
+      shared: undefined, lines: [{ amount: tx.amount, memo: '', ...(categoryId ? { categoryId } : {}) }], status: categoryId ? 'ok' : 'new',
+    } as Partial<Row> }], 'un-share transaction');
+  }
+
   /** False for a split both people paid toward: the sheet owns its numbers (D§4.2), so the editor shows them read-only. */
   canEditShare(txId: string): boolean {
     const claim = this.state.claims.find((c) => c.transactionId === txId && c.status === 'applied');

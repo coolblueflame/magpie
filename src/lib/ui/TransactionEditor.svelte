@@ -6,8 +6,8 @@
   import CategoryPicker from './CategoryPicker.svelte';
   import { focusOnMount } from './focusOnMount';
 
-  let { draft: initial, payeeName: initialPayee = '', note = '', shared: initialShared = null, onSave, onCancel, onDelete }: {
-    draft: TxDraft; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
+  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, onSave, onCancel, onDelete }: {
+    draft: TxDraft; txId?: string; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
     /** shared: undefined = unchanged (keep the stored split as edited), an object = re-derive, null = clear. */
     onSave: (draft: TxDraft, payeeName: string, shared: { accountId: string; percent: number } | null | undefined) => void | Promise<void>;
     onCancel: () => void; onDelete?: () => void;
@@ -31,6 +31,9 @@
   let sharedPercent = $state(initialShared ? String(initialShared.percent) : '');
   const personAccounts = $derived(app.state.accounts.filter((a) => a.kind === 'person' && !a.closed));
   const canShare = $derived(() => { const a = app.state.accounts.find((x) => x.id === d.accountId); return !!a?.onBudget && a.kind !== 'person' && personAccounts.length > 0; });
+  /** A split both people paid toward keeps the sheet's numbers (design D§4.2). */
+  const shareLocked = $derived(!!txId && !app.canEditShare(txId));
+  const writesToSheet = $derived(app.sheetConnected && !!sharedPerson && sharedPerson === app.state.settings.sheet?.personAccountId);
   const sharedChoice = $derived.by((): { accountId: string; percent: number } | null => {
     if (!canShare() || !sharedPerson) return null;
     const p = Number(sharedPercent);
@@ -136,14 +139,19 @@
   {#if canShare()}
     <div class="shared">
       <label>Shared with
-        <select data-testid="ed-shared-person" bind:value={sharedPerson}>
+        <select data-testid="ed-shared-person" bind:value={sharedPerson} disabled={shareLocked}>
           <option value="">Not shared</option>
           {#each personAccounts as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
         </select>
       </label>
       {#if sharedPerson}
-        <label>Their share % <input data-testid="ed-shared-percent" class="money" bind:value={sharedPercent} onkeydown={onKey} /></label>
-        <span class="dim">Saving re-derives the lines: your share to the category, the rest to {personAccounts.find((p) => p.id === sharedPerson)?.name}.</span>
+        <label>Their share % <input data-testid="ed-shared-percent" class="money" bind:value={sharedPercent} onkeydown={onKey} disabled={shareLocked} /></label>
+        {#if shareLocked}
+          <span class="dim" data-testid="ed-shared-locked">Edit this one in the sheet: you both paid part of it.</span>
+        {:else}
+          <span class="dim">Saving re-derives the lines: your share to the category, the rest to {personAccounts.find((p) => p.id === sharedPerson)?.name}.</span>
+          {#if writesToSheet}<span class="dim" data-testid="ed-shared-sheet-note">Also writes this row to the shared sheet.</span>{/if}
+        {/if}
       {/if}
     </div>
   {/if}

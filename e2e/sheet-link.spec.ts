@@ -1,0 +1,142 @@
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { fakeScript } from '../src/lib/sheetlink/fakeScript';
+import { ID_COL } from '../src/lib/domain/sheetLinkFixture';
+import type { ApplyRequest, ReadRequest } from '../src/lib/sheetlink/protocol';
+
+const SCRIPT_URL = 'https://script.google.com/macros/s/test-deployment/exec';
+const YEAR = String(new Date().getFullYear());
+const MONTH = String(new Date().getMonth() + 1).padStart(2, '0');
+const MON = new Date().toLocaleString('en-US', { month: 'short' });
+
+/** Routes the script's web address to an in-memory sheet; the page talks to it as it would to Google. */
+async function installSheet(context: BrowserContext, expected = 'test-secret') {
+  const sheet = fakeScript({ expected });
+  await context.route('https://script.google.com/**', async (route) => {
+    const res = await sheet.handle(JSON.parse(route.request().postData() ?? '{}') as ReadRequest | ApplyRequest);
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(res) });
+  });
+  return sheet;
+}
+
+async function resetWithSeed(page: Page) {
+  await page.goto('./');
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    localStorage.setItem('magpie:seed', '1');
+    const req = indexedDB.deleteDatabase('magpie');
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  }));
+  await page.reload();
+  await page.getByTestId('rta').waitFor();
+}
+
+/** Seed data, a Partner person account, and the sheet connected with the user's Paid column first. */
+async function connected(page: Page, context: BrowserContext) {
+  const sheet = await installSheet(context);
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('Partner');
+  await page.getByTestId('new-account-kind').selectOption('person');
+  await page.getByTestId('new-account-save').click();
+  await page.goto('./#/settings');
+  await page.getByTestId('sheet-person').selectOption({ label: 'Partner' });
+  await page.getByTestId('sheet-mine-first').check();
+  await page.getByTestId('sheet-url').fill(SCRIPT_URL);
+  await page.getByTestId('sheet-secret').fill('test-secret');
+  await page.getByTestId('sheet-connect').click();
+  await expect(page.getByTestId('sheet-status')).toContainText('idle');
+  await expect(page.getByTestId('nav-sheet')).toBeVisible();
+  return sheet;
+}
+
+/** The sheet row Magpie wrote for a transaction: its six input cells. */
+const rowFor = (sheet: ReturnType<typeof fakeScript>, txId: string) =>
+  sheet.tab(YEAR).find((r) => r[ID_COL] === `mg_${txId}`)?.slice(0, 6);
+
+async function shareGrocer(page: Page, percent: string) {
+  await page.goto('./#/account/acc_card');
+  await page.getByTestId('row-seed_t13').click();
+  await page.getByTestId('ed-shared-person').selectOption({ label: 'Partner' });
+  await page.getByTestId('ed-shared-percent').fill(percent);
+  await expect(page.getByTestId('ed-shared-sheet-note')).toHaveText('Also writes this row to the shared sheet.');
+  await page.getByTestId('ed-save').click();
+}
+
+test('connect, share a bank row, edit its percent, un-share: the sheet follows', async ({ page, context }) => {
+  const sheet = await connected(page, context);
+  await shareGrocer(page, '40');
+  await expect.poll(() => rowFor(sheet, 'seed_t13'), { timeout: 10000 }).toEqual([`${MON} 3, ${YEAR}`, '$123.45', '$0.00', '40', 'Grocer', 'Groceries']);
+
+  await page.getByTestId('row-seed_t13').click();
+  await page.getByTestId('ed-shared-percent').fill('50');
+  await page.getByTestId('ed-save').click();
+  await expect.poll(() => rowFor(sheet, 'seed_t13')?.[3], { timeout: 10000 }).toBe('50');
+
+  await page.getByTestId('row-seed_t13').click();
+  await page.getByTestId('ed-shared-person').selectOption({ label: 'Not shared' });
+  await page.getByTestId('ed-save').click();
+  await expect.poll(() => rowFor(sheet, 'seed_t13'), { timeout: 10000 }).toBeUndefined();
+  // The row is cleared, not left half-filled: no dated row remains besides the carry-over.
+  expect(sheet.tab(YEAR).slice(1).filter((r) => r[0])).toEqual([]);
+});
+
+test('a partner row appears in the person account and in Review', async ({ page, context }) => {
+  const sheet = await installSheet(context);
+  sheet.type(YEAR, [`${MON} 5, ${YEAR}`, '$0.00', '$60.00', '35', 'Pet Store', 'Pets']);
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('Partner');
+  await page.getByTestId('new-account-kind').selectOption('person');
+  await page.getByTestId('new-account-save').click();
+  await page.goto('./#/settings');
+  await page.getByTestId('sheet-person').selectOption({ label: 'Partner' });
+  await page.getByTestId('sheet-url').fill(SCRIPT_URL);
+  await page.getByTestId('sheet-secret').fill('test-secret');
+  await page.getByTestId('sheet-connect').click();
+  await expect(page.getByTestId('sheet-status')).toContainText('idle');
+
+  // The typed row got an ID, and the partner's share of it is in the person account.
+  expect(sheet.tab(YEAR)[1]![ID_COL]).toMatch(/^sh_/);
+  await page.getByTestId('nav-review').click();
+  const row = page.locator('tr', { hasText: 'Pet Store' });
+  await expect(row).toContainText('Partner');
+  await expect(row).toContainText(`${YEAR}-${MONTH}-05`);
+  await expect(row).toContainText('-$39.00');
+});
+
+test("a sheet-side edit shows Changed in the sheet, and Keep Magpie's writes Magpie's back", async ({ page, context }) => {
+  const sheet = await connected(page, context);
+  await shareGrocer(page, '40');
+  await expect.poll(() => rowFor(sheet, 'seed_t13')?.[3], { timeout: 10000 }).toBe('40');
+
+  sheet.tab(YEAR).find((r) => r[ID_COL] === 'mg_seed_t13')![3] = '25';
+  await page.goto('./#/settings');
+  await page.getByTestId('sheet-refresh').click();
+  await page.getByTestId('nav-review').click();
+  const flag = page.getByTestId('flag-changedInSheet-mg_seed_t13');
+  await expect(flag).toContainText('Changed in the sheet');
+  await expect(flag).toContainText('25%');
+  await expect(flag).toContainText('40%');
+  await page.getByTestId('flag-keep-mg_seed_t13').click();
+  await expect.poll(() => rowFor(sheet, 'seed_t13')?.[3], { timeout: 10000 }).toBe('40');
+  await expect(flag).toHaveCount(0);
+});
+
+test('a wrong secret is refused at connect, and a rotated one shows in the nav', async ({ page, context }) => {
+  const sheet = await connected(page, context);
+  await page.getByTestId('sheet-disconnect').click();
+  await page.getByTestId('sheet-secret').fill('not-the-secret');
+  await page.getByTestId('sheet-url').fill(SCRIPT_URL);
+  await page.getByTestId('sheet-connect').click();
+  await expect(page.getByTestId('sheet-error')).toContainText('refused the secret');
+  await expect(page.getByTestId('sheet-status')).toHaveCount(0);
+
+  await page.getByTestId('sheet-secret').fill('test-secret');
+  await page.getByTestId('sheet-connect').click();
+  await expect(page.getByTestId('sheet-status')).toContainText('idle');
+  sheet.state.expected = 'rotated';
+  await page.getByTestId('sheet-refresh').click();
+  await expect(page.getByTestId('nav-sheet')).toContainText('Sheet error');
+  await expect(page.getByTestId('nav-sheet')).toHaveAttribute('title', /refused the secret/);
+});

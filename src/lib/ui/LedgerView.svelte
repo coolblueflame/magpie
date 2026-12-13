@@ -204,7 +204,7 @@
           {#if editing === row.id}
             {@const e = draftFor(row)}
             <tr class="editrow"><td colspan="8">
-              <TransactionEditor draft={e.draft} payeeName={e.payee} note={e.note} shared={e.shared}
+              <TransactionEditor draft={e.draft} txId={row.txId} payeeName={e.payee} note={e.note} shared={e.shared}
                 onSave={(d, p, s) => save(row, d, p, s)} onCancel={() => (editing = null)} onDelete={() => void remove(row)} />
             </td></tr>
           {/if}

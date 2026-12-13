@@ -846,6 +846,18 @@ describe('AppStore: shared sheet link', () => {
     expect(s.state.transactions.find((t) => t.id === ptx.id)).toBeDefined();
   });
 
+  test('unshareTransaction folds the split back into one line on its category, in one undo entry', async () => {
+    const { s, tx, draft, partner } = await sheetStore();
+    await s.updateTransaction(tx.id, { ...draftFromTransaction(s.transactionsSnap.find((t) => t.id === tx.id)!), target: { type: 'category', categoryId: 'cat_x' } }, undefined, { accountId: partner.id, percent: 35 });
+    void draft;
+    undoStack.clear();
+    await s.unshareTransaction(tx.id);
+    const t = s.state.transactions.find((x) => x.id === tx.id)!;
+    expect(t.shared).toBeUndefined();
+    expect($snap(t.lines)).toEqual([{ amount: -2899, memo: '', categoryId: 'cat_x' }]);
+    expect(undoStack.entries).toHaveLength(1);
+  });
+
   test('canEditShare is false for a both-paid sheet row and true otherwise', async () => {
     const { s, tx, partner } = await sheetStore();
     expect(s.canEditShare(tx.id)).toBe(true);
@@ -884,6 +896,8 @@ describe('AppStore: shared sheet link', () => {
     expect(s.sheetConnected).toBe(false);
   });
 });
+
+const $snap = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 // Type-only use so the import is not flagged unused when a test above changes.
 export type _SheetRowLink = SheetRowLink;

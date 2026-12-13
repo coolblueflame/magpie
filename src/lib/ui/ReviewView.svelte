@@ -63,6 +63,23 @@
     await app.dismissClaim(id);
     undoToast('Dismissed claim');
   }
+  // Shared sheet decisions (design D§4.6): recomputed by every sheet cycle, settled here.
+  const flags = $derived(app.sheetFlags);
+  const txOf = (id: string) => app.state.transactions.find((t) => t.id === id);
+  const sheetLine = (r: { date: string; mine: number; theirs: number; percent: number; where: string; what: string }) =>
+    `${r.date} · ${formatMoney(r.mine + r.theirs)} · ${r.percent}% · ${r.where}${r.what ? ` · ${r.what}` : ''}`;
+  const magpieLine = (txId: string) => {
+    const t = txOf(txId);
+    return t ? `${t.date} · ${formatMoney(t.shared?.total ?? -t.amount)} · ${t.shared?.percent ?? 0}% · ${payeeName(t.payeeId) || t.memo}` : '';
+  };
+  const plainLine = (txId: string) => {
+    const t = txOf(txId);
+    return t ? `${t.date} · ${formatMoney(t.amount)} · ${payeeName(t.payeeId) || t.memo}` : '';
+  };
+  async function settle(run: () => Promise<void>, done: string) {
+    error = '';
+    try { await run(); undoToast(done); } catch (e) { error = (e as Error).message; }
+  }
   let error = $state('');
   let armed = $state(false);
   let armTimer: ReturnType<typeof setTimeout> | undefined;
@@ -96,6 +113,45 @@
     {/if}
   </header>
   {#if error}<p class="error" data-testid="rv-error">{error}</p>{/if}
+  {#if flags.length}
+    <h3>Shared sheet <span class="dim" data-testid="flag-count">{flags.length} to settle</span></h3>
+    <ul class="flags">
+      {#each flags as f (f.kind === 'noTab' ? `noTab-${f.year}` : `${f.kind}-${f.rowId}`)}
+        {#if f.kind === 'changedInSheet'}
+          <li data-testid={`flag-changedInSheet-${f.rowId}`}>
+            <b>Changed in the sheet</b>
+            <span class="versions"><span>Sheet: {sheetLine(f.sheet)}</span><span>Magpie: {magpieLine(f.transactionId)}</span></span>
+            <button data-testid={`flag-keep-${f.rowId}`} class="primary" onclick={() => void settle(() => app.keepMagpieVersion(f.rowId), "Kept Magpie's version")}>Keep Magpie's</button>
+            <button data-testid={`flag-use-sheet-${f.rowId}`} onclick={() => void settle(() => app.useSheetPercent(f.rowId), "Used the sheet's percent")}>Use the sheet's percent</button>
+          </li>
+        {:else if f.kind === 'vanished'}
+          <li data-testid={`flag-vanished-${f.rowId}`}>
+            <b>Missing from the sheet</b> <span>{magpieLine(f.transactionId)}</span>
+            <button data-testid={`flag-write-back-${f.rowId}`} class="primary" onclick={() => void settle(() => app.writeBackVanished(f.rowId), 'Writing it back')}>Write it back</button>
+            <button data-testid={`flag-unshare-${f.rowId}`} onclick={() => void settle(() => app.unshareTransaction(f.transactionId), 'Un-shared')}>Un-share</button>
+          </li>
+        {:else if f.kind === 'stillInSheet'}
+          <li data-testid={`flag-stillInSheet-${f.rowId}`}>
+            <b>Still in the sheet</b> <span>{sheetLine(f.sheet)}</span> <span class="dim">Remove it from the sheet by hand.</span>
+          </li>
+        {:else if f.kind === 'possibleDuplicate'}
+          <li data-testid={`flag-possibleDuplicate-${f.rowId}`}>
+            <b>Possible duplicate in the sheet</b> <span>{magpieLine(f.transactionId)}</span>
+            <span class="dim">Magpie already wrote this purchase. Delete the extra row in the sheet.</span>
+            <button data-testid={`flag-dismiss-${f.rowId}`} onclick={() => void settle(() => app.dismissClaim(f.claimId), 'Dismissed')}>Dismiss</button>
+          </li>
+        {:else if f.kind === 'partnerRowDeleted'}
+          <li data-testid={`flag-partnerRowDeleted-${f.rowId}`}>
+            <b>Removed from the sheet</b> <span>{plainLine(f.transactionId)}</span>
+            <button data-testid={`flag-delete-${f.rowId}`} class="primary" onclick={() => void settle(() => app.resolvePartnerDeleted(f.rowId, true), 'Deleted')}>Delete here</button>
+            <button data-testid={`flag-keep-partner-${f.rowId}`} onclick={() => void settle(() => app.resolvePartnerDeleted(f.rowId, false), 'Kept')}>Keep</button>
+          </li>
+        {:else if f.kind === 'noTab'}
+          <li data-testid={`flag-notab-${f.year}`}>No {f.year} tab in the sheet yet. Add it, and Magpie will write the waiting rows.</li>
+        {/if}
+      {/each}
+    </ul>
+  {/if}
   {#if openClaims.length}
     <h3>Shared claims <span class="dim" data-testid="claim-count">{openClaims.length} waiting for a bank row</span></h3>
     <table class="claims">
@@ -171,5 +227,8 @@
   .same:hover { color: var(--blue); border-color: var(--blue); }
   h3 { color: var(--blue); margin: 4px 0 8px; display: flex; gap: 10px; align-items: baseline; font-size: 1rem; }
   .claims { margin-bottom: 20px; }
+  .flags { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
+  .flags li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+  .flags .versions { display: grid; gap: 2px; font-family: var(--font-mono); font-size: 0.9rem; }
   select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; max-width: 320px; }
 </style>
