@@ -7,8 +7,14 @@ secret can read and change the sheet, so keep both private.
 
 ## Attach the script
 
-- [ ] In Magpie, open **Settings → Shared sheet** and click **Make a secret**. Leave the page
-  open; you paste this value into the script in a later step.
+- [ ] In Magpie, make sure your partner has a person account (Accounts → add one of kind
+  **person** if not).
+- [ ] In Magpie, open **Settings → Shared sheet**. Pick your partner's account under
+  **Partner's account**, and under **Your Paid column** pick the one with your name in the
+  sheet's header (**The first** when your Paid column comes before your partner's).
+- [ ] Click **Make a secret**. Save the value in your password manager: every device connects
+  with it, and Magpie shows it only until the first device connects. Leave the page open; you
+  paste the value into the script in a later step.
 - [ ] Open the shared sheet in Google Sheets and choose **Extensions → Apps Script**. A
   script editor opens in a new tab.
 - [ ] In the editor, select all of the starter code in `Code.gs`, delete it, and paste the
@@ -29,12 +35,17 @@ secret can read and change the sheet, so keep both private.
 
 ## Connect each device
 
-- [ ] On each device, in Magpie **Settings → Shared sheet**, paste the web address and the
-  secret, then click **Connect**. A brand-new deployment can answer "permission" errors for a
+- [ ] On each device, in Magpie **Settings → Shared sheet**, pick the same partner's account and
+  Paid column, paste the web address and the secret from your password manager, then click
+  **Connect**. A brand-new deployment can answer "permission" errors for a
   few minutes; wait and click **Connect** again.
 
 The first connection adds a hidden **Magpie ID** column to the year tab and fills it in.
 Leave that column alone; it is how Magpie finds its rows after you or your partner move them.
+
+A row typed into the sheet that Magpie can't read (no date, a date like "Sept 29" without the
+year, an amount or percent it doesn't recognise) shows in **Review** as "Needs fixing in the
+sheet" with its row number. Fix it in the sheet; the entry clears on the next sync.
 
 ## When Magpie says the script is out of date
 
