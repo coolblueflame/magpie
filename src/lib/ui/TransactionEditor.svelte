@@ -257,7 +257,7 @@
   label { display: grid; gap: 3px; color: var(--dim); min-width: 0; }
   .grid input { width: 100%; min-width: 0; }
   label.wide { grid-column: 1 / 3; }
-  .account { grid-column: 1 / -1; display: flex; gap: 14px; align-items: end; flex-wrap: wrap; }
+  .account { grid-column: 1 / -1; display: flex; gap: 10px 20px; align-items: end; flex-wrap: wrap; }
   .account input.card { width: 80px; font-family: var(--font-mono); }
   .account input.money { width: 110px; }
   .hint { color: var(--dim); font-size: 0.85rem; }
@@ -269,7 +269,11 @@
   label.check { display: flex; align-items: center; gap: 6px; }
   .money { text-align: right; font-family: var(--font-mono); }
   .target { display: flex; gap: 14px; }
-  .shared { display: flex; gap: 14px; align-items: end; }
+  /* Labels keep their size and the explanation wraps below them, so a narrow window never squeezes an input over its neighbour. */
+  .shared { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: end; }
+  .shared label, .account label { flex: none; }
+  .shared input.money { width: 90px; }
+  .shared .dim, .account .hint { flex: 1 1 260px; min-width: 0; }
   .shared select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
   .shared .dim { color: var(--dim); font-size: 0.85rem; }
   .lines { border-collapse: collapse; }
