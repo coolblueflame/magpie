@@ -201,6 +201,8 @@
   .primary { border-color: var(--blue); color: var(--blue); }
   .error { color: var(--red); }
   .repay { margin: 6px 0 10px; }
+  /* Room between the lump-sum box and the chart's frame below it. */
+  .projection { margin-bottom: 14px; }
   .projection label { display: flex; gap: 8px; align-items: center; color: var(--dim); }
   .projection input { width: 120px; text-align: right; font-family: var(--font-mono); }
 </style>
