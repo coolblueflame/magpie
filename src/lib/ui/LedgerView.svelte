@@ -166,6 +166,8 @@
       <div class="setbal" data-testid="crypto-form">
         <label>Coin (CoinGecko id) <input data-testid="crypto-coin" list="coin-list" bind:value={cCoin} /></label>
         <datalist id="coin-list">{#each KNOWN_COINS as c (c.id)}<option value={c.id}>{c.name} ({c.symbol})</option>{/each}</datalist>
+        <!-- A coin page's address can differ from its id (bitcoin-sv vs bitcoin-cash-sv), so the hint names the field to copy. -->
+        <span class="dim small"><a data-testid="crypto-find-id" href="https://www.coingecko.com/" target="_blank" rel="noopener noreferrer">Find a coin's id</a>: search the coin on CoinGecko and copy its API ID, not the page address.</span>
         <label>Amount held <input data-testid="crypto-units" class="money" bind:value={cUnits} onkeydown={(e) => { if (e.key === 'Enter') void saveCrypto(); if (e.key === 'Escape') editingCrypto = false; }} /></label>
         <label>Price rows: payee <input data-testid="crypto-payee" list="payee-list-crypto" bind:value={cPayee} /></label>
         <datalist id="payee-list-crypto">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>

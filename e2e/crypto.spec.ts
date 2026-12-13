@@ -24,6 +24,10 @@ test('a coin holding priced from CoinGecko: one day row, replaced on the next up
   await expect(page.getByTestId('update-prices')).toHaveCount(0);
   await page.getByTestId('acct-acc_inv').click();
   await page.getByTestId('crypto-edit').click();
+  const finder = page.getByTestId('crypto-find-id');
+  await expect(finder).toHaveAttribute('href', 'https://www.coingecko.com/');
+  await expect(finder).toHaveAttribute('target', '_blank');
+  await expect(page.getByTestId('crypto-form')).toContainText('API ID');
   await page.getByTestId('crypto-coin').fill('bitcoin');
   await page.getByTestId('crypto-units').fill('-1');
   await page.getByTestId('crypto-save').click();
