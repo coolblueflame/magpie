@@ -259,7 +259,9 @@ and interest.
 - **The file's balance** for a loan is what is owed; the import compares it as `−|LEDGERBAL|`
   whatever sign the lender uses, and on a mismatch offers an unticked adjustment dated the
   file's balance date, written in the same undo entry. Loans take Set balance like other
-  tracking accounts.
+  tracking accounts. A loan's adjustments use a plain "Balance adjustment" payee with no
+  category and never replace the remembered investment payee; Set balance takes what is owed
+  in either sign.
 - **No statements** (a family loan): `generateInterest` is on and the app posts one interest
   row per elapsed month, `−roundHalfAway(owed × rate / 1200)` on the balance owed at the start
   of that day, dated `interestDay` of the month, id `int_<accountId>_<YYYY-MM>` so two devices

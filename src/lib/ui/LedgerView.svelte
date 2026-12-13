@@ -23,10 +23,10 @@
   let sbTarget = $state<LineTarget>({ type: 'none' });
   let sbError = $state('');
   function startSetBalance() {
-    const adj = app.state.settings.adjustment;
+    const adj = app.adjustmentMemory(id);
     sbAmount = formatCents(balance?.working ?? 0);
-    sbPayee = adj?.payeeName ?? 'Balance adjustment';
-    sbTarget = adj?.categoryId ? { type: 'category', categoryId: adj.categoryId } : { type: 'none' };
+    sbPayee = adj.payeeName;
+    sbTarget = adj.categoryId ? { type: 'category', categoryId: adj.categoryId } : { type: 'none' };
     sbError = '';
     settingBalance = true;
   }

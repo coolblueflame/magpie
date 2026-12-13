@@ -115,4 +115,24 @@ test('set balance on a tracking account writes the difference with a remembered 
   await page.getByTestId('set-balance').click();
   await expect(page.getByTestId('sb-payee')).toHaveValue('The Ether');
   await expect(page.getByTestId('sb-category')).toHaveValue('cat:cat_save');
+
+  // A loan starts from a plain adjustment, takes what is owed as the statement shows it, and
+  // leaves the investment memory alone.
+  await page.getByTestId('sb-cancel').click();
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('House');
+  await page.getByTestId('new-account-kind').selectOption('loan');
+  await page.getByTestId('new-account-onbudget').uncheck();
+  await page.getByTestId('new-account-save').click();
+  await page.locator('tr', { hasText: 'House' }).click();
+  await page.getByTestId('set-balance').click();
+  await expect(page.getByTestId('sb-payee')).toHaveValue('Balance adjustment');
+  await expect(page.getByTestId('sb-category')).toHaveValue('');
+  await page.getByTestId('sb-amount').fill('2500');
+  await page.getByTestId('sb-save').click();
+  await expect(page.getByTestId('ledger-working')).toHaveText('-$2,500.00');
+  await page.goto('./#/account/acc_inv');
+  await page.getByTestId('set-balance').click();
+  await expect(page.getByTestId('sb-payee')).toHaveValue('The Ether');
 });

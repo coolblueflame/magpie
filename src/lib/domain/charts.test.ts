@@ -52,5 +52,11 @@ describe('chart series on the seed', () => {
     expect(r.projected.map((p) => [p.month, p.value])).toEqual([
       ['2026-10', 70000], ['2026-11', 50000], ['2026-12', 30000], ['2027-01', 10000], ['2027-02', 0],
     ]);
+    // Given today, payments still due this month (Sep 18) count, as in the Loans screen's text;
+    // the first point is still next month's.
+    const fromToday = loanSeries(loan, rows, '2026-09', 0, '2026-09-10');
+    expect(fromToday.projected.map((p) => [p.month, p.value])).toEqual([
+      ['2026-10', 60000], ['2026-11', 40000], ['2026-12', 20000], ['2027-01', 0],
+    ]);
   });
 });

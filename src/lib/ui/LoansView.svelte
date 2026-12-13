@@ -13,7 +13,7 @@
   import LineChart from './charts/LineChart.svelte';
   const seriesOf = (a: Account) => {
     const cents = parseCents(lump[a.id] ?? '') ?? 0;
-    const s = loanSeries($state.snapshot(a), app.transactionsSnap, app.currentMonth, cents > 0 ? cents : 0);
+    const s = loanSeries($state.snapshot(a), app.transactionsSnap, app.currentMonth, cents > 0 ? cents : 0, todayKey());
     return [
       { name: 'Owed', points: s.history, slot: 1 as const },
       ...(s.projected.length ? [{ name: 'At the standard payment', points: s.projected, slot: 1 as const, dashed: true }] : []),

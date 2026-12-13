@@ -52,7 +52,7 @@ export interface CryptoHolding {
 export interface LoanTerms {
   /** Nominal annual rate in percent, e.g. 4.79. */
   annualRatePct: number;
-  /** What is normally paid each month, in cents. */
+  /** What is normally paid each payment (each month, or each two weeks on that schedule), in cents. */
   standardPayment: Cents;
   /** Post a monthly interest row (a loan with no statements to import). */
   generateInterest: boolean;
