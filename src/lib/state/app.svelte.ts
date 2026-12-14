@@ -672,13 +672,22 @@ export class AppStore {
   /**
    * The stored fields for a draft, with the payee resolved from typed text when
    * given. A `shared` choice re-derives the lines from the draft's category by
-   * the §4.4 rule (the whole amount is what the user paid); `null` clears it.
+   * the §4.4 rule (the whole amount is what the user paid); `null` clears it. With no choice
+   * (undefined) a shared row keeps its share, and its lines are re-derived from it when they no
+   * longer send the partner's part to the partner's account.
    */
   private resolveDraft(draft: TxDraft, payeeName: string | undefined, shared?: { accountId: string; percent: number } | null, existing?: Transaction, claim?: ShareClaim) {
     const payee = payeeName === undefined ? { id: draft.payeeId, edits: [] as Edit[] } : this.ensurePayee(payeeName);
     const accountsById = this.accountsById();
     let fields: ReturnType<typeof fieldsFromDraft> & { shared?: Transaction['shared'] } =
       fieldsFromDraft({ ...draft, ...(payee.id ? { payeeId: payee.id } : { payeeId: undefined }) }, accountsById);
+    // A share is the row's lines, not a label beside them: lines typed over a shared row (one
+    // category picked, the split undone) would otherwise keep "shared" with no transfer to the
+    // partner, and the partner's account would never see their part.
+    const kept = existing?.shared;
+    if (shared === undefined && kept && !fields.lines.some((l) => l.transferAccountId === kept.accountId)) {
+      shared = { accountId: kept.accountId, percent: kept.percent };
+    }
     if (shared) {
       const categoryId = fields.lines.find((l) => !l.transferAccountId)?.categoryId;
       // A split that came from a sheet claim remembers the total both people paid; a share

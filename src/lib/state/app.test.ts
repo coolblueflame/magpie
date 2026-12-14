@@ -1048,6 +1048,28 @@ describe('AppStore: shared sheet link', () => {
     expect(linkOf(s, `mg_${tx.id}`)).toBeUndefined();
   });
 
+  test('a receipt merged into a shared row with that same share and a category keeps the row split with the partner', async () => {
+    const { s, tx, draft, card, partner } = await sheetStore(false);
+    await share(s, tx.id, draft, partner.id);
+    await s.mergeReceipt(tx.id, { ...emptyDraft(card.id, '2026-12-03'), target: { type: 'category', categoryId: 'cat_groc' }, outflow: 2899 }, '', null,
+      { shared: { accountId: partner.id, percent: 35 } });
+    const row = s.state.transactions.find((t) => t.id === tx.id)!;
+    expect(row.shared).toMatchObject({ accountId: partner.id, percent: 35 });
+    expect(row.lines).toEqual([
+      expect.objectContaining({ categoryId: 'cat_groc', amount: -1884 }),
+      expect.objectContaining({ transferAccountId: partner.id, amount: -1015 }),
+    ]);
+  });
+
+  test('a shared row edited down to one line, its share unchanged, is split with the partner again', async () => {
+    const { s, tx, draft, card, partner } = await sheetStore(false);
+    await share(s, tx.id, draft, partner.id);
+    await s.updateTransaction(tx.id, { ...emptyDraft(card.id, '2026-12-03'), target: { type: 'category', categoryId: 'cat_fun' }, outflow: 2899 });
+    const row = s.state.transactions.find((t) => t.id === tx.id)!;
+    expect(row.shared).toMatchObject({ percent: 35 });
+    expect(row.lines.map((l) => l.categoryId ?? l.transferAccountId)).toEqual(['cat_fun', partner.id]);
+  });
+
   test('a receipt merged without a share keeps the share the row already has', async () => {
     const { s, tx, draft, card, partner } = await sheetStore(false);
     await share(s, tx.id, draft, partner.id);
