@@ -139,3 +139,35 @@ test('the category picker filters as you type, by category or group, and Enter p
   await picker.press('Enter');
   await expect(page.getByTestId('rv-seed_t14')).toHaveCount(0);
 });
+
+test('a review row opens the full editor, where it can be shared with a person and saved out of review', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('Roomie');
+  await page.getByTestId('new-account-kind').selectOption('person');
+  await page.getByTestId('new-account-save').click();
+  await expect(page.locator('tr', { hasText: 'Roomie' })).toContainText('person');
+
+  await page.getByTestId('nav-review').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+  await page.getByTestId('rv-edit-seed_t14').click();
+  await expect(page.getByTestId('editor')).toHaveCount(1);
+  // A click outside an untouched editor closes it.
+  await page.locator('h2').first().click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+
+  // The editor starts from the category Review shows: the pre-fill here.
+  await page.getByTestId('rv-edit-seed_t15').click();
+  await expectPicked(page.getByTestId('ed-target'), 'cat:cat_groc');
+  await page.getByTestId('ed-shared-person').selectOption({ label: 'Roomie' });
+  await page.getByTestId('ed-shared-percent').fill('35');
+  await page.getByTestId('ed-save').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+  await expect(page.getByTestId('rv-seed_t15')).toHaveCount(0);
+  await expect(page.getByTestId('rv-seed_t14')).toHaveCount(1);
+
+  await page.goto('./#/account/acc_card');
+  await expect(page.getByTestId('row-seed_t15')).toContainText('Groceries');
+  await expect(page.getByTestId('shared-seed_t15')).toHaveText('· shared 35%');
+});

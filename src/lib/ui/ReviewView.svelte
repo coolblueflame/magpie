@@ -8,6 +8,9 @@
   import type { LineTarget } from '../domain/transactions';
   import type { SheetFlag } from '../domain/sheetLink';
   import CategoryPicker from './CategoryPicker.svelte';
+  import TransactionEditor from './TransactionEditor.svelte';
+  import { draftFromTransaction, type TxDraft } from '../domain/transactions';
+  import type { Transaction } from '../domain/types';
   import { needsCategory } from '../domain/ledger';
 
   const accountsById = $derived(new Map(app.state.accounts.map((a) => [a.id, a])));
@@ -105,6 +108,25 @@
   let error = $state('');
   let armed = $state(false);
   let armTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // The full editor under a row, for what the quick fields cannot do (a share, a split, the date).
+  let editing = $state<string | null>(null);
+  /** The row as a draft, starting from the category Review shows for it (a pick or the payee's pre-fill). */
+  function editorDraft(t: Transaction): TxDraft {
+    const draft = draftFromTransaction($state.snapshot(t));
+    if (!draft.split && draft.target.type === 'none') draft.target = $state.snapshot(targetFor(t.id, t.payeeId));
+    return draft;
+  }
+  async function saveEdit(id: string, draft: TxDraft, payee: string, shared: { accountId: string; percent: number } | null | undefined) {
+    await app.updateTransaction(id, draft, payee, shared);
+    editing = null;
+    undoToast('Saved transaction');
+  }
+  async function deleteEdit(id: string) {
+    editing = null;
+    await app.deleteTransaction(id);
+    undoToast('Deleted transaction');
+  }
 
   async function confirm(id: string, payeeId?: string) {
     error = '';
@@ -265,8 +287,19 @@
                 {/if}
               </div>
             </td>
-            <td><button data-testid={`rv-confirm-${t.id}`} class="primary" onclick={() => void confirm(t.id, t.payeeId)}>Confirm</button></td>
+            <td class="actions">
+              <button data-testid={`rv-confirm-${t.id}`} class="primary" onclick={() => void confirm(t.id, t.payeeId)}>Confirm</button>
+              <button data-testid={`rv-edit-${t.id}`} title="Open the full editor: share, split, date" onclick={() => (editing = editing === t.id ? null : t.id)}>Edit…</button>
+            </td>
           </tr>
+          {#if editing === t.id}
+            <tr class="editrow"><td colspan="7">
+              <TransactionEditor draft={editorDraft(t)} txId={t.id} payeeName={payeeName(t.payeeId)}
+                shared={t.shared ? { accountId: t.shared.accountId, percent: t.shared.percent } : null}
+                onSave={(d, p, sh) => saveEdit(t.id, d, p, sh)} onCancel={() => (editing = null)} onDelete={() => void deleteEdit(t.id)}
+                onOutside={(el) => { if (!el.closest(`[data-testid="rv-edit-${t.id}"]`)) editing = null; }} />
+            </td></tr>
+          {/if}
         {/each}
       </tbody>
     </table>
@@ -289,6 +322,9 @@
   th { text-align: left; color: var(--dim); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); }
   th.money { text-align: right; }
   td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  td.actions { white-space: nowrap; }
+  td.actions button + button { margin-left: 6px; }
+  tr.editrow td { padding: 8px; }
   td.money { text-align: right; }
   td.date { font-family: var(--font-mono); font-size: 0.9rem; white-space: nowrap; }
   tr.prefilled td { background: rgba(79, 209, 197, 0.05); }
