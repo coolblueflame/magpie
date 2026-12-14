@@ -157,6 +157,10 @@ spec-by-example for import behaviour; the TypeScript is what runs.
   step down before a chunk ends.
 - Stage files by name, never `git add -A`. The repo is public; `private/` never enters
   history.
+- Version (`package.json`, shown in Settings): 0.9.0 until the owner finishes the current
+  round of categorising and budgeting and says so, then 1.0.0. From 1.0.0, bump it in the
+  commit that ships the change: patch for a bug fix, minor for a feature, major only when the
+  owner calls a change big enough. Bump with `npm version <patch|minor|major> --no-git-tag-version`.
 
 ## Build discipline
 

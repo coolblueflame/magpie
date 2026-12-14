@@ -70,17 +70,18 @@ This file records where the project stands and what is left, so work can resume 
 
 ## To do
 
-1. **Owner feedback from budgeting for real.** It was expected after the week of 2026-09-07, and nothing has shipped since. Ask for it before starting anything below.
-2. **Payee cleanup tooling** for what a first import leaves behind. Already built: rename, merge and aliases in `#/payees`, plus Review offering the closest existing payee for an unknown statement descriptor (`8435cb9`).
-3. **Investment statement import** from the broker's spreadsheet export (xlsx). The broker's CSV export is the easier route.
-4. **Charts:**
+1. **Version 1.0.0** once the owner says the current round of categorising and budgeting is done (now 0.9.0; the versioning rule is in `CLAUDE.md`).
+2. **Owner feedback from budgeting for real.** It was expected after the week of 2026-09-07, and nothing has shipped since. Ask for it before starting anything below.
+3. **Payee cleanup tooling** for what a first import leaves behind. Already built: rename, merge and aliases in `#/payees`, plus Review offering the closest existing payee for an unknown statement descriptor (`8435cb9`).
+4. **Investment statement import** from the broker's spreadsheet export (xlsx). The broker's CSV export is the easier route.
+5. **Charts:**
    - Texture fill, so series read without colour (colour-vision deficiency, print).
    - Several categories at once. Small multiples would be the form.
    - Assigned vs spent over time (spec §10). The budget header already shows both for one month.
-5. **Mobile helper view:** a read-mostly companion, now that sync exists (spec §10).
-6. **Work expenses** (owner's idea, 2026-12-13; start it when the owner next has expenses to submit): mark a row as a work expense, build a month's expense sheet for the employer's accounting department with the receipt photos attached, and track what the employer owes until reimbursements clear it. Open questions: the accounting department's sheet format; how the owed amount is held (an on-budget account for the employer, like a person account, is the obvious fit); and where the photos come from, since the receipt reader never stores them (re-read from the folder when the sheet is built, or keep only work receipts).
+6. **Mobile helper view:** a read-mostly companion, now that sync exists (spec §10).
+7. **Work expenses** (owner's idea, 2026-12-13; start it when the owner next has expenses to submit): mark a row as a work expense, build a month's expense sheet for the employer's accounting department with the receipt photos attached, and track what the employer owes until reimbursements clear it. Open questions: the accounting department's sheet format; how the owed amount is held (an on-budget account for the employer, like a person account, is the obvious fit); and where the photos come from, since the receipt reader never stores them (re-read from the folder when the sheet is built, or keep only work receipts).
 
-Items 2 to 6 are in the order the last notes left them, not ranked. Spec §10 also lists the loan chart, payee suggestions for new descriptors and the live sheet link, and all three are built (phase 6b, `8435cb9`, and the sheet link above). A light theme is not planned, since the app is dark only. Spec §11 lists what is out of scope.
+Items 3 to 7 are in the order the last notes left them, not ranked. Spec §10 also lists the loan chart, payee suggestions for new descriptors and the live sheet link, and all three are built (phase 6b, `8435cb9`, and the sheet link above). A light theme is not planned, since the app is dark only. Spec §11 lists what is out of scope.
 
 ## Every change
 
