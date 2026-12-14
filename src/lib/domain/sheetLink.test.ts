@@ -57,6 +57,11 @@ describe('cellsFor and cellsHash', () => {
       [0, { date: '2026-12-03' }], [1, 0], [2, 28.99], [3, 65], [4, 'Grocer'], [5, 'Groceries'],
     ]);
   });
+  test('a memo goes after the category, or alone when there is no category', () => {
+    expect(cellsFor(tx({ memo: ' chips for movie night ' }), 35, 'Grocer', 'Groceries', cols, true)[5]).toEqual([5, 'Groceries - chips for movie night']);
+    expect(cellsFor(tx({ memo: 'chips' }), 35, 'Grocer', '', cols, true)[5]).toEqual([5, 'chips']);
+    expect(cellsFor(tx({ memo: '  ' }), 35, 'Grocer', 'Groceries', cols, true)[5]).toEqual([5, 'Groceries']);
+  });
   test('a refund writes a negative Paid', () => {
     expect(cellsFor(tx({ amount: 1500 }), 35, 'Grocer', 'Groceries', cols, true)[1]).toEqual([1, -15]);
   });
@@ -132,6 +137,17 @@ describe('planSheetLink: rows Magpie owns', () => {
     const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink()] }));
     expect(p.changes).toEqual([]);
     expect(wrote(p)).toEqual({ table: 'sheetRows', id: 'mg_t1', patch: { pushed: D, wrote: D } });
+  });
+  test('a row written before memos went to the sheet is rewritten once with its memo; one with no memo is left alone', () => {
+    const withMemo = sharedTx({ memo: 'chips' });
+    const p = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [withMemo], links: [magpieLink({ pushed: D, wrote: D })] }));
+    expect(opsFor(p)).toEqual([
+      { op: 'upsert', id: 'mg_t1', cells: cellsFor(withMemo, 35, 'Grocer', 'Groceries', cols, true), expect: expect.any(Array) },
+      { op: 'sort', dateCol: 0 },
+    ]);
+    expect(p.flags).toEqual([]);
+    const none = planSheetLink(input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink({ pushed: D, wrote: D })] }));
+    expect(none).toEqual({ changes: [], edits: [], flags: [], upserted: {} });
   });
   test('an edit in Magpie re-upserts; an unchanged transaction does not', () => {
     const same = input({ tabs: [tab('2026', [desiredRow()])], transactions: [sharedTx()], links: [magpieLink({ pushed: D, wrote: D })] });

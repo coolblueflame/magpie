@@ -150,9 +150,17 @@ export function readTab(tab: TabState, mineFirst: boolean): { rows: LinkedSheetR
   return { rows, cols, duplicateIds, problems, free };
 }
 
+/**
+ * The sheet's "what" for a row Magpie writes: the category, then the row's memo after a spaced
+ * hyphen ("Groceries - chips for movie night"); either alone when the other is blank.
+ */
+export function describe(categoryName: string, memo: string): string {
+  return [categoryName.trim(), memo.trim()].filter(Boolean).join(' - ');
+}
+
 /** The content Magpie writes for a transaction it owns: the user paid the bank amount, the partner nothing. */
 export function contentFor(tx: Transaction, percent: number, payeeName: string, categoryName: string): RowContent {
-  return { date: tx.date, mine: -tx.amount, theirs: 0, percent, where: payeeName.trim(), what: categoryName.trim() };
+  return { date: tx.date, mine: -tx.amount, theirs: 0, percent, where: payeeName.trim(), what: describe(categoryName, tx.memo) };
 }
 
 /**
@@ -175,7 +183,7 @@ export function writesAsHers(tx: Transaction | undefined, personAccountId: strin
 
 /** The content of her row: she paid the receipt total, the user nothing, at her percent. */
 export function hersContentFor(tx: Transaction, payeeName: string, categoryName: string): RowContent {
-  return { date: tx.date, mine: 0, theirs: tx.receipt!.total, percent: tx.receipt!.percent, where: payeeName.trim(), what: categoryName.trim() };
+  return { date: tx.date, mine: 0, theirs: tx.receipt!.total, percent: tx.receipt!.percent, where: payeeName.trim(), what: describe(categoryName, tx.memo) };
 }
 
 function cellsOf(c: RowContent, cols: SheetColumns, mineFirst: boolean): [number, CellValue][] {

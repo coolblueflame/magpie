@@ -191,7 +191,10 @@ state are idempotent upserts by ID.
 Date (the transaction's date), the user's Paid column (the bank amount with spending
 positive; a refund is negative, which the sheet already holds in several hand-typed rows),
 the partner's Paid column ($0), the partner's percent, Where (payee name), What (category
-name). Nothing else; formula columns are the sheet's.
+name, then the row's memo after a spaced hyphen when it has one: "Groceries - chips";
+the memo alone when there is no category). Nothing else; formula columns are the sheet's.
+Rows written before the memo was added are rewritten once on the next sync when their
+transaction has a memo (decided with the owner, 2026-12-14).
 
 Where and What are free text: the 2026 export has no data validation, and its only
 cross-row formulas are two whole-column `SUM` totals, which ignore row order. Per-row
