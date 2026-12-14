@@ -159,7 +159,8 @@ test('quick add keeps account, date and share between receipts, and prefills a k
   await page.getByTestId('ed-outflow').press('Enter');
   await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(2);
   await expect(page.getByTestId('qa-added')).toContainText('Arcade');
-  await expect(page.getByTestId('qa-added').locator('li').first()).toContainText('Split (2)');
+  await expect(page.getByTestId('qa-added').locator('li').first()).toContainText('Utilities');
+  await expect(page.getByTestId('qa-added').locator('li').first()).not.toContainText('Split');
 
   // Both landed on the card, shared at the kept 50%.
   await page.goto('./#/account/acc_card');

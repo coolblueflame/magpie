@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { accountBalances, ledgerRows, lineEffect, needsCategory, validateTransaction, limitToShow } from './ledger';
+import { accountBalances, kindOf, ledgerRows, lineEffect, needsCategory, validateTransaction, limitToShow } from './ledger';
 import { seedData } from './seed';
 import type { Account, Transaction } from './types';
 
@@ -139,5 +139,25 @@ describe('limitToShow', () => {
     expect(limitToShow(100, 100, 100)).toBe(200);
     expect(limitToShow(250, 100, 100)).toBe(300);
     expect(limitToShow(299, 100, 100)).toBe(300);
+  });
+});
+
+describe('kindOf', () => {
+  const groc = { categoryId: 'cat_groc', amount: -650, memo: '' };
+  const toPartner = { transferAccountId: 'acc_p', amount: -350, memo: '' };
+  test('a split shows as one', () => {
+    expect(kindOf([groc, { categoryId: 'cat_fun', amount: -350, memo: '' }])).toEqual({ type: 'split', lines: 2 });
+  });
+  test('a row shared with a person shows as the category it books the user\'s part to', () => {
+    expect(kindOf([groc, toPartner], { accountId: 'acc_p' })).toEqual({ type: 'category', categoryId: 'cat_groc' });
+  });
+  test('a share whose lines hold more than the user\'s part and the partner\'s still shows as a split', () => {
+    expect(kindOf([groc, { categoryId: 'cat_fun', amount: -100, memo: '' }, toPartner], { accountId: 'acc_p' })).toEqual({ type: 'split', lines: 3 });
+  });
+  test('a share the partner paid all of shows as the transfer it is', () => {
+    expect(kindOf([toPartner], { accountId: 'acc_p' })).toEqual({ type: 'transfer', accountId: 'acc_p' });
+  });
+  test('a transfer to some other account is not taken for the partner\'s part', () => {
+    expect(kindOf([groc, { ...toPartner, transferAccountId: 'acc_sav' }], { accountId: 'acc_p' })).toEqual({ type: 'split', lines: 2 });
   });
 });

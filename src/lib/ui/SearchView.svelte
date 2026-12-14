@@ -99,7 +99,7 @@
             <td class="dim">{t.date}</td>
             <td>{accountName(t.accountId)}</td>
             <td>{payeeName(t.payeeId)}</td>
-            <td>{kindLabel(kindOf(t.lines), accountName, categoryName)}{#if t.status === 'new'} <span class="badge">new</span>{/if}</td>
+            <td>{kindLabel(kindOf(t.lines, t.shared), accountName, categoryName)}{#if t.status === 'new'} <span class="badge">new</span>{/if}</td>
             <td class="dim memo">{t.memo || t.lines.map((l) => l.memo).filter(Boolean).join('; ')}</td>
             <td class={`money ${tone(t.amount)}`}>{formatMoney(t.amount)}</td>
           </tr>

@@ -100,7 +100,16 @@ export interface LedgerRow {
 }
 
 /** How the ledger classifies a transaction's lines: one category, one transfer, or a split. */
-export function kindOf(lines: Line[]): LedgerKind {
+/**
+ * What a row's lines amount to, for its one-cell label.
+ * @param shared The row's share, when split with a person: its transfer of their part is
+ *   bookkeeping, so a row whose only other line is the user's part shows as that line.
+ */
+export function kindOf(lines: Line[], shared?: { accountId: string }): LedgerKind {
+  if (shared && lines.length === 2) {
+    const mine = lines.filter((l) => l.transferAccountId !== shared.accountId);
+    if (mine.length === 1 && !mine[0]!.transferAccountId) return kindOf(mine);
+  }
   if (lines.length !== 1) return { type: 'split', lines: lines.length };
   const l = lines[0]!;
   if (l.transferAccountId) return { type: 'transfer', accountId: l.transferAccountId, ...(l.categoryId ? { categoryId: l.categoryId } : {}) };
@@ -131,7 +140,7 @@ export function ledgerRows(accountId: string, transactions: Transaction[]): Ledg
     if (tx.accountId === accountId) {
       rows.push({
         id: tx.id, txId: tx.id, far: false, ownerAccountId: tx.accountId, date: tx.date, memo: tx.memo,
-        amount: tx.amount, cleared: tx.cleared, status: tx.status, kind: kindOf(tx.lines), running: 0,
+        amount: tx.amount, cleared: tx.cleared, status: tx.status, kind: kindOf(tx.lines, tx.shared), running: 0,
         ...(tx.payeeId ? { payeeId: tx.payeeId } : {}),
       });
       continue;

@@ -213,7 +213,8 @@ test('the shared sheet: one claim applies to the matching card row, one partner-
   // By the name button: every row's menu also says "Card endings".
   await page.getByRole('button', { name: 'Card', exact: true }).click();
   const shared = page.locator('tr', { hasText: 'Grocer' }).filter({ hasText: '2026-09-03' });
-  await expect(shared).toContainText('Split (2)');
+  // A shared row reads as the user's own part: the partner's transfer is bookkeeping.
+  await expect(shared).not.toContainText('Split');
   await expect(shared).toContainText('shared 35%');
   await page.getByTestId('nav-accounts').click();
   await page.locator('tr', { hasText: 'Partner' }).first().click();
@@ -238,7 +239,8 @@ test('add a person account by hand and share a transaction from the editor', asy
   await page.getByTestId('ed-shared-person').selectOption({ label: 'Roomie' });
   await page.getByTestId('ed-shared-percent').fill('50');
   await page.getByTestId('ed-save').click();
-  await expect(page.getByTestId('row-seed_t13')).toContainText('Split (2)');
+  await expect(page.getByTestId('row-seed_t13')).toContainText('Groceries');
+  await expect(page.getByTestId('row-seed_t13')).not.toContainText('Split');
   await expect(page.getByTestId('shared-seed_t13')).toHaveText('· shared 50%');
   await page.goto('./#/');
   await page.getByTestId('rta').waitFor();

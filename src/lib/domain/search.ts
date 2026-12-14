@@ -27,7 +27,7 @@ export function searchTransactions(query: string, transactions: Transaction[], n
   const hits: Transaction[] = [];
   for (const t of transactions) {
     if (t.deleted) continue;
-    const parts = [t.date, accountName(t.accountId), t.payeeId ? pay.get(t.payeeId) ?? '' : '', t.memo, dollars(t.amount), kindLabel(kindOf(t.lines), accountName, categoryName)];
+    const parts = [t.date, accountName(t.accountId), t.payeeId ? pay.get(t.payeeId) ?? '' : '', t.memo, dollars(t.amount), kindLabel(kindOf(t.lines, t.shared), accountName, categoryName)];
     for (const l of t.lines) {
       parts.push(l.memo, dollars(l.amount));
       if (l.categoryId) parts.push(categoryName(l.categoryId));

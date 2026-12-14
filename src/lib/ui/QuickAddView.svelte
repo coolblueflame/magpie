@@ -6,6 +6,7 @@
   import { formatCents, formatMoney } from '../domain/money';
   import { todayKey } from '../domain/month';
   import { cardAccount, dateFromRows, receiptLabel } from '../domain/receipts';
+  import { kindOf } from '../domain/ledger';
   import { photoKey, photoQueue } from '../domain/receiptQueue';
   import { readPayee, receiptKeys, type PayeeHint } from '../domain/receiptPayee';
   import { payeeUsage } from '../domain/payees';
@@ -100,11 +101,11 @@
   }
 
   function categoryLabel(t: Transaction): string {
-    if (t.lines.length > 1) return `Split (${t.lines.length})`;
-    const line = t.lines[0];
-    if (line?.transferAccountId) return `Transfer: ${accountName(line.transferAccountId)}`;
-    if (line?.categoryId === RTA) return 'Ready to Assign';
-    return app.state.categories.find((c) => c.id === line?.categoryId)?.name ?? 'No category';
+    const k = kindOf(t.lines, t.shared);
+    if (k.type === 'split') return `Split (${k.lines})`;
+    if (k.type === 'transfer') return `Transfer: ${accountName(k.accountId)}`;
+    if (k.categoryId === RTA) return 'Ready to Assign';
+    return app.state.categories.find((c) => c.id === k.categoryId)?.name ?? 'No category';
   }
 
   async function save(draft: TxDraft, payee: string, shared: Share | undefined) {
