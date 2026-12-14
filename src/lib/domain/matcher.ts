@@ -64,7 +64,7 @@ export function similarity(a: string, b: string): number {
   return ratio(na, nb);
 }
 
-const dayNumber = (d: IsoDate) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86400000;
+export const dayNumber = (d: IsoDate) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86400000;
 
 export function matchTransactions(
   incoming: MatchCandidate[],

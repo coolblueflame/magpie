@@ -62,6 +62,7 @@ This file records where the project stands and what is left, so work can resume 
 ## Review and sheet polish (2026-12-14)
 
 - **Review**: payee and memo are editable on each row; a changed payee merges the old one into it, so later statements with the old descriptor land on the new name. A row click (or Edit…) opens the full editor for splits and sharing. A transfer to a tracking account asks for its budget category there.
+- **Transfer with …** in Review: a move imported from both sides (a card payment and its chequing row, a savings transfer) joins into one transfer in one click; the other row is deleted and its bank id kept on the far side, so re-importing either file adds nothing. Rule: `src/lib/domain/transferPair.ts` (opposite amount to the cent, another account, within 7 days, never a card charge, nothing shared, split or before the cutover). On the owner's data it offered 5 pairs (three card payments, a savings transfer, one into the shared account) and no false ones once card charges were excluded (`private/verify-twins.ts`).
 - **Category picker** filters as you type, across group, category and account names (`src/lib/ui/pickerOptions.ts`).
 - **Editor**: Split sits under Category, Shared with under Split. Click outside an unchanged editor closes it; with changes it asks to save or cancel first.
 - **Shared rows** read as their category ("Groceries · shared 35%"), not "Split (2)".

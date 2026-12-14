@@ -12,6 +12,7 @@
   import { draftFromTransaction, type TxDraft } from '../domain/transactions';
   import type { Transaction } from '../domain/types';
   import { needsCategory } from '../domain/ledger';
+  import { transferTwin } from '../domain/transferPair';
 
   const accountsById = $derived(new Map(app.state.accounts.map((a) => [a.id, a])));
   const items = $derived(app.state.transactions
@@ -23,6 +24,18 @@
     const c = payeeId ? lastCategories.get(payeeId) : undefined;
     return c ? { type: 'category', categoryId: c } : { type: 'none' };
   };
+  // Rows grouped by amount, so finding each row's twin looks only at rows of the opposite amount.
+  const byAmount = $derived.by(() => {
+    const m = new Map<number, Transaction[]>();
+    for (const t of app.transactionsSnap) if (!t.deleted) m.set(t.amount, [...(m.get(t.amount) ?? []), t]);
+    return m;
+  });
+  /** The other half of a move imported from both accounts (a card payment and its chequing row), if one is there. */
+  const twinOf = (t: Transaction) => transferTwin(t, byAmount.get(-t.amount) ?? [], accountsById, app.state.settings.cutoverMonth);
+  async function joinTwin(t: Transaction, twin: Transaction) {
+    await app.joinTransfer(t.id, twin.id);
+    undoToast(`Made a transfer with ${accountsById.get(twin.accountId)?.name ?? 'the other account'}`);
+  }
   /** Explicit picks by transaction id; anything else shows its pre-fill. */
   let picks = $state<Record<string, LineTarget>>({});
   /** For a row whose payee has no history: the existing payee it probably is (spec §10 payee suggestions). */
@@ -270,6 +283,7 @@
           {@const same = sameAs(t.payeeId)}
           {@const target = targetFor(t.id, t.payeeId)}
           {@const two = target.type === 'transfer' && xferNeedsCategory(t.accountId, target)}
+          {@const twin = twinOf(t)}
           <tr data-testid={`rv-${t.id}`} class="item" class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'} onclick={(e) => rowClick(e, t.id)}>
             <td>{accountName(t.accountId)}</td>
             <td class="date">{t.date}</td>
@@ -295,6 +309,10 @@
             <td class="actions">
               <button data-testid={`rv-confirm-${t.id}`} class="primary" onclick={() => void confirm(t.id, t.payeeId)}>Confirm</button>
               <button data-testid={`rv-edit-${t.id}`} title="Open the full editor: share, split, date" onclick={() => (editing = editing === t.id ? null : t.id)}>Edit…</button>
+              {#if twin}
+                <button data-testid={`rv-twin-${t.id}`} title={`The same move is in ${accountsById.get(twin.accountId)?.name} on ${twin.date} (${formatMoney(twin.amount)}): make the two one transfer`}
+                  onclick={() => void joinTwin(t, twin)}>Transfer with {accountsById.get(twin.accountId)?.name}</button>
+              {/if}
             </td>
           </tr>
           {#if editing === t.id}

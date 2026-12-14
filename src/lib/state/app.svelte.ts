@@ -20,6 +20,7 @@ import { earmarkBuckets, type EarmarkResult } from '../domain/earmarks';
 import { isPriced, priceAdjustments, priceRowId } from '../domain/crypto';
 import { fetchCadPrices } from '../prices/coingecko';
 import { accountBalances } from '../domain/ledger';
+import { joinAsTransfer } from '../domain/transferPair';
 import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
 import { nanoid } from 'nanoid';
@@ -980,6 +981,15 @@ export class AppStore {
 
   deleteTransaction(id: string): Promise<void> {
     return this.patchRow<Transaction>('transactions', id, { deleted: true }, 'delete transaction');
+  }
+
+  /**
+   * Join one move imported from both sides into a single transfer: `keepId` becomes the transfer
+   * to `twinId`'s account, carrying its bank id and cleared state, and `twinId` is deleted. One undo entry.
+   */
+  joinTransfer(keepId: string, twinId: string): Promise<void> {
+    const keep = $state.snapshot(this.transaction(keepId)) as Transaction, twin = $state.snapshot(this.transaction(twinId)) as Transaction;
+    return this.patchRows<Transaction>('transactions', joinAsTransfer(keep, twin, this.accountsById()), 'make transfer');
   }
 
   /** Delete every listed row in one undo entry. */

@@ -184,3 +184,56 @@ test('a review row opens the full editor, where it can be shared with a person a
   await expect(page.getByTestId('row-seed_t15')).toContainText('Groceries');
   await expect(page.getByTestId('shared-seed_t15')).toHaveText('· shared 35%');
 });
+
+test('a move imported on both sides joins into one transfer from Review, and undo splits it again', async ({ page }) => {
+  // The card fixture is dated September 2026; the seed's rows follow "now".
+  await page.clock.setFixedTime(new Date(2026, 8, 7, 12));
+  await resetWithSeed(page);
+  await page.goto('./#/import');
+  await page.getByTestId('file-any').setInputFiles('e2e/fixtures/card.qfx');
+  await page.getByTestId('panel').waitFor();
+  await page.getByTestId('imp-account').selectOption('acc_card');
+  await page.getByTestId('commit-import').click();
+  await expect(page.getByTestId('panel')).toHaveCount(0);
+
+  // The $12.00 paid onto the card has no twin until chequing holds the money going out.
+  await page.getByTestId('nav-review').click();
+  const onCard = page.locator('tr', { has: page.locator('input[title*="REFUND GROCER MART"]') }).first();
+  await expect(onCard).toBeVisible();
+  await expect(onCard.locator('[data-testid^="rv-twin-"]')).toHaveCount(0);
+
+  await page.goto('./#/account/acc_chq');
+  await page.getByTestId('ledger-working').waitFor();
+  await page.getByTestId('add-tx').click();
+  await page.getByTestId('ed-date').fill('2026-09-04');
+  await page.getByTestId('ed-payee').fill('Card payment');
+  await page.getByTestId('ed-outflow').fill('12');
+  await page.getByTestId('ed-save').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+
+  await page.getByTestId('nav-review').click();
+  const count = Number((await page.getByTestId('rv-count').textContent())!.split(' ')[0]);
+  await expect(onCard.locator('[data-testid^="rv-twin-"]')).toHaveText('Transfer with Chequing');
+  // The chequing row, uncategorised, is in Review too and offers the same pair from its side.
+  const onChq = page.locator('tr', { has: page.locator('input[title="Card payment"]') }).first();
+  await expect(onChq.locator('[data-testid^="rv-twin-"]')).toHaveText('Transfer with Card');
+  // A card charge is never half of a transfer.
+  const charge = page.locator('tr', { has: page.locator('input[title*="GROCER MART #12"]') }).first();
+  await expect(charge).toBeVisible();
+  await expect(charge.locator('[data-testid^="rv-twin-"]')).toHaveCount(0);
+  await onCard.locator('[data-testid^="rv-twin-"]').click();
+  // Both leave Review: the card row is now a transfer, and the chequing row is folded into it.
+  await expect(page.locator('input[title*="REFUND GROCER MART"]')).toHaveCount(0);
+  await expect(page.locator('input[title="Card payment"]')).toHaveCount(0);
+  await expect(page.getByTestId('rv-count')).toHaveText(`${count - 2} to categorise`);
+
+  // One transfer: chequing shows it from the far side, and the row typed there is gone.
+  await page.goto('./#/account/acc_chq');
+  await page.getByTestId('ledger-working').waitFor();
+  await expect(page.locator('tr', { hasText: 'Card payment' })).toHaveCount(0);
+  await expect(page.locator('tr', { hasText: 'Transfer: Card' }).filter({ hasText: '12.00' })).toHaveCount(1);
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.locator('tr', { hasText: 'Card payment' })).toHaveCount(1);
+  await expect(page.locator('tr', { hasText: 'Transfer: Card' }).filter({ hasText: '12.00' })).toHaveCount(0);
+});
