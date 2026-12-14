@@ -30,6 +30,7 @@ This file records where the project stands and what is left, so work can resume 
 - Magpie keeps the shared expense sheet in step with the ledger through a small script pasted into the sheet (`scripts/sheet-link.js`, set up with `docs/SHEET-LINK-SETUP.md`). Shared bank rows are written to the sheet. The partner's rows come back as claims or person-account rows. Review lists what only the user can settle, including rows typed into the sheet that Magpie can't read.
 - Design: `docs/superpowers/specs/2026-12-12-sheet-link-design.md`, with its plan beside it. The synced `sheetRows` table bumped the sync schema to 2.
 - Checked live on a copy of the real sheet, with the script at version 2: placement in the sheet's pre-filled default rows, sorting, formulas, totals, text kept as text, writes skipped when the row changed since Magpie read it, and the unreadable-row flag. Connected to the real sheet on 2026-12-13 and checked there: a shared bank row written in date order, a percent change rewriting the same row, the partner's rows arriving in the person account, and no duplicates of rows the CSV import had brought in.
+- Purchases the partner paid, entered in their account with a receipt total and their percent, are written to the sheet as their row (`docs/superpowers/specs/2026-12-13-partner-receipts-to-sheet-design.md`). One already in the sheet is linked instead, before the cutover too. Editing such a row shows its receipt, and the outflow must stay the user's share of it.
 - `private/verify-sheet-live.ts` runs Magpie's reader over a live sheet without writing: `SHEET_URL=… SHEET_SECRET=… npx vite-node private/verify-sheet-live.ts 2026`.
 
 ## Loan statement import (2026-12-12)
@@ -80,8 +81,9 @@ This file records where the project stands and what is left, so work can resume 
    - Assigned vs spent over time (spec §10). The budget header already shows both for one month.
 6. **Mobile helper view:** a read-mostly companion, now that sync exists (spec §10).
 7. **Work expenses** (owner's idea, 2026-12-13; start it when the owner next has expenses to submit): mark a row as a work expense, build a month's expense sheet for the employer's accounting department with the receipt photos attached, and track what the employer owes until reimbursements clear it. Open questions: the accounting department's sheet format; how the owed amount is held (an on-budget account for the employer, like a person account, is the obvious fit); and where the photos come from, since the receipt reader never stores them (re-read from the folder when the sheet is built, or keep only work receipts).
+8. **Select several rows at once** (owner's ask, 2026-12-13): in an account's ledger, and plausibly search and Review, tick rows and act on them together: delete, set the category, mark cleared, and likely set the payee. A select-all control covers marking a whole account cleared; no separate button. Each action is one undo entry. Rows with links (a sheet row, a claim, a transfer's far side) need the same rules the single-row editor applies.
 
-Items 3 to 7 are in the order the last notes left them, not ranked. Spec §10 also lists the loan chart, payee suggestions for new descriptors and the live sheet link, and all three are built (phase 6b, `8435cb9`, and the sheet link above). A light theme is not planned, since the app is dark only. Spec §11 lists what is out of scope.
+Items 3 to 8 are in the order the last notes left them, not ranked. Spec §10 also lists the loan chart, payee suggestions for new descriptors and the live sheet link, and all three are built (phase 6b, `8435cb9`, and the sheet link above). A light theme is not planned, since the app is dark only. Spec §11 lists what is out of scope.
 
 ## Every change
 

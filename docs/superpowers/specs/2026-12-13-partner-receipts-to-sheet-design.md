@@ -69,6 +69,13 @@ The written row is the receipt, so it must not go stale:
   $Y, but the outflow says $Z"); clearing the receipt total removes the receipt (the row then
   stops qualifying, and a written row is cleared from the sheet).
 
+## Review
+
+A written row of hers that changes or vanishes in the sheet is flagged like a shared bank row,
+with buttons that fit it: "Changed in the sheet" offers Keep Magpie's or Use the sheet's numbers
+(the row takes the sheet's date, total and percent, and its amount becomes the user's share);
+"Missing from the sheet" offers Write it back or Delete it in Magpie.
+
 ## Known limit
 
 If she types a purchase after Magpie has written it, her row arrives as a new row in her account

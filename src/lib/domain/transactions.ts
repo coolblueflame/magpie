@@ -20,8 +20,8 @@ export interface TxDraft {
   split: boolean;
   target: LineTarget;
   lines: LineDraft[];
-  /** Set when saving a receipt a person paid; stored as the transaction's `receipt`. */
-  receipt?: { total: Cents; percent: number };
+  /** Set when saving a receipt a person paid; stored as the transaction's `receipt`. `null` removes it; absent leaves it as it is. */
+  receipt?: { total: Cents; percent: number } | null;
 }
 
 function targetOf(line: Line): LineTarget {
@@ -92,6 +92,6 @@ export function fieldsFromDraft(draft: TxDraft, accountsById: Map<string, Accoun
   return {
     accountId: draft.accountId, date: draft.date, memo: draft.memo, amount, cleared: draft.cleared, status, lines,
     ...(draft.payeeId ? { payeeId: draft.payeeId } : {}),
-    ...(draft.receipt ? { receipt: draft.receipt } : {}),
+    ...(draft.receipt ? { receipt: draft.receipt } : draft.receipt === null ? { receipt: undefined } : {}),
   };
 }

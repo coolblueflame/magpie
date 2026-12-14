@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { alreadyEntered, cardAccount, dateFromRows, receiptOf, sameReceipt } from './receipts';
+import { alreadyEntered, cardAccount, dateFromRows, editedReceipt, receiptOf, receiptEditable, sameReceipt } from './receipts';
 import type { Account, Transaction } from './types';
 
 const account = (id: string, kind: Account['kind'], cards?: string[]): Account => ({
@@ -102,5 +102,34 @@ describe('dateFromRows', () => {
       row('c', 'acc_card', '2026-11-07', -17755, true), row('d', 'acc_card', '2026-11-20', -17755),
     ])).toBeNull();
     expect(dateFromRows(['2026-11-07'], 17755, other, [row('a', 'acc_other', '2026-11-07', -17755)])).not.toBeNull();
+  });
+});
+describe('editedReceipt', () => {
+  const stored = { total: 2899, percent: 50 };
+  test('with the receipt and the amount unchanged nothing is sent, so a memo edit never re-checks the share', () => {
+    expect(editedReceipt(stored, { total: 2899, percent: 50 }, false, false)).toBeUndefined();
+  });
+  test('a changed receipt, a new one, or a changed amount sends the receipt, so the store checks the share', () => {
+    expect(editedReceipt(stored, { total: 3000, percent: 50 }, false, false)).toEqual({ total: 3000, percent: 50 });
+    expect(editedReceipt(undefined, { total: 1588, percent: 35 }, false, false)).toEqual({ total: 1588, percent: 35 });
+    expect(editedReceipt(stored, { total: 2899, percent: 50 }, false, true)).toEqual({ total: 2899, percent: 50 });
+  });
+  test('a cleared total removes a stored receipt, and does nothing to a row without one', () => {
+    expect(editedReceipt(stored, null, true, true)).toBeNull();
+    expect(editedReceipt(undefined, null, true, false)).toBeUndefined();
+    expect(editedReceipt(stored, null, false, false)).toBeUndefined();
+  });
+});
+
+describe('receiptEditable', () => {
+  const t = (over: Partial<Transaction>): Transaction => ({
+    id: 't', updatedAt: 1, deleted: false, accountId: 'p', date: '2026-08-04', memo: '', amount: -1032, cleared: 'uncleared', status: 'ok',
+    source: { kind: 'manual', batchId: 'manual' }, lines: [], ...over,
+  });
+  test('a row entered in Magpie can take a receipt; one from the sheet, a file or YNAB cannot', () => {
+    expect(receiptEditable(t({}))).toBe(true);
+    expect(receiptEditable(t({ externalId: 'sheet:sh_1', source: { kind: 'sheet', batchId: 's' } }))).toBe(false);
+    expect(receiptEditable(t({ externalId: 'sheet:sh_1' }))).toBe(false);
+    expect(receiptEditable(t({ externalId: 'ynab:1', source: { kind: 'ynab', batchId: 'y' } }))).toBe(false);
   });
 });

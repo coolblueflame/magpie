@@ -5,14 +5,14 @@
   import { formatCents, formatMoney, parseCents } from '../domain/money';
   import type { LineTarget, TxDraft } from '../domain/transactions';
   import type { Transaction } from '../domain/types';
-  import { alreadyEntered, cardAccount, NEARBY_DAYS, receiptLabel } from '../domain/receipts';
+  import { alreadyEntered, cardAccount, editedReceipt, NEARBY_DAYS, receiptEditable, receiptLabel } from '../domain/receipts';
   import { shareSplit } from '../domain/shares';
   import CategoryPicker from './CategoryPicker.svelte';
   import { focusOnMount } from './focusOnMount';
 
   let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', card = $bindable(''), receiptPercent = $bindable(''), receiptTotal: initialReceiptTotal = '', warn = {}, dateHint, onSkip, onMerge, onSave, onCancel, onDelete }: {
     draft: TxDraft; txId?: string; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
-    /** With chooseAccount: the receipt total to start with when a person paid. */
+    /** With chooseAccount: the receipt total to start with when a person paid. Editing a row (txId) starts from its own receipt. */
     receiptTotal?: string;
     /** Fields filled from a receipt photo that need checking, each with the reason; a field's warning goes when it is typed in. */
     warn?: { card?: string; date?: string; amount?: string; payee?: string };
@@ -84,10 +84,17 @@
   // A card kept from the last receipt must not sit beside an account picked by hand that it is not on.
   function onAccountPicked() { if (cardKnown && cardKnown.id !== d.accountId) card = ''; }
 
-  // A receipt the person paid: the row holds the user's share of its total.
-  const paidByPerson = $derived(chooseAccount && accountsById.get(d.accountId)?.kind === 'person');
+  // A receipt the person paid: the row holds the user's share of its total. Editing a row in their
+  // account shows its receipt too, so a change to the amount cannot leave the receipt behind.
   // svelte-ignore state_referenced_locally
-  let receiptTotal = $state(initialReceiptTotal);
+  const storedTx = txId ? app.transactionsSnap.find((t) => t.id === txId) : undefined;
+  const storedReceipt = storedTx?.receipt;
+  // A row read from the sheet takes its receipt from there, so only a row entered in Magpie shows it.
+  const paidByPerson = $derived((chooseAccount || (!!storedTx && receiptEditable(storedTx))) && accountsById.get(d.accountId)?.kind === 'person');
+  // svelte-ignore state_referenced_locally
+  if (storedReceipt && receiptPercent === '') receiptPercent = String(storedReceipt.percent);
+  // svelte-ignore state_referenced_locally
+  let receiptTotal = $state(initialReceiptTotal || (storedReceipt ? formatCents(storedReceipt.total) : ''));
   const receiptCents = $derived(parseCents(receiptTotal || '0') ?? 0);
   function applyReceipt() {
     const p = Number(receiptPercent);
@@ -161,8 +168,13 @@
       // Only a changed share re-derives the lines; a memo edit on a claim-based split must not.
       const key = (s: { accountId: string; percent: number } | null | undefined) => (s ? `${s.accountId}|${s.percent}` : '');
       const sharedArg = key(initialShared) === key(sharedChoice) ? undefined : (sharedChoice ?? null);
-      // The receipt goes along only while the amount is still the share of it (an outflow edited by hand drops it).
-      const receipt = typedReceipt && -shareSplit(typedReceipt.total, typedReceipt.percent).mine === total ? { receipt: typedReceipt } : {};
+      // A new row's receipt goes along only while the amount is still the share of it (an outflow
+      // edited by hand drops it). An existing row's goes when it or the amount changed, and the
+      // store refuses a mismatch then; a cleared receipt total removes it.
+      const edited = txId && paidByPerson ? editedReceipt(storedReceipt, typedReceipt, !receiptTotal.trim(), total !== storedTx?.amount) : undefined;
+      const receipt = txId
+        ? (edited !== undefined ? { receipt: edited } : {})
+        : (typedReceipt && -shareSplit(typedReceipt.total, typedReceipt.percent).mine === total ? { receipt: typedReceipt } : {});
       await onSave({ ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0, ...receipt }, payee.trim(), sharedArg);
     } catch (e) { error = (e as Error).message; }
   }
@@ -191,13 +203,13 @@
           <span class="hint" data-testid="ed-card-unknown">No account has a card ending {card.trim()}. Add it from the account's "…" menu on Accounts.</span>
         {/if}
       </div>
-      {#if paidByPerson}
-        <div class="account">
-          <label><span>Receipt total{@render flag('amount')}</span> <input data-testid="ed-receipt-total" use:sums class="money" bind:value={receiptTotal} oninput={() => { warnings.amount = undefined; applyReceipt(); }} onkeydown={onKey} /></label>
-          <label>Their share % <input data-testid="ed-receipt-percent" use:sums={'number'} class="money" bind:value={receiptPercent} oninput={applyReceipt} onkeydown={onKey} /></label>
-          <span class="hint">{accountsById.get(d.accountId)?.name} paid. This row holds your share (the outflow), so it says what you owe them.</span>
-        </div>
-      {/if}
+    {/if}
+    {#if paidByPerson}
+      <div class="account">
+        <label><span>Receipt total{@render flag('amount')}</span> <input data-testid="ed-receipt-total" use:sums class="money" bind:value={receiptTotal} oninput={() => { warnings.amount = undefined; applyReceipt(); }} onkeydown={onKey} /></label>
+        <label>Their share % <input data-testid="ed-receipt-percent" use:sums={'number'} class="money" bind:value={receiptPercent} oninput={applyReceipt} onkeydown={onKey} /></label>
+        <span class="hint">{accountsById.get(d.accountId)?.name} paid. This row holds your share (the outflow), so it says what you owe them.</span>
+      </div>
     {/if}
     <label><span>Date{@render flag('date')}</span> <input type="date" data-testid="ed-date" bind:value={d.date} use:focusWhen={focus === 'date'} oninput={() => (warnings.date = undefined)} onkeydown={onKey} />
       {#if dateHint && d.date !== dateHint.date}

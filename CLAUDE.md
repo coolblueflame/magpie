@@ -66,7 +66,10 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   paid part) is in spec §4.4.
 - The shared sheet is linked live (`docs/superpowers/specs/2026-12-12-sheet-link-design.md`):
   Magpie writes the user's shared bank rows into it and reads the partner's rows back, through
-  a script bound to the sheet. Decisions live in TypeScript; the script only reads tabs and
+  a script bound to the sheet. Purchases the partner paid that the user enters in the partner's
+  account (with a receipt total and their percent) are written too, as the partner's row; one
+  already in the sheet is linked, not written again
+  (`docs/superpowers/specs/2026-12-13-partner-receipts-to-sheet-design.md`). Decisions live in TypeScript; the script only reads tabs and
   applies writes, and skips any write to a row that changed since Magpie read it. Edits made in
   the sheet are flagged in Review, never overwritten; rows Magpie can't read are flagged, never
   ignored. Magpie writes to a row the partner typed only when the user merges a receipt into it

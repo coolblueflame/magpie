@@ -103,6 +103,13 @@ test('a partner row appears in the person account and in Review', async ({ page,
   await expect(row).toContainText('Partner');
   await expect(row).toContainText(`${YEAR}-${MONTH}-05`);
   await expect(row).toContainText('-$39.00');
+
+  // Its receipt comes from the sheet, so editing it in the ledger offers no receipt fields.
+  await page.getByTestId('nav-accounts').click();
+  await page.getByRole('button', { name: 'Partner', exact: true }).click();
+  await page.locator('tr', { hasText: 'Pet Store' }).click();
+  await expect(page.getByTestId('ed-memo')).toBeVisible();
+  await expect(page.getByTestId('ed-receipt-total')).toHaveCount(0);
 });
 
 test("merging a receipt into a partner row writes the receipt's total and percent back to their row", async ({ page, context }) => {
@@ -160,6 +167,39 @@ test('merging a receipt into a card row with a share chosen in quick add splits 
   await expect.poll(() => rowFor(sheet, 'seed_t13'), { timeout: 10000 }).toEqual([`${MON} 3, ${YEAR}`, '$123.45', '$0.00', '40', 'Grocer', 'Groceries']);
   await page.goto('./#/account/acc_card');
   await expect(page.getByTestId('shared-seed_t13')).toContainText('shared 40%');
+});
+
+test("a purchase the partner paid, added in quick add, is written as their row, and the sheet's numbers can be taken back", async ({ page, context }) => {
+  const sheet = await connected(page, context);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-account').selectOption({ label: 'Partner' });
+  await page.getByTestId('ed-date').fill(`${YEAR}-${MONTH}-04`);
+  await page.getByTestId('ed-payee').fill('Pet Store');
+  await page.getByTestId('ed-receipt-total').fill('60.00');
+  await page.getByTestId('ed-receipt-percent').fill('40');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('36.00');
+  await page.getByTestId('ed-save').click();
+  await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(1);
+
+  // The user paid nothing; the partner paid the receipt total, at their percent.
+  const hers = () => sheet.tab(YEAR).find((r) => r[ID_COL]?.startsWith('mg_') && r[4] === 'Pet Store');
+  await expect.poll(() => hers()?.slice(0, 5), { timeout: 10000 }).toEqual([`${MON} 4, ${YEAR}`, '$0.00', '$60.00', '40', 'Pet Store']);
+
+  // Changed in the sheet to a total of 80.00: Magpie takes the sheet's numbers, and the row holds the user's share of them.
+  const id = hers()![ID_COL]!;
+  hers()![2] = '$80.00';
+  await page.goto('./#/settings');
+  await page.getByTestId('sheet-refresh').click();
+  await page.getByTestId('nav-review').click();
+  const flag = page.getByTestId(`flag-changedInSheet-${id}`);
+  await expect(flag).toContainText('$80.00');
+  await expect(flag).toContainText('$60.00 · 40%');
+  await page.getByTestId(`flag-use-sheet-${id}`).click();
+  await expect(flag).toHaveCount(0);
+  await page.getByTestId('nav-accounts').click();
+  await page.getByRole('button', { name: 'Partner', exact: true }).click();
+  await expect(page.locator('tr', { hasText: 'Pet Store' })).toContainText('-$48.00');
+  await expect(page.getByTestId('nav-sheet')).not.toContainText('error');
 });
 
 test("a sheet-side edit shows Changed in the sheet, and Keep Magpie's writes Magpie's back", async ({ page, context }) => {

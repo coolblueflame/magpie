@@ -4,6 +4,7 @@
  * percent that can differ from the usual one and sometimes for a total that is not the
  * receipt's, so nearby rows are all shown and the amount only ranks them.
  */
+import { isBankSideId } from './importPlan';
 import { formatMoney } from './money';
 import { shareSplit } from './shares';
 import type { Account, Cents, IsoDate, Transaction } from './types';
@@ -89,4 +90,26 @@ export function receiptLabel(tx: Transaction): string {
 export function cardAccount(accounts: Account[], ending: string): Account | null {
   if (!/^\d{4}$/.test(ending)) return null;
   return accounts.find((a) => !a.deleted && !a.closed && a.cards?.includes(ending)) ?? null;
+}
+
+/**
+ * Whether a row's receipt is the user's to set: a row entered in Magpie. A row read from the
+ * sheet takes its receipt from the sheet, and file and YNAB rows have none.
+ */
+export function receiptEditable(tx: Transaction): boolean {
+  return tx.source.kind !== 'ynab' && !isBankSideId(tx.externalId);
+}
+
+/**
+ * What an edit of an existing row sends for its receipt: the typed one when it or the amount
+ * changed (the store then checks the amount is the user's share of it), `null` to remove a stored
+ * one whose total was cleared, and `undefined` (leave it as it is) otherwise. An edit to the memo,
+ * payee or category sends nothing, so it never re-checks a share stored before the rounding rule
+ * changed.
+ * @param totalCleared The receipt total field is blank.
+ * @param amountChanged The amount differs from the stored row's.
+ */
+export function editedReceipt(stored: Receipt | undefined, typed: Receipt | null, totalCleared: boolean, amountChanged: boolean): Receipt | null | undefined {
+  if (typed) return sameReceipt(stored, typed) && !amountChanged ? undefined : typed;
+  return stored && totalCleared ? null : undefined;
 }

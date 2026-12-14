@@ -108,12 +108,13 @@ export class SheetLinkEngine {
     const first = await this.deps.input();
     if (gone()) return;
     if (!first) throw new ScriptError('Choose the partner\'s account for the shared sheet in Settings first.');
-    const years = yearsToRead(first.transactions, first.links, (this.deps.today ?? todayKey)());
+    const years = yearsToRead(first.transactions, first.links, (this.deps.today ?? todayKey)(), first.personAccountId);
     const tabs = new Map(this.check(await this.deps.client.send({ op: 'read', years })).map((t) => [t.year, t]));
     if (gone()) return;
     // Absent on the first plan; after each apply, the rows it upserted, so the next plan
     // records what the sheet made of them instead of writing them again.
     let justWritten: Record<string, string> | undefined;
+    let replanned = false;
     for (let round = 0; ; round++) {
       const input = await this.deps.input();
       if (gone()) return;
@@ -121,7 +122,15 @@ export class SheetLinkEngine {
       const plan = planSheetLink({ ...input, tabs: [...tabs.values()], ...(justWritten ? { justWritten } : {}) });
       this.flags = plan.flags;
       if (plan.edits.length) await this.deps.write(plan.edits);
-      if (gone() || !plan.changes.length) return;
+      if (gone()) return;
+      if (!plan.changes.length) {
+        // Edits can make a write due: a link the plan just created is written by the next plan.
+        // That plan runs on the same read, once, so a plan that keeps editing cannot loop.
+        if (!plan.edits.length || replanned) return;
+        replanned = true;
+        continue;
+      }
+      replanned = false;
       if (round >= MAX_APPLY_ROUNDS) throw new ScriptError('The shared sheet did not settle: Magpie kept finding rows to write. Check the sheet for rows that look wrong.');
       const res = await this.deps.client.send({ op: 'apply', changes: plan.changes });
       if (gone()) return;

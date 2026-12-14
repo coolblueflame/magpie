@@ -86,8 +86,10 @@
     `${r.date} · ${formatMoney(r.mine + r.theirs)} · ${r.percent}% · ${r.where}${r.what ? ` · ${r.what}` : ''}`;
   const magpieLine = (txId: string) => {
     const t = txOf(txId);
-    return t ? `${t.date} · ${formatMoney(t.shared?.total ?? -t.amount)} · ${t.shared?.percent ?? 0}% · ${payeeName(t.payeeId) || t.memo}` : '';
+    return t ? `${t.date} · ${formatMoney(t.shared?.total ?? t.receipt?.total ?? -t.amount)} · ${t.shared?.percent ?? t.receipt?.percent ?? 0}% · ${payeeName(t.payeeId) || t.memo}` : '';
   };
+  /** A row Magpie wrote for a purchase the partner paid, rather than for the user's own shared bank row. */
+  const paidByThem = (txId: string) => { const t = txOf(txId); return !!t && !t.shared; };
   const plainLine = (txId: string) => {
     const t = txOf(txId);
     return t ? `${t.date} · ${formatMoney(t.amount)} · ${payeeName(t.payeeId) || t.memo}` : '';
@@ -138,13 +140,21 @@
             <b>Changed in the sheet</b>
             <span class="versions"><span>Sheet: {sheetLine(f.sheet)}</span><span>Magpie: {magpieLine(f.transactionId)}</span></span>
             <button data-testid={`flag-keep-${f.rowId}`} class="primary" onclick={() => void settle(() => app.keepMagpieVersion(f.rowId), "Kept Magpie's version")}>Keep Magpie's</button>
-            <button data-testid={`flag-use-sheet-${f.rowId}`} onclick={() => void settle(() => app.useSheetPercent(f.rowId), "Used the sheet's percent")}>Use the sheet's percent</button>
+            {#if paidByThem(f.transactionId)}
+              <button data-testid={`flag-use-sheet-${f.rowId}`} onclick={() => void settle(() => app.useSheetReceipt(f.rowId), "Used the sheet's numbers")}>Use the sheet's numbers</button>
+            {:else}
+              <button data-testid={`flag-use-sheet-${f.rowId}`} onclick={() => void settle(() => app.useSheetPercent(f.rowId), "Used the sheet's percent")}>Use the sheet's percent</button>
+            {/if}
           </li>
         {:else if f.kind === 'vanished'}
           <li data-testid={`flag-vanished-${f.rowId}`}>
             <b>Missing from the sheet</b> <span>{magpieLine(f.transactionId)}</span>
             <button data-testid={`flag-write-back-${f.rowId}`} class="primary" onclick={() => void settle(() => app.writeBackVanished(f.rowId), 'Writing it back')}>Write it back</button>
-            <button data-testid={`flag-unshare-${f.rowId}`} onclick={() => void settle(() => app.unshareTransaction(f.transactionId), 'Un-shared')}>Un-share</button>
+            {#if paidByThem(f.transactionId)}
+              <button data-testid={`flag-delete-${f.rowId}`} onclick={() => void settle(() => app.deleteTransaction(f.transactionId), 'Deleted')}>Delete it in Magpie</button>
+            {:else}
+              <button data-testid={`flag-unshare-${f.rowId}`} onclick={() => void settle(() => app.unshareTransaction(f.transactionId), 'Un-shared')}>Un-share</button>
+            {/if}
           </li>
         {:else if f.kind === 'stillInSheet'}
           <li data-testid={`flag-stillInSheet-${f.rowId}`}>

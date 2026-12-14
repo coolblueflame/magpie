@@ -27,6 +27,13 @@ describe('transaction drafts', () => {
     expect(draftFromTransaction({ ...byId('seed_t1'), ...f }).lines).toHaveLength(2);
     expect(() => fieldsFromDraft({ ...d, outflow: 1300 }, accountsById)).toThrow(/sum/);
   });
+  test('a receipt of null removes the row\'s receipt; a draft without one leaves it alone', () => {
+    const d = { ...emptyDraft('acc_card', '2026-09-06'), outflow: 500 };
+    const removed = fieldsFromDraft({ ...d, receipt: null }, accountsById);
+    expect('receipt' in removed && removed.receipt === undefined).toBe(true);
+    expect('receipt' in fieldsFromDraft(d, accountsById)).toBe(false);
+    expect(fieldsFromDraft({ ...d, receipt: { total: 1000, percent: 50 } }, accountsById).receipt).toEqual({ total: 1000, percent: 50 });
+  });
   test('a missing category leaves the row new; an impossible transfer throws', () => {
     const d = { ...emptyDraft('acc_card', '2026-09-06'), outflow: 500 };
     expect(fieldsFromDraft(d, accountsById).status).toBe('new');

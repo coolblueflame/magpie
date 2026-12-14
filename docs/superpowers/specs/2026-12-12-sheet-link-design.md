@@ -248,6 +248,9 @@ Open the shared sheet → Extensions → Apps Script → paste `scripts/sheet-li
 Settings → Script Properties: `SECRET` = the value Magpie generated → Deploy as web app,
 execute as me, access Anyone → paste the URL into Magpie on each device.
 
+Purchases the partner paid, entered in Magpie, are written as Magpie-owned rows too; see
+`2026-12-13-partner-receipts-to-sheet-design.md`.
+
 ## 5. Constraints
 
 - Static site, no server (spec §2). The script is the only server-side code and is generic.

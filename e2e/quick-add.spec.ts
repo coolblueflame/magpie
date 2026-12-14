@@ -89,6 +89,27 @@ test('a card ending picks the account; a partner card takes a receipt total and 
   await expect(page.getByTestId('qa-skipped')).toContainText('-$16.84');
   await expect(page.getByTestId('qa-skipped')).not.toContainText(' of $');
 
+  // Editing the row shows its receipt, and a memo edit keeps it.
+  const added = page.getByTestId('qa-added');
+  const inline = added.locator('li.edit');
+  await added.locator('button.row').click();
+  await expect(inline.getByTestId('ed-receipt-total')).toHaveValue('10.00');
+  await expect(inline.getByTestId('ed-receipt-percent')).toHaveValue('60');
+  await inline.getByTestId('ed-memo').fill('cake');
+  await inline.getByTestId('ed-save').click();
+  await expect(inline).toHaveCount(0);
+  await expect(added).toContainText('of $10.00 at their 60%');
+  // An outflow that is not the share is refused; clearing the receipt total removes the receipt.
+  await added.locator('button.row').click();
+  await inline.getByTestId('ed-outflow').fill('5.00');
+  await inline.getByTestId('ed-save').click();
+  await expect(inline.getByTestId('ed-error')).toHaveText('Your share of $10.00 at their 60% is $4.00, but the outflow says $5.00. Fix the outflow, or clear the receipt total.');
+  await inline.getByTestId('ed-receipt-total').fill('');
+  await inline.getByTestId('ed-save').click();
+  await expect(inline).toHaveCount(0);
+  await expect(added).toContainText('-$5.00');
+  await expect(added).not.toContainText(' of $');
+
   // The card stays for the rest of the visit, until an account it is not on is picked by hand.
   await expect(page.getByTestId('ed-card')).toHaveValue('2222');
   await page.getByTestId('ed-account').selectOption('acc_card');

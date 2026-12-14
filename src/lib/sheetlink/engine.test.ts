@@ -107,6 +107,20 @@ describe('SheetLinkEngine', () => {
     expect(script.rows.find((r) => r[4] === 'Bakery')!.slice(0, 3)).toEqual(['', '', '$12.00']);
     expect(script.rows.some((r) => r[ID_COL] === 'mg_t1')).toBe(true);
   });
+  test('a purchase the partner paid is linked and written in the same cycle', async () => {
+    const script = fakeScript();
+    const store = fakeStore([]);
+    store.s.transactions = [{
+      ...st, id: 'h1', accountId: 'partner', date: '2026-12-05', payeeId: 'p1', memo: '', amount: -1884, cleared: 'uncleared', status: 'ok',
+      source: { kind: 'manual', batchId: 'manual' }, lines: [{ amount: -1884, memo: '', categoryId: 'c1' }], receipt: { total: 2899, percent: 35 },
+    }];
+    const engine = new SheetLinkEngine({ client: script.client, input: store.input, write: store.write, today: () => '2026-12-12' });
+    await engine.syncNow();
+    expect(engine.status).toBe('idle');
+    expect(script.rows.find((r) => r[ID_COL] === 'mg_h1')?.slice(0, 6)).toEqual(['Dec 5, 2026', '$0.00', '$28.99', '35', 'Grocer', 'Groceries']);
+    expect(store.s.links.find((l) => l.id === 'mg_h1')!.pushed).toBeTruthy();
+    expect(script.calls).toEqual(['read', 'apply']);
+  });
   test('a second cycle is a no-op', async () => {
     const script = fakeScript();
     const store = fakeStore([link()]);

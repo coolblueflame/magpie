@@ -1079,7 +1079,9 @@ describe('AppStore: shared sheet link', () => {
       const { s, tx, draft, partner, script } = await sheetStore();
       script.type('2026', ['Dec 2, 2026', '$28.99', '$0.00', '35', 'Grocer', 'Food']);
       await s.sheetSyncNow();
-      const typedId = s.state.sheetRows.find((l) => l.owner === 'sheet')!.id;
+      // The typed row: a claim at first, taken over once the claim is applied (both in this one sync).
+      const typedId = s.state.sheetRows.find((l) => !l.id.startsWith('mg_'))!.id;
+      expect(linkOf(s, typedId)!.owner).toBe('magpie');
       await share(s, tx.id, draft, partner.id);
       await s.sheetSyncNow();
       await s.unshareTransaction(tx.id);
@@ -1129,6 +1131,20 @@ describe('AppStore: shared sheet link', () => {
       // 2899 at 50%: the user's 1449.5 rounds to 1450, the partner takes the 1449 left.
       expect(t.lines.find((l) => l.transferAccountId === partner.id)!.amount).toBe(-1449);
       expect(linkOf(s, `mg_${tx.id}`)!.pushed).toBe('sheethash');
+      expect(undoStack.entries).toHaveLength(1);
+    });
+    test('useSheetReceipt takes the date, total and percent the sheet shows for a purchase she paid, in one entry', async () => {
+      const { s, partner } = await sheetStore(false);
+      const t = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 1884, receipt: { total: 2899, percent: 35 } }, 'Grocer');
+      await s.applyEdits([{ table: 'sheetRows', id: `mg_${t.id}`, create: { year: '2026', owner: 'magpie', transactionId: t.id, personAccountId: partner.id, pushed: 'old', wrote: 'meant' } as Omit<Row, keyof Row> }], 'setup');
+      const sheet = { row: 3, id: `mg_${t.id}`, year: '2026', carryOver: false, date: '2026-12-06', mine: 0, theirs: 4000, percent: 50, where: 'Grocer', what: '', hash: 'sheethash', shown: [] as string[] };
+      s.sheetFlags = [{ kind: 'changedInSheet', rowId: sheet.id, transactionId: t.id, sheet, magpie: [] }];
+      undoStack.clear();
+      await s.useSheetReceipt(sheet.id);
+      const after = s.state.transactions.find((x) => x.id === t.id)!;
+      expect(after).toMatchObject({ date: '2026-12-06', amount: -2000, receipt: { total: 4000, percent: 50 } });
+      expect(after.lines).toEqual([{ amount: -2000, memo: '' }]);
+      expect(linkOf(s, sheet.id)!.pushed).toBe('sheethash');
       expect(undoStack.entries).toHaveLength(1);
     });
     test('writeBackVanished clears pushed so the next cycle writes the row again', async () => {
@@ -1181,6 +1197,21 @@ describe('AppStore: shared sheet link', () => {
     const { s, partner } = await sheetStore(false);
     const t = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 1684, receipt: { total: 4210, percent: 60 } }, 'Bakery');
     expect(s.state.transactions.find((x) => x.id === t.id)!.receipt).toEqual({ total: 4210, percent: 60 });
+  });
+
+  test('editing a row with a receipt: the outflow must be the share of it, and clearing the receipt removes it', async () => {
+    const { s, partner } = await sheetStore(false);
+    const t = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 4000, receipt: { total: 8000, percent: 50 } }, 'Bakery');
+    const draft = draftFromTransaction(s.state.transactions.find((x) => x.id === t.id)!);
+    await expect(s.updateTransaction(t.id, { ...draft, outflow: 4500, receipt: { total: 8000, percent: 50 } }, 'Bakery'))
+      .rejects.toThrow('Your share of $80.00 at their 50% is $40.00, but the outflow says $45.00. Fix the outflow, or clear the receipt total.');
+    // An edit that does not touch the receipt keeps it.
+    await s.updateTransaction(t.id, { ...draft, memo: 'cake' }, 'Bakery');
+    expect(s.state.transactions.find((x) => x.id === t.id)!.receipt).toEqual({ total: 8000, percent: 50 });
+    await s.updateTransaction(t.id, { ...draft, outflow: 4500, receipt: null }, 'Bakery');
+    const after = s.state.transactions.find((x) => x.id === t.id)!;
+    expect(after.receipt).toBeUndefined();
+    expect(after.amount).toBe(-4500);
   });
 
   test('mergeReceipt onto a partner row: the amount is the share of the total, and a different typed amount is refused', async () => {

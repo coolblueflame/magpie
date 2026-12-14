@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cellsFor, cellsHash, readTab } from './sheetLink';
+import { cellsFor, cellsHash, readTab, writesAsHers } from './sheetLink';
 import { isSheetHeader } from './sheet';
 import { autoPayeeId } from './payees';
 import { cells, ID_COL, LINK_HEADER, tab } from './sheetLinkFixture';
@@ -385,6 +385,95 @@ describe('planSheetLink: rows the sheet owns', () => {
     const p = planSheetLink(input({ transactions: [old], links: [{ ...st, id: 'sh_p', year: '2026', owner: 'sheet', transactionId: 't8', seen: 'h' }] }));
     expect(p.flags).toEqual([{ kind: 'partnerRowDeleted', rowId: 'sh_p', transactionId: 't8' }]);
     expect(p.edits).toEqual([]);
+  });
+});
+
+describe('planSheetLink: purchases the partner paid', () => {
+  /** Her $28.99 at her 35%, entered in Magpie: the row holds the user's $18.84 share. */
+  const hersTx = (over: Partial<Transaction> = {}): Transaction => tx({
+    id: 'h1', accountId: 'partner', date: '2026-12-05', amount: -1884, payeeId: 'p1', shared: undefined,
+    source: { kind: 'manual', batchId: 'manual' }, lines: [{ amount: -1884, memo: '', categoryId: 'c1' }],
+    receipt: { total: 2899, percent: 35 }, ...over,
+  });
+  const hersLink = (over: Partial<SheetRowLink> = {}) => magpieLink({ id: 'mg_h1', transactionId: 'h1', personAccountId: 'partner', ...over });
+  const hersRow = () => cells('Dec 5, 2026', '$0.00', '$28.99', '35', 'Grocer', 'Groceries', 'mg_h1');
+  const mgCreate = (p: SheetLinkPlan) => p.edits.find((e) => e.table === 'sheetRows' && e.id === 'mg_h1' && 'create' in e);
+
+  test('writesAsHers: in her account, with a receipt, entered in Magpie', () => {
+    expect(writesAsHers(hersTx(), 'partner')).toBe(true);
+    expect(writesAsHers(hersTx({ receipt: undefined }), 'partner')).toBe(false);
+    expect(writesAsHers(hersTx({ externalId: 'sheet:sh_x' }), 'partner')).toBe(false);
+    expect(writesAsHers(hersTx({ deleted: true }), 'partner')).toBe(false);
+    expect(writesAsHers(hersTx({ accountId: 'card' }), 'partner')).toBe(false);
+  });
+  test('an unlinked purchase she paid gets an mg_ link, and nothing is written until it exists', () => {
+    const p = planSheetLink(input({ transactions: [hersTx()] }));
+    expect(mgCreate(p)).toEqual({ table: 'sheetRows', id: 'mg_h1', create: { owner: 'magpie', year: '2026', transactionId: 'h1', personAccountId: 'partner' } });
+    expect(opsFor(p).filter((o) => o.op === 'upsert')).toEqual([]);
+  });
+  test('a linked purchase she paid is written as her row: nothing from the user, the receipt total from her', () => {
+    const p = planSheetLink(input({ transactions: [hersTx()], links: [hersLink()] }));
+    expect(opsFor(p)[0]).toEqual({ op: 'upsert', id: 'mg_h1', cells: [[0, { date: '2026-12-05' }], [1, 0], [2, 28.99], [3, 35], [4, 'Grocer'], [5, 'Groceries']] });
+    expect(p.upserted).toEqual({ mg_h1: hashOf(hersRow()) });
+    expect(mgCreate(p)).toBeUndefined();
+  });
+  test('rows that do not qualify are never written', () => {
+    for (const t of [hersTx({ receipt: undefined }), hersTx({ externalId: 'sheet:sh_x' }), hersTx({ externalId: 'ynab:abc', receipt: undefined })]) {
+      const p = planSheetLink(input({ transactions: [t] }));
+      expect(mgCreate(p)).toBeUndefined();
+      expect(opsFor(p).filter((o) => o.op === 'upsert')).toEqual([]);
+    }
+  });
+  test('a pre-cutover sheet row with the same share is linked instead of written', () => {
+    const row = cells('Aug 5, 2026', '$0.00', '$28.99', '35', 'Grocer', '', 'sh_a');
+    const p = planSheetLink(input({ tabs: [tab('2026', [row])], transactions: [hersTx({ date: '2026-08-05' })] }));
+    expect(edit(p, 'sheetRows', 'sh_a')).toEqual({ table: 'sheetRows', id: 'sh_a', create: { year: '2026', owner: 'sheet', transactionId: 'h1', seen: hashOf(row) } });
+    expect(edit(p, 'transactions', 'h1')).toMatchObject({ patch: { externalId: 'sheet:sh_a' } });
+    expect(mgCreate(p)).toBeUndefined();
+    expect(p.edits.some((e) => e.table === 'transactions' && 'create' in e)).toBe(false);
+  });
+  test('a pre-cutover sheet row links on the receipt total, so a share stored at the old rounding still matches', () => {
+    // 28.99 at 50%: the share now rounds to 14.50, but a row saved before that holds 14.49.
+    const row = cells('Aug 5, 2026', '$0.00', '$28.99', '50', 'Grocer', '', 'sh_a');
+    const p = planSheetLink(input({ tabs: [tab('2026', [row])], transactions: [hersTx({ date: '2026-08-05', amount: -1449, lines: [{ amount: -1449, memo: '', categoryId: 'c1' }], receipt: { total: 2899, percent: 50 } })] }));
+    expect(edit(p, 'sheetRows', 'sh_a')).toMatchObject({ create: { transactionId: 'h1' } });
+    expect(mgCreate(p)).toBeUndefined();
+  });
+  test('a pre-cutover sheet row never links to a YNAB row, and creates nothing', () => {
+    const row = cells('Aug 5, 2026', '$0.00', '$28.99', '35', 'Grocer', '', 'sh_a');
+    const ynab = tx({ id: 'y1', accountId: 'partner', date: '2026-08-05', amount: -1884, shared: undefined, externalId: 'ynab:1', source: { kind: 'ynab', batchId: 'y' }, lines: [{ amount: -1884, memo: '' }] });
+    const p = planSheetLink(input({ tabs: [tab('2026', [row])], transactions: [ynab] }));
+    expect(edit(p, 'sheetRows', 'sh_a')).toBeUndefined();
+    expect(p.edits.filter((e) => e.table === 'transactions')).toEqual([]);
+  });
+  test('her later sheet row never links to a row Magpie wrote', () => {
+    const later = cells('Dec 6, 2026', '$0.00', '$28.99', '35', 'Grocer', '', 'sh_b');
+    const p = planSheetLink(input({ tabs: [tab('2026', [hersRow(), later])], transactions: [hersTx()], links: [hersLink({ pushed: hashOf(hersRow()), wrote: hashOf(hersRow()) })] }));
+    const link = edit(p, 'sheetRows', 'sh_b') as { create: { transactionId: string } } | undefined;
+    expect(link?.create.transactionId).toBeDefined();
+    expect(link?.create.transactionId).not.toBe('h1');
+  });
+  test('a written row whose receipt is removed is cleared; a deleted one is cleared and keeps its link', () => {
+    const pushed = { pushed: hashOf(hersRow()), wrote: hashOf(hersRow()) };
+    for (const t of [hersTx({ receipt: undefined }), hersTx({ deleted: true })]) {
+      const p = planSheetLink(input({ tabs: [tab('2026', [hersRow()])], transactions: [t], links: [hersLink(pushed)] }));
+      expect(opsFor(p).map((o) => o.op)).toContain('delete');
+      expect(p.edits.find((e) => e.table === 'sheetRows' && e.id === 'mg_h1' && 'patch' in e && (e.patch as { deleted?: boolean }).deleted)).toBeUndefined();
+    }
+  });
+  test('idempotent: once written and read back, planning again does nothing', () => {
+    const settled = input({ tabs: [tab('2026', [hersRow()])], transactions: [hersTx()], links: [hersLink({ pushed: hashOf(hersRow()), wrote: hashOf(hersRow()) })] });
+    expect(planSheetLink(settled)).toEqual({ changes: [], edits: [], flags: [], upserted: {} });
+  });
+  test('a tab with a row not stamped yet holds the write back, since that row may be hers for it', () => {
+    const typed = cells('Dec 5, 2026', '$0.00', '$28.99', '35', 'Grocer', '', '');
+    const p = planSheetLink(input({ tabs: [tab('2026', [typed])], transactions: [hersTx()] }));
+    expect(opsFor(p)[0]).toEqual({ op: 'stampIds' });
+    expect(mgCreate(p)).toBeUndefined();
+  });
+  test('yearsToRead reads the tab of a purchase she paid that is waiting to be written', () => {
+    expect(yearsToRead([hersTx({ date: '2025-11-02' })], [], '2026-12-12', 'partner')).toContain('2025');
+    expect(yearsToRead([hersTx({ date: '2025-11-02', receipt: undefined })], [], '2026-12-12', 'partner')).not.toContain('2025');
   });
 });
 

@@ -279,6 +279,23 @@ export class AppStore {
     ], "use the sheet's percent");
   }
 
+  /**
+   * Changed in the sheet, on a purchase the partner paid → Use the sheet's numbers: the row takes the
+   * date, total and percent the sheet shows, and its amount becomes the user's share; one undo entry.
+   * The payee and category stay Magpie's, so the next cycle writes those back.
+   */
+  async useSheetReceipt(rowId: string): Promise<void> {
+    const f = this.sheetFlag(rowId, 'changedInSheet');
+    const tx = this.transaction(f.transactionId);
+    const receipt = { total: f.sheet.mine + f.sheet.theirs, percent: f.sheet.percent };
+    const amount = -shareSplit(receipt.total, receipt.percent).mine;
+    const categoryId = tx.lines.find((l) => !l.transferAccountId)?.categoryId;
+    await this.commitEdits([
+      { table: 'transactions', id: tx.id, patch: { date: f.sheet.date, amount, receipt, lines: [{ amount, memo: '', ...(categoryId ? { categoryId } : {}) }] } as Partial<Row> },
+      { table: 'sheetRows', id: rowId, patch: { pushed: f.sheet.hash } as Partial<Row> },
+    ], "use the sheet's numbers");
+  }
+
   /** Vanished from the sheet → Write it back: forget that it was written, so the next cycle writes it again. */
   writeBackVanished(rowId: string): Promise<void> {
     return this.patchRow<SheetRowLink>('sheetRows', rowId, { pushed: undefined }, 'write the row back');
@@ -690,9 +707,17 @@ export class AppStore {
     return this.transaction(id);
   }
 
-  /** `shared` undefined keeps the stored share and the draft's lines as edited; an object re-derives the split; null clears it. */
+  /**
+   * `shared` undefined keeps the stored share and the draft's lines as edited; an object re-derives the split; null clears it.
+   * Throws when the draft carries a receipt and the outflow is not the user's share of it.
+   */
   async updateTransaction(id: string, draft: TxDraft, payeeName?: string, shared?: { accountId: string; percent: number } | null): Promise<void> {
     const existing = this.transaction(id);
+    // The row holds the user's share of the receipt, and the sheet is sent the receipt: the two must agree.
+    if (draft.receipt) {
+      const share = shareSplit(draft.receipt.total, draft.receipt.percent).mine, outflow = draft.outflow - draft.inflow;
+      if (outflow !== share) throw new Error(`Your share of ${formatMoney(draft.receipt.total)} at their ${draft.receipt.percent}% is ${formatMoney(share)}, but the outflow says ${formatMoney(outflow)}. Fix the outflow, or clear the receipt total.`);
+    }
     const sheet = await this.sheetShareEdits(id, this.draftBase(draft), this.draftPayeeName(draft, payeeName), shared, existing);
     const { fields, edits } = this.resolveDraft(draft, payeeName, shared, existing, sheet.claim);
     edits.push({ table: 'transactions', id, patch: fields as Partial<Row> }, ...sheet.edits);
