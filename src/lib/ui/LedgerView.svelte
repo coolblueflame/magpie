@@ -125,6 +125,46 @@
     await app.deleteTransaction(row.txId);
     undoToast('Deleted transaction');
   }
+  // Ticked rows, by ledger row id, for the actions that change several rows in one undo entry.
+  let selected = $state<Record<string, boolean>>({});
+  let bulkTarget = $state<LineTarget>({ type: 'none' });
+  let deleteArmed = $state(false);
+  let bulkError = $state('');
+  const shown = $derived(rows.slice(0, limit));
+  const picked = $derived(rows.filter((r) => selected[r.id]));
+  /** Each transaction once: a ledger row and the transaction it belongs to are not always one to one. */
+  const pickedTx = $derived([...new Set(picked.map((r) => r.txId))]);
+  // A split keeps its own lines, and the far side of a transfer is the other account's row to categorise.
+  const retargetable = $derived(picked.filter((r) => !r.far && app.state.transactions.find((t) => t.id === r.txId)?.lines.length === 1));
+  const allShown = $derived(shown.length > 0 && shown.every((r) => selected[r.id]));
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  function clearSelection() { selected = {}; bulkTarget = { type: 'none' }; deleteArmed = false; bulkError = ''; }
+  function selectAll(on: boolean) { selected = on ? Object.fromEntries(shown.map((r) => [r.id, true])) : {}; deleteArmed = false; }
+  async function bulk(run: () => Promise<string>) {
+    bulkError = '';
+    try {
+      const message = await run();
+      clearSelection();
+      undoToast(message);
+    } catch (e) { bulkError = (e as Error).message; }
+  }
+  const bulkRetarget = () => bulk(async () => {
+    const { changed } = await app.retargetAll(retargetable.map((r) => r.txId), bulkTarget);
+    return `Changed ${plural(changed, 'row', 'rows')}`;
+  });
+  const bulkCleared = (cleared: 'cleared' | 'uncleared') => bulk(async () => {
+    await app.setClearedAll(pickedTx, id, cleared);
+    return `Marked ${plural(pickedTx.length, 'row', 'rows')} ${cleared}`;
+  });
+  function bulkDelete() {
+    if (!deleteArmed) { deleteArmed = true; return; }
+    editing = null;
+    void bulk(async () => {
+      await app.deleteTransactions(pickedTx);
+      return `Deleted ${plural(pickedTx.length, 'row', 'rows')}`;
+    });
+  }
+
   async function toggleCleared(row: LedgerRow) {
     await app.setCleared(row.txId, id, row.cleared === 'cleared' ? 'uncleared' : 'cleared');
   }
@@ -191,11 +231,34 @@
     {#if editing === 'new'}
       <TransactionEditor draft={emptyDraft(id, todayKey())} onSave={(d, p, s) => save(null, d, p, s)} onCancel={() => (editing = null)} onOutside={() => (editing = null)} />
     {/if}
+    {#if picked.length}
+      <div class="bulk" data-testid="bulk-bar">
+        <span data-testid="bulk-count">{picked.length} selected</span>
+        <CategoryPicker testid="bulk-target" mode="categories" accountId={id} value={bulkTarget} onChange={(t) => (bulkTarget = t)} />
+        <button data-testid="bulk-apply" disabled={bulkTarget.type === 'none' || !retargetable.length} onclick={() => void bulkRetarget()}>
+          Change category of {plural(retargetable.length, 'row', 'rows')}
+        </button>
+        <button data-testid="bulk-cleared" onclick={() => void bulkCleared('cleared')}>Mark cleared</button>
+        <button data-testid="bulk-uncleared" onclick={() => void bulkCleared('uncleared')}>Mark uncleared</button>
+        <button data-testid="bulk-delete" class="danger" class:armed={deleteArmed} onclick={bulkDelete} onblur={() => (deleteArmed = false)}>
+          {deleteArmed ? `Delete ${plural(pickedTx.length, 'row', 'rows')}? Click again` : 'Delete'}
+        </button>
+        <button data-testid="bulk-clear" onclick={clearSelection}>Clear selection</button>
+        {#if picked.length > retargetable.length}
+          {@const n = picked.length - retargetable.length}
+          <span class="dim" data-testid="bulk-left-alone">{plural(n, 'selected row is a split or the other side of a transfer and keeps its category.', 'selected rows are splits or the other side of transfers and keep their categories.')}</span>
+        {/if}
+        {#if picked.some((r) => r.far)}<span class="dim">Deleting the other side of a transfer deletes the whole transfer.</span>{/if}
+        {#if bulkError}<span class="error" data-testid="bulk-error">{bulkError}</span>{/if}
+      </div>
+    {/if}
     <table>
-      <thead><tr><th>Date</th><th>Payee</th><th>Category</th><th>Memo</th><th class="money">Outflow</th><th class="money">Inflow</th><th class="money">Balance</th><th>C</th></tr></thead>
+      <thead><tr><th class="pick"><input type="checkbox" data-testid="sel-all" aria-label="Select every row shown" checked={allShown} onchange={(e) => selectAll(e.currentTarget.checked)} /></th><th>Date</th><th>Payee</th><th>Category</th><th>Memo</th><th class="money">Outflow</th><th class="money">Inflow</th><th class="money">Balance</th><th>C</th></tr></thead>
       <tbody>
         {#each rows.slice(0, limit) as row (row.id)}
           <tr data-testid={`row-${row.id}`} class:far={row.far} class:isnew={row.status === 'new'} class:focus={row.id === highlighted} onclick={() => (editing = editing === row.id ? null : row.id)}>
+            <td class="pick" onclick={(e) => e.stopPropagation()}><input type="checkbox" data-testid={`sel-${row.id}`} aria-label="Select this row"
+              checked={!!selected[row.id]} onchange={(e) => { selected[row.id] = e.currentTarget.checked; deleteArmed = false; }} /></td>
             <td class="date">{row.date}</td>
             <td>{payeeName(row.payeeId)}</td>
             <td>{label(row.kind)}{#if !row.far && sharedOf(row.txId)} <span class="shared" data-testid={`shared-${row.id}`}>· shared {sharedOf(row.txId)!.percent}%</span>{/if}{#if row.status === 'new'} <span class="badge" data-testid={`new-${row.id}`}>new</span>{/if}</td>
@@ -208,7 +271,7 @@
           </tr>
           {#if editing === row.id}
             {@const e = draftFor(row)}
-            <tr class="editrow"><td colspan="8">
+            <tr class="editrow"><td colspan="9">
               <TransactionEditor draft={e.draft} txId={row.txId} payeeName={e.payee} note={e.note} shared={e.shared}
                 onSave={(d, p, s) => save(row, d, p, s)} onCancel={() => (editing = null)} onDelete={() => void remove(row)}
                 onOutside={(target) => { if (!target.closest(`[data-testid="row-${row.id}"]`)) editing = null; }} />
@@ -254,4 +317,9 @@
   .clr { border: none; padding: 0 4px; color: var(--dim); }
   .clr.on { color: var(--teal); }
   tr.editrow td { padding: 8px; }
+  th.pick, td.pick { width: 1%; padding-right: 0; }
+  .bulk { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; margin-bottom: 8px;
+    background: var(--bg1); border: 1px solid var(--blue-deep); border-radius: 8px; }
+  .bulk .danger { color: var(--red); border-color: var(--red); }
+  .bulk .armed { background: var(--red); color: var(--bg0); }
 </style>

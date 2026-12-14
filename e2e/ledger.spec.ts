@@ -236,3 +236,59 @@ test('a row editor closes on a click outside it, and stays open with a prompt wh
   await expect(page.getByTestId('editor')).toHaveCount(1);
   await expect(page.getByTestId('ed-unsaved')).toHaveCount(0);
 });
+
+test('ledger rows can be selected to change category, mark cleared or delete together', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-accounts').click();
+  await page.getByTestId('acct-acc_card').click();
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+
+  // A tick selects without opening the row's editor.
+  await page.getByTestId('sel-seed_t14').check();
+  await page.getByTestId('sel-seed_t15').check();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+  await expect(page.getByTestId('bulk-count')).toHaveText('2 selected');
+  await page.getByTestId('bulk-target').selectOption('cat:cat_fun');
+  await page.getByTestId('bulk-apply').click();
+  await expect(page.getByTestId('undo-toast')).toContainText('Changed 2 rows');
+  await expect(page.getByTestId('row-seed_t14')).toContainText('Fun');
+  await expect(page.getByTestId('row-seed_t15')).toContainText('Fun');
+  await expect(page.getByTestId('row-seed_t13')).toContainText('Groceries');
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+
+  // The far side of a transfer keeps its own lines.
+  await page.getByTestId('sel-seed_t10:0').check();
+  await page.getByTestId('sel-seed_t13').check();
+  await page.getByTestId('bulk-target').selectOption('cat:cat_fun');
+  await expect(page.getByTestId('bulk-apply')).toHaveText('Change category of 1 row');
+  await expect(page.getByTestId('bulk-left-alone')).toContainText('1 selected row');
+  await page.getByTestId('bulk-clear').click();
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+
+  // Select all, then mark uncleared and cleared: the transfer's side in this account follows.
+  await page.getByTestId('sel-all').check();
+  const n = await page.locator('[data-testid^="sel-seed_"]').count();
+  await expect(page.getByTestId('bulk-count')).toHaveText(`${n} selected`);
+  await page.getByTestId('bulk-uncleared').click();
+  await expect(page.getByTestId('clr-seed_t10:0')).toHaveText('○');
+  await expect(page.getByTestId('clr-seed_t13')).toHaveText('○');
+  await page.getByTestId('sel-all').check();
+  await page.getByTestId('bulk-cleared').click();
+  await expect(page.getByTestId('clr-seed_t10:0')).toHaveText('●');
+  await expect(page.getByTestId('clr-seed_t14')).toHaveText('●');
+  await expect(page.getByTestId('undo-toast')).toContainText(`Marked ${n} rows cleared`);
+
+  // Delete asks for a second click, and one undo brings both back.
+  await page.getByTestId('sel-seed_t14').check();
+  await page.getByTestId('sel-seed_t15').check();
+  await page.getByTestId('bulk-delete').click();
+  await expect(page.getByTestId('bulk-delete')).toHaveText('Delete 2 rows? Click again');
+  await expect(page.getByTestId('row-seed_t14')).toHaveCount(1);
+  await page.getByTestId('bulk-delete').click();
+  await expect(page.getByTestId('row-seed_t14')).toHaveCount(0);
+  await expect(page.getByTestId('row-seed_t15')).toHaveCount(0);
+  await expect(page.getByTestId('row-seed_t13')).toHaveCount(1);
+  await page.getByTestId('undo-toast-button').click();
+  await expect(page.getByTestId('row-seed_t14')).toHaveCount(1);
+  await expect(page.getByTestId('row-seed_t15')).toHaveCount(1);
+});
