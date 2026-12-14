@@ -10,6 +10,8 @@ export interface CategoryStats {
   /** Activity in the last complete month. */
   lastMonth: Cents;
   firstMonth: MonthKey | null;
+  /** Net activity over every month, the current one included: spending minus money back in. Assignments never count. */
+  lifetime: Cents;
 }
 
 /**
@@ -23,7 +25,8 @@ export function categoryStats(activity: Map<MonthKey, Cents> | undefined, curren
   const lastMonth = activity?.get(lastComplete) ?? 0;
   const months = activity ? [...activity.keys()].filter((m) => m <= lastComplete).sort() : [];
   const firstMonth = months[0] ?? null;
-  if (!firstMonth || !activity) return { allTimeAvg: null, trailing12Avg: null, lastMonth, firstMonth: null };
+  const lifetime = activity ? [...activity.values()].reduce((s, v) => s + v, 0) : 0;
+  if (!firstMonth || !activity) return { allTimeAvg: null, trailing12Avg: null, lastMonth, firstMonth: null, lifetime };
   const avg = (from: MonthKey): Cents => {
     const span = monthsBetween(from, lastComplete);
     const sum = span.reduce((s, m) => s + (activity.get(m) ?? 0), 0);
@@ -34,5 +37,6 @@ export function categoryStats(activity: Map<MonthKey, Cents> | undefined, curren
     trailing12Avg: avg(maxMonth(firstMonth, addMonths(lastComplete, -11))),
     lastMonth,
     firstMonth,
+    lifetime,
   };
 }

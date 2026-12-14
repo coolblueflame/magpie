@@ -192,7 +192,7 @@
     <thead>
       <tr>
         <th>Category</th><th class="money">Goal</th><th class="money">Assigned</th><th class="money">Activity</th><th class="money">Available</th>
-        {#if showStats}<th class="money stat">Avg (all)</th><th class="money stat">Avg (12 mo)</th><th class="money stat">Last month</th>{/if}
+        {#if showStats}<th class="money stat">Avg (all)</th><th class="money stat">Avg (12 mo)</th><th class="money stat">Last month</th><th class="money stat" title="Every transaction on the category, ever, with money back in netted against spending. Assigning money doesn't count.">Lifetime</th>{/if}
       </tr>
     </thead>
     <tbody>
@@ -212,10 +212,10 @@
           <td class="money" data-testid={`group-assigned-${g.id}`}>{formatMoney(t.assigned)}</td>
           <td class={`money ${tone(t.activity)}`} data-testid={`group-activity-${g.id}`}>{formatMoney(t.activity)}</td>
           <td class={`money ${tone(t.available)}`} data-testid={`group-available-${g.id}`}>{formatMoney(t.available)}</td>
-          {#if showStats}<td></td><td></td><td></td>{/if}
+          {#if showStats}<td></td><td></td><td></td><td></td>{/if}
         </tr>
         {#if addingIn === g.id}
-          <tr><td colspan={showStats ? 8 : 5}>
+          <tr><td colspan={showStats ? 9 : 5}>
             <input data-testid={`new-category-${g.id}`} placeholder="Category name" bind:value={addDraft} use:focusOnMount
               onkeydown={(e) => { if (e.key === 'Enter') void commitAdd(); if (e.key === 'Escape') addingIn = null; }} onblur={() => void commitAdd()} />
           </td></tr>
@@ -268,6 +268,7 @@
               <td class={`money stat ${tone(s.allTimeAvg ?? 0)}`} data-testid={`avg-all-${c.id}`}>{fmtAvg(s.allTimeAvg)}</td>
               <td class={`money stat ${tone(s.trailing12Avg ?? 0)}`} data-testid={`avg-12-${c.id}`}>{fmtAvg(s.trailing12Avg)}</td>
               <td class={`money stat ${tone(s.lastMonth)}`} data-testid={`last-${c.id}`}>{formatMoney(s.lastMonth)}</td>
+              <td class={`money stat ${tone(s.lifetime)}`} data-testid={`lifetime-${c.id}`}>{formatMoney(s.lifetime)}</td>
             {/if}
           </tr>
         {/each}

@@ -89,8 +89,17 @@ test('stats columns and their toggle', async ({ page }) => {
   await expect(page.getByTestId('last-cat_groc')).toHaveText('-$620.00');
   await expect(page.getByTestId('avg-all-cat_fun')).toHaveText('-$100.00');
   await expect(page.getByTestId('last-cat_fun')).toHaveText('$0.00');
+  // Lifetime is every transaction on the category, this month's included; assigning money doesn't move it.
+  await expect(page.getByTestId('lifetime-cat_groc')).toHaveText('-$1,193.45');
+  await expect(page.getByTestId('lifetime-cat_fun')).toHaveText('-$200.00');
+  await page.getByTestId('assigned-cat_fun').click();
+  await page.getByTestId('assigned-input-cat_fun').fill('50');
+  await page.getByTestId('assigned-input-cat_fun').press('Enter');
+  await expect(page.getByTestId('assigned-cat_fun')).toHaveText('$50.00');
+  await expect(page.getByTestId('lifetime-cat_fun')).toHaveText('-$200.00');
   await page.getByTestId('show-stats').uncheck();
   await expect(page.getByTestId('avg-all-cat_groc')).toHaveCount(0);
+  await expect(page.getByTestId('lifetime-cat_groc')).toHaveCount(0);
 });
 
 test('goal edits, rename, hide, add category and group', async ({ page }) => {

@@ -19,9 +19,15 @@ describe('categoryStats', () => {
     expect(s.trailing12Avg).toBe(Math.round(-40000 / 3));
     expect(s.lastMonth).toBe(-10000);
   });
-  test('the current month is ignored; no history gives nulls', () => {
-    expect(categoryStats(new Map([['2026-09', -500]]), '2026-09')).toEqual({ allTimeAvg: null, trailing12Avg: null, lastMonth: 0, firstMonth: null });
-    expect(categoryStats(undefined, '2026-09')).toEqual({ allTimeAvg: null, trailing12Avg: null, lastMonth: 0, firstMonth: null });
+  test('the current month is ignored by the averages; no history gives nulls', () => {
+    expect(categoryStats(new Map([['2026-09', -500]]), '2026-09')).toEqual({ allTimeAvg: null, trailing12Avg: null, lastMonth: 0, firstMonth: null, lifetime: -500 });
+    expect(categoryStats(undefined, '2026-09')).toEqual({ allTimeAvg: null, trailing12Avg: null, lastMonth: 0, firstMonth: null, lifetime: 0 });
+  });
+  test('lifetime nets money back into the category against spending, in every month including this one', () => {
+    // Spent 300 and 200, paid back 500 last month, spent 40 so far this month.
+    const s = categoryStats(new Map([['2026-06', -30000], ['2026-07', -20000], ['2026-08', 50000], ['2026-09', -4000]]), '2026-09');
+    expect(s.lifetime).toBe(-4000);
+    expect(categoryStats(new Map([['2026-07', -20000], ['2026-08', -1000]]), '2026-09').lifetime).toBe(-21000);
   });
   test('rounding is symmetric around zero', () => {
     expect(categoryStats(new Map([['2026-07', -1001], ['2026-08', 0]]), '2026-09').allTimeAvg).toBe(-501);

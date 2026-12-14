@@ -55,7 +55,9 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
 - Category balances roll forward including negatives. Ready to Assign is one global pool.
   The monthly goal fills on a click (one category or all, each to its own goal), never
   automatically, so future months can be partly funded without going negative.
-- Stats on the budget row: all-time monthly average, trailing 12 complete months, last month.
+- Stats on the budget row: all-time monthly average, trailing 12 complete months, last month,
+  and lifetime (net activity over all time, money back in netted against spending; assignments
+  never count).
 - Credit cards are ordinary accounts that go negative. No card-specific tooling.
 - Transactions enter almost only by file import; re-importing overlapping files is normal, so
   import is idempotent and matching is core. No formal statement reconciliation; cleared and
