@@ -233,7 +233,7 @@
                   onkeydown={(e) => { if (e.key === 'Enter') void commitRename('category', c.id, c.name); if (e.key === 'Escape') renaming = null; }}
                   onblur={() => void commitRename('category', c.id, c.name)} />
               {:else}
-                {c.name}<RowMenu testid={`menu-${c.id}`} items={categoryItems(c)} />
+                <button class="catname" data-testid={`cat-open-${c.id}`} title="Show its transactions" onclick={() => navigate({ name: 'category', id: c.id, month })}>{c.name}</button><RowMenu testid={`menu-${c.id}`} items={categoryItems(c)} />
               {/if}
             </td>
             <td class="money"><div class="wrap">
@@ -279,6 +279,9 @@
 
 <style>
   .budget { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
+  /* Reads as the plain name; a hover says it opens the category's transactions. */
+  .catname { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
+  .catname:hover { text-decoration: underline; color: var(--blue); }
   header { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
   h2 { margin: 0; min-width: 120px; text-align: center; }
   .rta { margin-left: auto; display: flex; align-items: baseline; gap: 10px; position: relative; }

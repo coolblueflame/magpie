@@ -69,6 +69,13 @@ This file records where the project stands and what is left, so work can resume 
 - **Sheet**: What is "Category - memo" when a row has a memo. Payments between the user and the partner (a whole transfer to or from her account after the cutover) are Magpie rows too, as the payer paying it all at the other's 100% (`writesAsPayment` in `sheetLink.ts`). The owner reconciled the partner's account against the sheet on 2026-12-14 to within 3 cents (a hand-typed 2026 carry-over was $18.20 stale; a payment was missing from the sheet).
 - A bank memo on a payment or shared row goes into the sheet as the bank wrote it, account digits included. Decided with the owner (2026-12-14): fine as is, since the sheet is private to the two of them; no filtering wanted.
 
+## Category view and the expense report (2026-12-14)
+
+- **Lifetime** stat on the budget: a category's net activity over all time, money back in netted against spending, assignments never counted.
+- **Review** is wider (1600px), payee and memo wrap, and Transfer with … sits under Confirm and Edit.
+- **Category view** (`#/category/<id>[/<YYYY-MM>]`): a category's name on the budget opens its lines for the budget's month, any month, or all time, with Activity and Lifetime totals and the editor on a row click. Lines and amounts: `src/lib/domain/categoryView.ts` (the budget's own `lineEffect`, so totals match the budget).
+- **Next: receipt photos and the expense report**, Parts B and C of `docs/superpowers/specs/2026-12-14-receipts-and-expense-report-design.md`, approved by the owner on 2026-12-14. Part A (the category view) is the plan `docs/superpowers/plans/2026-12-14-category-view.md`; B and C get plans of their own. The owner's sample sheet and PDF are in `private/`.
+
 ## Picking it up on another machine
 
 1. Clone the repo and run `npm ci`. Read `CLAUDE.md` and the spec before changing anything.
@@ -90,7 +97,7 @@ This file records where the project stands and what is left, so work can resume 
    - Several categories at once. Small multiples would be the form.
    - Assigned vs spent over time (spec §10). The budget header already shows both for one month.
 6. **Mobile helper view:** a read-mostly companion, now that sync exists (spec §10).
-7. **Work expenses** (owner's idea, 2026-12-13; start it when the owner next has expenses to submit): mark a row as a work expense, build a month's expense sheet for the employer's accounting department with the receipt photos attached, and track what the employer owes until reimbursements clear it. Open questions: the accounting department's sheet format; how the owed amount is held (an on-budget account for the employer, like a person account, is the obvious fit); and where the photos come from, since the receipt reader never stores them (re-read from the folder when the sheet is built, or keep only work receipts).
+7. **Work expenses**: under way as the receipts and expense report spec (above). Decided with the owner: reimbursable expenses go to their own category and no employer account is kept; what is owed is that category's balance.
 8. **Select several rows at once**: done in an account's ledger (tick rows or select all shown; change category, mark cleared or uncleared, delete; each one undo entry; a split or a transfer's far side keeps its category; the store calls are the single-row ones in bulk, so sheet rows and claims follow the same rules). Not built: setting the payee on several rows, and selection in Search or Review.
 
 Items 3 to 8 are in the order the last notes left them, not ranked. Spec §10 also lists the loan chart, payee suggestions for new descriptors and the live sheet link, and all three are built (phase 6b, `8435cb9`, and the sheet link above). A light theme is not planned, since the app is dark only. Spec §11 lists what is out of scope.

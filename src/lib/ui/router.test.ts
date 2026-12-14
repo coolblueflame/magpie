@@ -1,0 +1,14 @@
+import { describe, expect, test } from 'vitest';
+import { parseHash, toHash } from './router.svelte';
+
+describe('category route', () => {
+  test('parses a month, all time, and ignores a malformed month', () => {
+    expect(parseHash('#/category/cat_x/2026-08')).toEqual({ name: 'category', id: 'cat_x', month: '2026-08' });
+    expect(parseHash('#/category/cat_x')).toEqual({ name: 'category', id: 'cat_x' });
+    expect(parseHash('#/category/cat_x/nonsense')).toEqual({ name: 'category', id: 'cat_x' });
+  });
+  test('round-trips both forms', () => {
+    expect(parseHash(toHash({ name: 'category', id: 'cat_x', month: '2026-08' }))).toEqual({ name: 'category', id: 'cat_x', month: '2026-08' });
+    expect(parseHash(toHash({ name: 'category', id: 'cat_x' }))).toEqual({ name: 'category', id: 'cat_x' });
+  });
+});

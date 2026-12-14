@@ -15,6 +15,7 @@
   import ChartsView from './lib/ui/ChartsView.svelte';
   import UndoHistory from './lib/ui/UndoHistory.svelte';
   import SearchView from './lib/ui/SearchView.svelte';
+  import CategoryView from './lib/ui/CategoryView.svelte';
   import QuickAddView from './lib/ui/QuickAddView.svelte';
   import AlertsBell from './lib/ui/AlertsBell.svelte';
   const hasLoans = $derived(app.state.accounts.some((a) => a.kind === 'loan' && !a.closed));
@@ -130,6 +131,8 @@
     <SearchView />
   {:else if router.current.name === 'add'}
     <QuickAddView />
+  {:else if router.current.name === 'category'}
+    {#key router.current.id}<CategoryView id={router.current.id} month={router.current.month} />{/key}
   {:else}
     <BudgetView />
   {/if}

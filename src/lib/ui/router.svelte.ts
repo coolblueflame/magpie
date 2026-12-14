@@ -1,9 +1,10 @@
-/** Hash router. #/ and #/budget/<YYYY-MM> show the budget; #/settings the settings; #/add the quick add. */
+/** Hash router. #/ and #/budget/<YYYY-MM> show the budget; #/settings the settings; #/add the quick add; #/category/<id>[/<YYYY-MM>] one category's transactions. */
 import type { MonthKey } from '../domain/types';
 
 export type Route =
   | { name: 'budget'; month?: MonthKey } | { name: 'settings' } | { name: 'import'; accountId?: string }
-  | { name: 'accounts' } | { name: 'account'; id: string; focus?: string } | { name: 'review' } | { name: 'payees' } | { name: 'loans' } | { name: 'charts' } | { name: 'search'; q?: string } | { name: 'add' };
+  | { name: 'accounts' } | { name: 'account'; id: string; focus?: string } | { name: 'review' } | { name: 'payees' } | { name: 'loans' } | { name: 'charts' } | { name: 'search'; q?: string } | { name: 'add' }
+  | { name: 'category'; id: string; month?: MonthKey };
 
 function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -16,6 +17,10 @@ function parse(hash: string): Route {
   if (parts[0] === 'loans') return { name: 'loans' };
   if (parts[0] === 'charts') return { name: 'charts' };
   if (parts[0] === 'add') return { name: 'add' };
+  if (parts[0] === 'category' && parts[1]) {
+    const id = decodeURIComponent(parts[1]);
+    return parts[2] && /^\d{4}-\d{2}$/.test(parts[2]) ? { name: 'category', id, month: parts[2] } : { name: 'category', id };
+  }
   if (parts[0] === 'search') return parts[1] ? { name: 'search', q: decodeURIComponent(parts.slice(1).join('/')) } : { name: 'search' };
   if (parts[0] === 'budget' && parts[1] && /^\d{4}-\d{2}$/.test(parts[1])) return { name: 'budget', month: parts[1] };
   return { name: 'budget' };
@@ -31,6 +36,7 @@ export function toHash(r: Route): string {
   if (r.name === 'loans') return '#/loans';
   if (r.name === 'charts') return '#/charts';
   if (r.name === 'add') return '#/add';
+  if (r.name === 'category') return `#/category/${encodeURIComponent(r.id)}${r.month ? `/${r.month}` : ''}`;
   if (r.name === 'search') return r.q ? `#/search/${encodeURIComponent(r.q)}` : '#/search';
   return r.month ? `#/budget/${r.month}` : '#/';
 }
@@ -46,6 +52,9 @@ class Router {
 }
 
 export const router = new Router();
+
+/** The route a hash names; exported for tests. */
+export { parse as parseHash };
 
 export function navigate(r: Route): void {
   window.location.hash = toHash(r);
