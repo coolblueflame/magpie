@@ -59,6 +59,15 @@ This file records where the project stands and what is left, so work can resume 
 - **Earmarks** on tracking accounts: the balance split across goals (budget categories) from a start date; price moves spread by bucket size, transfers carry their budget category into its bucket. Design: `docs/superpowers/specs/2026-12-13-earmarks-design.md`. Rule: `src/lib/domain/earmarks.ts`.
 - The owner's mortgage is migrated (2026-12-13): lender file imported, two-week transfers matched, interest twice-yearly compounding confirmed against every interest row in the file.
 
+## Review and sheet polish (2026-12-14)
+
+- **Review**: payee and memo are editable on each row; a changed payee merges the old one into it, so later statements with the old descriptor land on the new name. A row click (or Edit…) opens the full editor for splits and sharing. A transfer to a tracking account asks for its budget category there.
+- **Category picker** filters as you type, across group, category and account names (`src/lib/ui/pickerOptions.ts`).
+- **Editor**: Split sits under Category, Shared with under Split. Click outside an unchanged editor closes it; with changes it asks to save or cancel first.
+- **Shared rows** read as their category ("Groceries · shared 35%"), not "Split (2)".
+- **Sheet**: What is "Category - memo" when a row has a memo. Payments between the user and the partner (a whole transfer to or from her account after the cutover) are Magpie rows too, as the payer paying it all at the other's 100% (`writesAsPayment` in `sheetLink.ts`). The owner reconciled the partner's account against the sheet on 2026-12-14 to within 3 cents (a hand-typed 2026 carry-over was $18.20 stale; a payment was missing from the sheet).
+- **Possible follow-up:** a bank memo on a payment or shared row goes into the sheet as typed by the bank, account digits included; the owner cleared the one that had them. If more turn up, decide whether Magpie should leave bank memos out of the sheet.
+
 ## Picking it up on another machine
 
 1. Clone the repo and run `npm ci`. Read `CLAUDE.md` and the spec before changing anything.
@@ -72,7 +81,7 @@ This file records where the project stands and what is left, so work can resume 
 ## To do
 
 1. **Version 1.0.0** once the owner says the current round of categorising and budgeting is done (now 0.9.0; the versioning rule is in `CLAUDE.md`).
-2. **Owner feedback from budgeting for real.** It was expected after the week of 2026-09-07, and nothing has shipped since. Ask for it before starting anything below.
+2. **Owner feedback from budgeting for real.** The owner finishes reviewing transactions and starts the budget tools from 2026-12-14, and will send feedback then. Ask for it before starting anything below.
 3. **Payee cleanup tooling** for what a first import leaves behind. Already built: rename, merge and aliases in `#/payees`, plus Review offering the closest existing payee for an unknown statement descriptor (`8435cb9`).
 4. **Investment statement import** from the broker's spreadsheet export (xlsx). The broker's CSV export is the easier route.
 5. **Charts:**
