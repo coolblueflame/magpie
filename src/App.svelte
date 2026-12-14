@@ -139,7 +139,9 @@
 <style>
   nav { display: flex; align-items: center; gap: 8px; padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--bg1); }
   .spacer { flex: 1; }
-  .search { width: 200px; font-size: 0.9rem; }
+  /* The buttons keep their width on one line; the search box gives up the room when the window is narrow. */
+  nav > button { flex-shrink: 0; white-space: nowrap; }
+  .search { width: 200px; min-width: 60px; flex-shrink: 1; font-size: 0.9rem; }
   .sync { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); font-size: 0.85rem; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--teal); }
   .sync.syncing .dot { background: var(--blue); }
@@ -147,7 +149,7 @@
   .sync.error, .sync.offline { color: var(--red); border-color: var(--red); }
   .brand { color: var(--blue); font-weight: 700; margin-right: 12px; display: inline-flex; align-items: center; gap: 6px; }
   .mark { border-radius: 5px; display: block; }
-  .badge { background: var(--amber); color: var(--bg0); border-radius: 999px; padding: 0 6px; font-size: 0.8rem; font-weight: 600; }
+  .badge { background: var(--amber); color: var(--bg0); border-radius: 999px; padding: 0 6px; margin-left: 6px; font-size: 0.8rem; font-weight: 600; }
   .boot { color: var(--dim); padding: 24px; }
   .add { border-color: var(--blue); color: var(--blue); }
 </style>
