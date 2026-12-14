@@ -8,6 +8,7 @@
   import type { LineTarget } from '../domain/transactions';
   import type { SheetFlag } from '../domain/sheetLink';
   import CategoryPicker from './CategoryPicker.svelte';
+  import { needsCategory } from '../domain/ledger';
 
   const accountsById = $derived(new Map(app.state.accounts.map((a) => [a.id, a])));
   const items = $derived(app.state.transactions
@@ -32,6 +33,9 @@
     undoToast('Merged payee');
   }
   const targetFor = (id: string, payeeId?: string) => picks[id] ?? prefill(payeeId);
+  /** A transfer between a budget account and a tracking one is spending or income, so it needs a budget category (spec §4.3). */
+  const xferNeedsCategory = (accountId: string, t: LineTarget) => t.type === 'transfer' && !!accountsById.get(accountId)
+    && needsCategory({ transferAccountId: t.accountId, amount: 0, memo: '' }, accountsById.get(accountId)!, accountsById.get(t.accountId));
   const prefilled = $derived(items.filter((t) => !picks[t.id] && prefill(t.payeeId).type !== 'none'));
   const payeeName = (pid?: string) => (pid ? app.state.payees.find((p) => p.id === pid)?.name ?? '' : '');
   const accountName = (aid: string) => accountsById.get(aid)?.name ?? '';
@@ -237,6 +241,7 @@
       <tbody>
         {#each items as t (t.id)}
           {@const same = sameAs(t.payeeId)}
+          {@const target = targetFor(t.id, t.payeeId)}
           <tr data-testid={`rv-${t.id}`} class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'}>
             <td>{accountName(t.accountId)}</td>
             <td class="date">{t.date}</td>
@@ -246,7 +251,12 @@
             <td><input class="cell" data-testid={`rv-memo-${t.id}`} aria-label="Memo" title={t.memo} value={t.memo} onkeydown={(e) => fieldKey(e, t.memo)} onchange={(e) => void edit(t.id, { memo: e.currentTarget.value })} /></td>
             <td class={`money ${t.amount < 0 ? 'neg' : 'pos'}`}>{formatMoney(t.amount)}</td>
             <td onkeydown={(e) => { if (e.key === 'Enter') void confirm(t.id, t.payeeId); }}>
-              <CategoryPicker testid={`rv-target-${t.id}`} value={targetFor(t.id, t.payeeId)} accountId={t.accountId} onChange={(v) => (picks[t.id] = v)} />
+              <CategoryPicker testid={`rv-target-${t.id}`} value={target} accountId={t.accountId} onChange={(v) => (picks[t.id] = v)} />
+              {#if target.type === 'transfer' && xferNeedsCategory(t.accountId, target)}
+                <CategoryPicker testid={`rv-xfer-category-${t.id}`} mode="categories" accountId={t.accountId}
+                  value={target.categoryId ? { type: 'category', categoryId: target.categoryId } : { type: 'none' }}
+                  onChange={(c) => (picks[t.id] = { ...target, categoryId: c.type === 'category' ? c.categoryId : undefined })} />
+              {/if}
             </td>
             <td><button data-testid={`rv-confirm-${t.id}`} class="primary" onclick={() => void confirm(t.id, t.payeeId)}>Confirm</button></td>
           </tr>

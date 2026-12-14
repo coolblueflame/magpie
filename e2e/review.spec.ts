@@ -76,3 +76,25 @@ test('a review row\'s payee and memo can be changed in place, and a known payee 
   await expect(page.getByText('Corner Shop', { exact: true })).toBeVisible();
   await expect(page.getByText('Grocer', { exact: true })).toHaveCount(0);
 });
+
+test('a review row sent to a tracking account takes its budget category there', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-review').click();
+
+  // A transfer between two budget accounts needs no category.
+  await page.getByTestId('rv-target-seed_t14').selectOption('xfer:acc_chq');
+  await expect(page.getByTestId('rv-xfer-category-seed_t14')).toHaveCount(0);
+
+  await page.getByTestId('rv-target-seed_t14').selectOption('xfer:acc_inv');
+  await expect(page.getByTestId('rv-xfer-category-seed_t14')).toBeVisible();
+  await page.getByTestId('rv-xfer-category-seed_t14').selectOption('cat:cat_save');
+  await page.getByTestId('rv-confirm-seed_t14').click();
+  await expect(page.getByTestId('rv-seed_t14')).toHaveCount(0);
+  await expect(page.getByTestId('rv-seed_t15')).toHaveCount(1);
+
+  await page.goto('./#/account/acc_card');
+  await expect(page.getByTestId('row-seed_t14')).toContainText('Brokerage');
+  await page.getByTestId('row-seed_t14').click();
+  await expect(page.getByTestId('ed-target')).toHaveValue('xfer:acc_inv');
+  await expect(page.getByTestId('ed-xfer-category')).toHaveValue('cat:cat_save');
+});
