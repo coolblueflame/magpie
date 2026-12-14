@@ -6,6 +6,11 @@ export type Route =
   | { name: 'accounts' } | { name: 'account'; id: string; focus?: string } | { name: 'review' } | { name: 'payees' } | { name: 'loans' } | { name: 'charts' } | { name: 'search'; q?: string } | { name: 'add' }
   | { name: 'category'; id: string; month?: MonthKey };
 
+/** decodeURIComponent, or the text as typed when it holds a malformed escape (a stray %), so a bad link can't stop the app loading. */
+function safeDecode(s: string): string {
+  try { return decodeURIComponent(s); } catch { return s; }
+}
+
 function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (parts[0] === 'settings') return { name: 'settings' };
@@ -18,10 +23,10 @@ function parse(hash: string): Route {
   if (parts[0] === 'charts') return { name: 'charts' };
   if (parts[0] === 'add') return { name: 'add' };
   if (parts[0] === 'category' && parts[1]) {
-    const id = decodeURIComponent(parts[1]);
+    const id = safeDecode(parts[1]);
     return parts[2] && /^\d{4}-\d{2}$/.test(parts[2]) ? { name: 'category', id, month: parts[2] } : { name: 'category', id };
   }
-  if (parts[0] === 'search') return parts[1] ? { name: 'search', q: decodeURIComponent(parts.slice(1).join('/')) } : { name: 'search' };
+  if (parts[0] === 'search') return parts[1] ? { name: 'search', q: safeDecode(parts.slice(1).join('/')) } : { name: 'search' };
   if (parts[0] === 'budget' && parts[1] && /^\d{4}-\d{2}$/.test(parts[1])) return { name: 'budget', month: parts[1] };
   return { name: 'budget' };
 }

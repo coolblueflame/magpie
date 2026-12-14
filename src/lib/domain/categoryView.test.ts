@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { categoryLines } from './categoryView';
-import type { Account, Line, Transaction } from './types';
+import { budgetActivity, categoryLines } from './categoryView';
+import type { Account, Line, Transaction, YnabHistory } from './types';
 
 const st = { updatedAt: 1, editedAt: 1, deleted: false };
 const account = (id: string, over: Partial<Account> = {}): Account => ({ ...st, id, name: id, kind: 'chequing', onBudget: true, closed: false, sortOrder: 0, note: '', ...over });
@@ -35,10 +35,24 @@ describe('categoryLines', () => {
     expect(categoryLines('cat_b', [t], accounts).rows[0]).toMatchObject({ amount: -1000, memo: 'Batteries', key: `${t.id}:1` });
   });
   test("a transfer to a tracking account carrying the category shows with the budget's sign", () => {
+    // Either side it was entered on, the row reads from the budget's side: the on-budget account,
+    // the tracking account as the other side, and the budget's sign.
     const fromChq = tx('2026-08-03', [{ amount: -4000, memo: '', transferAccountId: 'trk', categoryId: 'cat_a' }]);
-    expect(categoryLines('cat_a', [fromChq], accounts).rows.map((r) => r.amount)).toEqual([-4000]);
+    expect(categoryLines('cat_a', [fromChq], accounts).rows[0]).toMatchObject({ amount: -4000, accountId: 'chq', otherAccountId: 'trk' });
     const fromTrk = tx('2026-08-03', [{ amount: 4000, memo: '', transferAccountId: 'chq', categoryId: 'cat_a' }], { accountId: 'trk' });
-    expect(categoryLines('cat_a', [fromTrk], accounts).rows.map((r) => r.amount)).toEqual([-4000]);
+    expect(categoryLines('cat_a', [fromTrk], accounts).rows[0]).toMatchObject({ amount: -4000, accountId: 'chq', otherAccountId: 'trk' });
+    // A plain line has no other side.
+    expect(categoryLines('cat_a', [tx('2026-08-03', [on('cat_a', -1)])], accounts).rows[0]!.otherAccountId).toBeUndefined();
+  });
+  test("before the cutover a month's activity is YNAB's number, as the budget shows it; from the cutover on, none", () => {
+    const h = (categoryId: string, month: string, activity: number): YnabHistory => ({ ...st, id: `${categoryId}|${month}`, categoryId, month, assigned: 0, activity, available: 0 });
+    const history = [h('cat_a', '2026-07', -20000), h('cat_b', '2026-07', -1)];
+    expect(budgetActivity('cat_a', '2026-07', history, '2026-09')).toBe(-20000);
+    expect(budgetActivity('cat_a', '2026-06', history, '2026-09')).toBe(0);
+    expect(budgetActivity('cat_a', '2026-09', history, '2026-09')).toBeNull();
+    expect(budgetActivity('cat_a', '2026-07', history, undefined)).toBeNull();
+    expect(budgetActivity('cat_a', undefined, history, '2026-09')).toBeNull();
+    expect(budgetActivity('cat_a', '2026-07', [{ ...history[0]!, deleted: true }], '2026-09')).toBe(0);
   });
   test('deleted transactions, other categories and reporting-only lines never show', () => {
     const txs = [

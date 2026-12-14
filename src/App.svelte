@@ -132,7 +132,8 @@
   {:else if router.current.name === 'add'}
     <QuickAddView />
   {:else if router.current.name === 'category'}
-    {#key router.current.id}<CategoryView id={router.current.id} month={router.current.month} />{/key}
+    <!-- Keyed on the month too: ticked rows and an open editor belong to the period they were shown in. -->
+    {#key `${router.current.id}/${router.current.month ?? ''}`}<CategoryView id={router.current.id} month={router.current.month} />{/key}
   {:else}
     <BudgetView />
   {/if}

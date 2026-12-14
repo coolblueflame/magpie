@@ -1,7 +1,7 @@
 <!-- One category's transactions for a month or all time, opened from the category's name on the budget. -->
 <script lang="ts">
   import { app } from '../state/app.svelte';
-  import { categoryLines } from '../domain/categoryView';
+  import { budgetActivity, categoryLines, type CategoryLine } from '../domain/categoryView';
   import { formatMoney } from '../domain/money';
   import { addMonths, monthLabel } from '../domain/month';
   import { draftFromTransaction, type TxDraft } from '../domain/transactions';
@@ -15,9 +15,17 @@
 
   const category = $derived(app.state.categories.find((c) => c.id === id));
   const lines = $derived(categoryLines(id, app.transactionsSnap, app.accountsSnap, month));
-  const txById = $derived(new Map(app.state.transactions.map((t) => [t.id, t])));
-  const accountName = (aid: string) => app.state.accounts.find((a) => a.id === aid)?.name ?? '?';
-  const payeeName = (pid?: string) => (pid ? app.state.payees.find((p) => p.id === pid)?.name ?? '' : '');
+  // Before the cutover the budget shows YNAB's own number, which the lines need not sum to.
+  const history = $derived(budgetActivity(id, month, app.historySnap, app.state.settings.cutoverMonth));
+  const activity = $derived(history ?? lines.total);
+  // Lookups by id from plain snapshots: a row reads them several times, and proxy finds are slow.
+  const txById = $derived(new Map(app.transactionsSnap.map((t) => [t.id, t])));
+  const accountNames = $derived(new Map(app.accountsSnap.map((a) => [a.id, a.name])));
+  const payeeNames = $derived(new Map(app.payeesSnap.map((p) => [p.id, p.name])));
+  const accountName = (aid: string) => accountNames.get(aid) ?? '?';
+  const payeeName = (pid?: string) => (pid ? payeeNames.get(pid) ?? '' : '');
+  /** A transfer names its other side, as the ledger does; anything else its payee. */
+  const counterpart = (r: CategoryLine) => (r.otherAccountId && !r.payeeId ? `Transfer: ${accountName(r.otherAccountId)}` : payeeName(r.payeeId));
   const tone = (c: number) => (c < 0 ? 'neg' : c > 0 ? 'pos' : '');
   const period = $derived(month ? monthLabel(month) : 'All time');
 
@@ -57,7 +65,8 @@
       <h2 data-testid="cv-title">{category.name}</h2>
       <span class="dim" data-testid="cv-month">{period}</span>
       <span class="spacer"></span>
-      <span class="stat">Activity <b class={`money ${tone(lines.total)}`} data-testid="cv-total">{formatMoney(lines.total)}</b></span>
+      <span class="stat">Activity <b class={`money ${tone(activity)}`} data-testid="cv-total">{formatMoney(activity)}</b>
+        {#if history !== null && history !== lines.total}<span class="dim" data-testid="cv-rows-sum" title="YNAB's number for this month, as the budget shows it, and what the rows below add up to">(rows sum to {formatMoney(lines.total)})</span>{/if}</span>
       <span class="stat" title="Every transaction on the category, ever, with money back in netted against spending. Assigning money doesn't count.">Lifetime <b class={`money ${tone(lines.lifetime)}`} data-testid="cv-lifetime">{formatMoney(lines.lifetime)}</b></span>
     </header>
     <div class="toolbar">
@@ -74,16 +83,17 @@
           {#each lines.rows as r (r.key)}
             {@const t = txById.get(r.txId)}
             <tr data-testid={`cv-row-${r.key}`} class="item" onclick={(e) => rowClick(e, r.key)}>
-              <td class="pick"><input type="checkbox" data-testid={`cv-pick-${r.key}`} aria-label="Select this row" bind:checked={picked[r.key]} /></td>
+              <td class="pick" onclick={(e) => e.stopPropagation()}><input type="checkbox" data-testid={`cv-pick-${r.key}`} aria-label="Select this row" bind:checked={picked[r.key]} /></td>
               <td class="date">{r.date}</td>
               <td>{accountName(r.accountId)}</td>
-              <td>{payeeName(r.payeeId)}</td>
+              <td>{counterpart(r)}</td>
               <td class="memo">{r.memo}</td>
               <td class={`money ${tone(r.amount)}`}>{formatMoney(r.amount)}</td>
             </tr>
             {#if editing === r.key && t}
               <tr class="editrow"><td colspan="6">
                 <TransactionEditor draft={editorDraft(t)} txId={t.id} payeeName={payeeName(t.payeeId)}
+                  note={t.accountId !== r.accountId ? `Entered in ${accountName(t.accountId)}; amounts below are from that side.` : ''}
                   shared={t.shared ? { accountId: t.shared.accountId, percent: t.shared.percent } : null}
                   onSave={(d, p, sh) => saveEdit(t.id, d, p, sh)} onCancel={() => (editing = null)} onDelete={() => void deleteEdit(t.id)}
                   onOutside={(el) => { if (!el.closest(`[data-testid="cv-row-${r.key}"]`)) editing = null; }} />

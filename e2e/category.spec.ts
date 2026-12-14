@@ -50,6 +50,29 @@ test('a row opens the editor; moving it to another category takes it off the lis
   await expect(page.getByTestId('cv-total')).toHaveText('-$573.45');
 });
 
+test('ticks stay with their month, and a click beside a checkbox ticks nothing and opens nothing', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('cat-open-cat_groc').click();
+  const row = page.locator('[data-testid^="cv-row-"]').first();
+  const box = row.locator('input[type="checkbox"]');
+  await row.locator('td.pick').click({ position: { x: 2, y: 2 } });
+  await expect(page.getByTestId('ed-save')).toHaveCount(0);
+  await box.check();
+  await page.getByTestId('cv-prev').click();
+  await expect.poll(() => amounts(page)).toEqual(['-$620.00']);
+  await page.getByTestId('cv-next').click();
+  await expect.poll(() => amounts(page)).toEqual(['-$123.45']);
+  await expect(box).not.toBeChecked();
+});
+
+test('a transfer to a tracking account reads from the budget side', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/category/cat_save');
+  const row = page.locator('[data-testid^="cv-row-"]', { hasText: '-$500.00' });
+  await expect(row).toContainText('Chequing');
+  await expect(row).toContainText('Transfer: Brokerage');
+});
+
 test("a category that doesn't exist says so", async ({ page }) => {
   await resetWithSeed(page);
   await page.goto('./#/category/nope');
