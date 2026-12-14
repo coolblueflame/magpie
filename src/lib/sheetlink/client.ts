@@ -17,8 +17,31 @@ export interface SheetClientLike { send(req: SheetRequest): Promise<ScriptRespon
 export class SheetLinkClient implements SheetClientLike {
   constructor(private cfg: SheetLinkConfig) {}
 
-  /** Throws TypeError when the network or the browser refuses; an HTTP error or a non-JSON page becomes `{ ok: false }`. */
+  /**
+   * Throws TypeError when the network or the browser refuses; an HTTP error or a non-JSON page becomes `{ ok: false }`.
+   * A read whose answer Google loses on the way back is sent once more; a write is not (see `lostAnswer`).
+   */
   async send(req: SheetRequest): Promise<ScriptResponse> {
+    const first = await this.post(req);
+    if (!('lost' in first)) return first;
+    if (req.op === 'apply') {
+      // The script ran the write before Google lost its answer, or may have. Sending it again
+      // would write over rows it already changed; the next sync's read shows what landed, and
+      // the planner records a row that matches what Magpie meant to write.
+      return { ok: false, error: `Google lost the sheet's answer to a write, which may have gone through; the next sync reads the sheet and records what it holds. Google answered "use POST" from ${first.lost} after a redirect.` };
+    }
+    const second = await this.post(req);
+    if (!('lost' in second)) return second;
+    return { ok: false, error: `Google ran the read as a page load, not a post ("use POST"), tried twice; answered from ${second.lost} after a redirect` };
+  }
+
+  /**
+   * One POST. `{ lost }` (where Google answered) when the script's doGet answered "use POST"
+   * after a redirect: Google ran the post, then sent the browser from its answer page back to
+   * the script's address, which the browser follows as a GET with no body. Measured in a
+   * Firefox network log on 2026-12-13; the next refresh answered normally.
+   */
+  private async post(req: SheetRequest): Promise<ScriptResponse | { lost: string }> {
     const res = await fetch(this.cfg.url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -31,10 +54,11 @@ export class SheetLinkClient implements SheetClientLike {
     } catch {
       return { ok: false, error: "The sheet's script did not answer with data. Check the web address." };
     }
-    // The script's doGet answers "use POST": the post reached Google as a page load. Where the
-    // browser ended up and whether it was redirected there are the evidence for why.
     if (!body.ok && body.error === 'use POST') {
-      return { ok: false, error: `Google ran the ${req.op} as a page load, not a post ("use POST"); answered from ${answeredFrom(res.url)} ${res.redirected ? 'after a redirect' : 'with no redirect'}` };
+      if (res.redirected) return { lost: answeredFrom(res.url) };
+      // With no redirect the post itself reached the script as a page load: nothing was lost
+      // on the way back, so sending it again would meet the same answer.
+      return { ok: false, error: `Google ran the ${req.op} as a page load, not a post ("use POST"); answered from ${answeredFrom(res.url)} with no redirect` };
     }
     return body;
   }
