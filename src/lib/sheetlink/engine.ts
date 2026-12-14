@@ -108,7 +108,7 @@ export class SheetLinkEngine {
     const first = await this.deps.input();
     if (gone()) return;
     if (!first) throw new ScriptError('Choose the partner\'s account for the shared sheet in Settings first.');
-    const years = yearsToRead(first.transactions, first.links, (this.deps.today ?? todayKey)(), first.personAccountId);
+    const years = yearsToRead(first.transactions, first.links, (this.deps.today ?? todayKey)(), first.personAccountId, first.cutoverMonth);
     const tabs = new Map(this.check(await this.deps.client.send({ op: 'read', years })).map((t) => [t.year, t]));
     if (gone()) return;
     // Absent on the first plan; after each apply, the rows it upserted, so the next plan

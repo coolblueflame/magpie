@@ -181,6 +181,31 @@ export function writesAsHers(tx: Transaction | undefined, personAccountId: strin
   return !!tx && !tx.deleted && tx.accountId === personAccountId && (tx.receipt?.total ?? 0) > 0 && receiptEditable(tx);
 }
 
+/**
+ * A payment between the user and the partner: one whole transfer between her account and one
+ * of the user's, after the cutover, entered in Magpie or imported from a bank file. YNAB history
+ * is never written, and a shared purchase's transfer to her is a split, not a payment.
+ */
+export function writesAsPayment(tx: Transaction | undefined, personAccountId: string, cutoverMonth?: MonthKey): tx is Transaction {
+  if (!tx || tx.deleted || tx.shared || tx.receipt || tx.source.kind === 'ynab' || tx.lines.length !== 1) return false;
+  if (cutoverMonth && tx.date.slice(0, 7) < cutoverMonth) return false;
+  const to = tx.lines[0]!.transferAccountId;
+  return tx.accountId === personAccountId ? !!to && to !== personAccountId : to === personAccountId;
+}
+
+/**
+ * The content of a payment's row: the payer paid it all and the other person's share is all of
+ * it, so the user paying is their Paid at her 100%, and her paying is her Paid at her 0%.
+ */
+export function paymentContentFor(tx: Transaction, personAccountId: string, payeeName: string): RowContent {
+  // What it moves into her account, the way her balance sees it: positive when the user paid her.
+  const toHer = tx.accountId === personAccountId ? tx.amount : -tx.lines[0]!.amount;
+  const what = describe('Payment', tx.memo);
+  return toHer >= 0
+    ? { date: tx.date, mine: toHer, theirs: 0, percent: 100, where: payeeName.trim(), what }
+    : { date: tx.date, mine: 0, theirs: -toHer, percent: 0, where: payeeName.trim(), what };
+}
+
 /** The content of her row: she paid the receipt total, the user nothing, at her percent. */
 export function hersContentFor(tx: Transaction, payeeName: string, categoryName: string): RowContent {
   return { date: tx.date, mine: 0, theirs: tx.receipt!.total, percent: tx.receipt!.percent, where: payeeName.trim(), what: describe(categoryName, tx.memo) };
@@ -250,15 +275,15 @@ const categoryOf = (tx: Transaction) => tx.lines.find((l) => l.categoryId)?.cate
 /**
  * Years the next read must cover: the current year, every year a Magpie-owned link or a
  * waiting merge lives in, every year its transaction now falls in (a re-dated row moves tabs),
- * and the year of every purchase the partner paid that is waiting to be written. In January
+ * and the year of every purchase the partner paid or payment that is waiting to be written. In January
  * last year is read too, so late entries for December still arrive.
  */
-export function yearsToRead(transactions: Transaction[], links: SheetRowLink[], today: IsoDate, personAccountId?: string): string[] {
+export function yearsToRead(transactions: Transaction[], links: SheetRowLink[], today: IsoDate, personAccountId?: string, cutoverMonth?: MonthKey): string[] {
   const years = new Set([yearOf(today)]);
   if (today.slice(5, 7) === '01') years.add(String(Number(yearOf(today)) - 1));
   const txById = new Map(transactions.map((t) => [t.id, t]));
   // A purchase she paid is linked or written only once its year's tab has been read.
-  if (personAccountId) for (const t of transactions) if (writesAsHers(t, personAccountId)) years.add(yearOf(t.date));
+  if (personAccountId) for (const t of transactions) if (writesAsHers(t, personAccountId) || writesAsPayment(t, personAccountId, cutoverMonth)) years.add(yearOf(t.date));
   for (const l of links) {
     // A partner's row with a merge waiting is read wherever it lives, so the write does not wait for its year.
     if (!l.deleted && l.want) years.add(l.year);
@@ -314,10 +339,11 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
   // ── rows Magpie owns ──
   const upserted: Record<string, string> = {};
   const justWritten = input.justWritten ?? {};
-  /** What Magpie writes for a row it owns: the user's shared bank row, or a purchase the partner paid. */
-  const desiredOf = (tx: Transaction) => {
+  /** What Magpie writes for a row it owns: the user's shared bank row, a purchase the partner paid, or a payment. */
+  const desiredOf = (tx: Transaction, pid = personAccountId) => {
     const payee = input.payeeName(tx.payeeId), category = input.categoryName(categoryOf(tx));
-    const content = tx.shared ? contentFor(tx, tx.shared.percent, payee, category) : hersContentFor(tx, payee, category);
+    const content = tx.shared ? contentFor(tx, tx.shared.percent, payee, category)
+      : writesAsHers(tx, pid) ? hersContentFor(tx, payee, category) : paymentContentFor(tx, pid, payee);
     return { hash: cellsHash(content), cells: (c: SheetColumns) => cellsOf(content, c, mineFirst) };
   };
   /** The cells a write may only change if the sheet still shows them as read. */
@@ -351,12 +377,12 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
     const row = tab.byId.get(link.id);
     // The link outlives an un-share or a delete, so an undo or a re-share writes the row again.
     const pid = link.personAccountId ?? personAccountId;
-    if (!tx || (tx.shared ? tx.shared.accountId !== pid : !writesAsHers(tx, pid))) {
+    if (!tx || (tx.shared ? tx.shared.accountId !== pid : !writesAsHers(tx, pid) && !writesAsPayment(tx, pid, cutoverMonth))) {
       if (row && tab.cols) clearRow(link.year, link.id, tab.cols, row);
       patchLink(link, { pushed: undefined, wrote: undefined });
       continue;
     }
-    const desired = desiredOf(tx);
+    const desired = desiredOf(tx, pid);
     const target = yearOf(tx.date);
     if (target !== link.year) {
       // The link keeps the old year until the row is seen in the new tab, so an apply that
@@ -582,6 +608,15 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
     if (!tab || tab.needsStamp) continue;
     edits.push({ table: 'sheetRows', id: `mg_${tx.id}`, create: { owner: 'magpie', year, transactionId: tx.id, personAccountId } });
   }
+  // Payments have no row of hers to find first: linked once their tab is read, written next cycle.
+  const taken = linkedTx();
+  for (const tx of txById.values()) {
+    if (!writesAsPayment(tx, personAccountId, cutoverMonth) || taken.has(tx.id)) continue;
+    const year = yearOf(tx.date);
+    const tab = tabs.get(year);
+    if (!tab || tab.needsStamp) continue;
+    edits.push({ table: 'sheetRows', id: `mg_${tx.id}`, create: { owner: 'magpie', year, transactionId: tx.id, personAccountId } });
+  }
 
   // Open claims meet the user's unshared bank rows, as a statement import would.
   const open = [...input.claims.filter((c) => !c.deleted && c.status === 'open'), ...newClaims];
@@ -590,7 +625,10 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
   const appliedIds = new Set(applied.applied.map((a) => a.claimId));
 
   // A claim still open that matches a row Magpie already wrote is likely the same purchase typed again.
-  const owned = links.filter((l) => l.owner === 'magpie' && l.transactionId).map((l) => txById.get(l.transactionId!)).filter(isShared);
+  // A payment the user made is typed as a row they paid too, so it is checked the same way.
+  const userPaid = (t: Transaction | undefined): t is Transaction =>
+    !!t && (t.shared?.accountId === personAccountId || (writesAsPayment(t, personAccountId, cutoverMonth) && t.accountId !== personAccountId && t.amount < 0));
+  const owned = links.filter((l) => l.owner === 'magpie' && l.transactionId).map((l) => txById.get(l.transactionId!)).filter(userPaid);
   const stillOpen = open.filter((c) => !appliedIds.has(c.id));
   if (owned.length && stillOpen.length) {
     const rowOfClaim = new Map<string, string>();

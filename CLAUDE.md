@@ -69,7 +69,9 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   a script bound to the sheet. Purchases the partner paid that the user enters in the partner's
   account (with a receipt total and their percent) are written too, as the partner's row; one
   already in the sheet is linked, not written again
-  (`docs/superpowers/specs/2026-12-13-partner-receipts-to-sheet-design.md`). Decisions live in TypeScript; the script only reads tabs and
+  (`docs/superpowers/specs/2026-12-13-partner-receipts-to-sheet-design.md`). Payments between
+  the user and the partner (a whole transfer to or from her account after the cutover) are
+  written too, as the payer paying it all at the other's 100%. Decisions live in TypeScript; the script only reads tabs and
   applies writes, and skips any write to a row that changed since Magpie read it. Edits made in
   the sheet are flagged in Review, never overwritten; rows Magpie can't read are flagged, never
   ignored. Magpie writes to a row the partner typed only when the user merges a receipt into it

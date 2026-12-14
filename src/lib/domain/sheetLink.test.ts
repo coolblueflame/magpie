@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cellsFor, cellsHash, readTab, writesAsHers } from './sheetLink';
+import { cellsFor, cellsHash, readTab, writesAsHers, writesAsPayment } from './sheetLink';
 import { isSheetHeader } from './sheet';
 import { autoPayeeId } from './payees';
 import { cells, ID_COL, LINK_HEADER, tab } from './sheetLinkFixture';
@@ -490,6 +490,64 @@ describe('planSheetLink: purchases the partner paid', () => {
   test('yearsToRead reads the tab of a purchase she paid that is waiting to be written', () => {
     expect(yearsToRead([hersTx({ date: '2025-11-02' })], [], '2026-12-12', 'partner')).toContain('2025');
     expect(yearsToRead([hersTx({ date: '2025-11-02', receipt: undefined })], [], '2026-12-12', 'partner')).not.toContain('2025');
+  });
+});
+
+describe('planSheetLink: payments between the user and the partner', () => {
+  /** The user sends the partner $500 from the card account after the cutover. */
+  const payTx = (over: Partial<Transaction> = {}): Transaction => tx({
+    id: 'pay1', accountId: 'card', date: '2026-12-04', amount: -50000, payeeId: 'p1', shared: undefined,
+    lines: [{ transferAccountId: 'partner', amount: -50000, memo: '' }], ...over,
+  });
+  const payLink = (over: Partial<SheetRowLink> = {}) => magpieLink({ id: 'mg_pay1', transactionId: 'pay1', personAccountId: 'partner', ...over });
+  const linkCreate = (p: SheetLinkPlan) => p.edits.find((e) => e.table === 'sheetRows' && e.id === 'mg_pay1' && 'create' in e);
+
+  test('writesAsPayment: a whole transfer to or from the partner after the cutover, not imported from YNAB', () => {
+    expect(writesAsPayment(payTx(), 'partner', '2026-09')).toBe(true);
+    // Entered from her side: her account pays the user's account.
+    expect(writesAsPayment(payTx({ accountId: 'partner', amount: -20000, lines: [{ transferAccountId: 'card', amount: -20000, memo: '' }] }), 'partner', '2026-09')).toBe(true);
+    expect(writesAsPayment(payTx({ date: '2026-08-31' }), 'partner', '2026-09')).toBe(false);
+    expect(writesAsPayment(payTx({ source: { kind: 'ynab', batchId: 'y' } }), 'partner', '2026-09')).toBe(false);
+    expect(writesAsPayment(payTx({ deleted: true }), 'partner', '2026-09')).toBe(false);
+    // A shared purchase carries a transfer to her too, but it is a split, not a payment.
+    expect(writesAsPayment(sharedTx({ shared: { accountId: 'partner', percent: 35 } }), 'partner', '2026-09')).toBe(false);
+    expect(writesAsPayment(payTx({ lines: [{ transferAccountId: 'other', amount: -50000, memo: '' }] }), 'partner', '2026-09')).toBe(false);
+    expect(writesAsPayment(payTx({ lines: [{ amount: -50000, memo: '', categoryId: 'c1' }] }), 'partner', '2026-09')).toBe(false);
+  });
+  test('an unlinked payment gets an mg_ link once its tab is read', () => {
+    expect(linkCreate(planSheetLink(input({ transactions: [payTx()] })))).toEqual(
+      { table: 'sheetRows', id: 'mg_pay1', create: { owner: 'magpie', year: '2026', transactionId: 'pay1', personAccountId: 'partner' } });
+    expect(linkCreate(planSheetLink(input({ tabs: [], transactions: [payTx()] })))).toBeUndefined();
+    expect(linkCreate(planSheetLink(input({ transactions: [payTx(), sharedTx({ id: 'other' })], links: [payLink()] })))).toBeUndefined();
+  });
+  test('a payment to her is written as the user paying it all, at her 100%', () => {
+    const p = planSheetLink(input({ transactions: [payTx({ memo: 'Summer money' })], links: [payLink()] }));
+    expect(opsFor(p)[0]).toEqual({ op: 'upsert', id: 'mg_pay1', cells: [
+      [0, { date: '2026-12-04' }], [1, 500], [2, 0], [3, 100], [4, 'Grocer'], [5, 'Payment - Summer money'],
+    ] });
+  });
+  test('a payment from her is written as her paying it all, at her 0%, whichever side it was entered on', () => {
+    const want = [[0, { date: '2026-12-04' }], [1, 0], [2, 200], [3, 0], [4, 'Grocer'], [5, 'Payment']];
+    const fromHers = payTx({ accountId: 'partner', amount: -20000, lines: [{ transferAccountId: 'card', amount: -20000, memo: '' }] });
+    expect(opsFor(planSheetLink(input({ transactions: [fromHers], links: [payLink()] })))[0]).toMatchObject({ op: 'upsert', cells: want });
+    const intoMine = payTx({ amount: 20000, lines: [{ transferAccountId: 'partner', amount: 20000, memo: '' }] });
+    expect(opsFor(planSheetLink(input({ transactions: [intoMine], links: [payLink()] })))[0]).toMatchObject({ op: 'upsert', cells: want });
+  });
+  test('a payment turned into something else clears its row', () => {
+    const row = cells('Dec 4, 2026', '$500.00', '$0.00', '100', 'Grocer', 'Payment', 'mg_pay1');
+    const recat = payTx({ lines: [{ amount: -50000, memo: '', categoryId: 'c1' }] });
+    const p = planSheetLink(input({ tabs: [tab('2026', [row])], transactions: [recat], links: [payLink({ pushed: hashOf(row), wrote: hashOf(row) })] }));
+    expect(opsFor(p).map((o) => o.op)).toEqual(['delete', 'sort']);
+  });
+  test('a payment typed into the sheet by hand as well is flagged as a likely duplicate', () => {
+    const typed = cells('Dec 4, 2026', '$500.00', '$0.00', '100', 'Partner', 'E-transfer', 'sh_typed');
+    const written = cells('Dec 4, 2026', '$500.00', '$0.00', '100', 'Grocer', 'Payment', 'mg_pay1');
+    const p = planSheetLink(input({ tabs: [tab('2026', [written, typed])], transactions: [payTx()], links: [payLink({ pushed: hashOf(written), wrote: hashOf(written) })] }));
+    expect(p.flags).toContainEqual(expect.objectContaining({ kind: 'possibleDuplicate', rowId: 'sh_typed', transactionId: 'pay1' }));
+  });
+  test('yearsToRead covers a payment waiting to be written, but not one before the cutover', () => {
+    expect(yearsToRead([payTx({ date: '2025-12-30' })], [], '2026-12-13', 'partner', '2025-09')).toEqual(['2025', '2026']);
+    expect(yearsToRead([payTx({ date: '2025-12-30' })], [], '2026-12-13', 'partner', '2026-01')).toEqual(['2026']);
   });
 });
 

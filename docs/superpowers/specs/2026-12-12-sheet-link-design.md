@@ -196,6 +196,14 @@ the memo alone when there is no category). Nothing else; formula columns are the
 Rows written before the memo was added are rewritten once on the next sync when their
 transaction has a memo (decided with the owner, 2026-12-14).
 
+Payments are Magpie's rows too (decided with the owner, 2026-12-14): one whole transfer
+between the partner's account and one of the user's, after the cutover and not from YNAB
+(`writesAsPayment`). The payer's Paid holds the amount and the other person's share is all of
+it: the user paying is their Paid at her 100%, her paying is her Paid at her 0%, matching the
+payment rows the user typed by hand before. Where is the payee, What is "Payment", then the
+memo after a spaced hyphen. A payment row the user also types by hand is flagged as a likely
+duplicate, as a shared row is.
+
 Where and What are free text: the 2026 export has no data validation, and its only
 cross-row formulas are two whole-column `SUM` totals, which ignore row order. Per-row
 formulas (shares, the YNAB-shaped block) sit in columns G, H and O to R.
