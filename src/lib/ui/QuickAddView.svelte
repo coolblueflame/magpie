@@ -411,7 +411,8 @@
   <li class="edit">
     <TransactionEditor draft={draftFromTransaction($state.snapshot(t))} txId={t.id} payeeName={payeeName(t.payeeId)}
       shared={t.shared ? { accountId: t.shared.accountId, percent: t.shared.percent } : null}
-      onSave={(d, p, sh) => saveRow(t, d, p, sh)} onCancel={() => (editingRow = null)} onDelete={() => void deleteRow(t)} />
+      onSave={(d, p, sh) => saveRow(t, d, p, sh)} onCancel={() => (editingRow = null)} onDelete={() => void deleteRow(t)}
+      onOutside={(target) => { if (!target.closest(`[data-testid="qa-row-${t.id}"]`)) editingRow = null; }} />
   </li>
 {/snippet}
 

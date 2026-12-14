@@ -195,3 +195,44 @@ test('a far-side row edits the owning transaction', async ({ page }) => {
   await page.getByTestId('ed-save').click();
   await expect(page.getByTestId('row-seed_t10:0')).toContainText('card payment');
 });
+
+test('a row editor closes on a click outside it, and stays open with a prompt while it holds changes', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-accounts').click();
+  await page.getByTestId('acct-acc_card').click();
+
+  await page.getByTestId('row-seed_t15').click();
+  await expect(page.getByTestId('editor')).toHaveCount(1);
+  await page.getByTestId('ledger-working').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+
+  // Its own row still closes it, rather than closing and opening again.
+  await page.getByTestId('row-seed_t15').click();
+  await page.getByTestId('row-seed_t15').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+
+  await page.getByTestId('row-seed_t15').click();
+  await page.getByTestId('ed-memo').fill('changed');
+  await page.getByTestId('ledger-working').click();
+  await expect(page.getByTestId('editor')).toHaveCount(1);
+  await expect(page.getByTestId('ed-unsaved')).toHaveText('Save or cancel your changes first.');
+  // A click on another row does not open it over the changes.
+  await page.getByTestId('row-seed_t14').click();
+  await expect(page.getByTestId('editor')).toHaveCount(1);
+  await expect(page.getByTestId('ed-memo')).toHaveValue('changed');
+  await page.getByTestId('ed-cancel').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+
+  // The add-transaction editor closes the same way.
+  await page.getByTestId('add-tx').click();
+  await expect(page.getByTestId('editor')).toHaveCount(1);
+  await page.getByTestId('ledger-working').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+
+  // Quick add's entry form is the page itself: a click outside it leaves it alone.
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-payee').fill('Corner Shop');
+  await page.locator('h2').first().click();
+  await expect(page.getByTestId('editor')).toHaveCount(1);
+  await expect(page.getByTestId('ed-unsaved')).toHaveCount(0);
+});

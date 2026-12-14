@@ -10,7 +10,7 @@
   import CategoryPicker from './CategoryPicker.svelte';
   import { focusOnMount } from './focusOnMount';
 
-  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', card = $bindable(''), receiptPercent = $bindable(''), receiptTotal: initialReceiptTotal = '', warn = {}, dateHint, onSkip, onMerge, onSave, onCancel, onDelete }: {
+  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', card = $bindable(''), receiptPercent = $bindable(''), receiptTotal: initialReceiptTotal = '', warn = {}, dateHint, onSkip, onMerge, onSave, onCancel, onDelete, onOutside }: {
     draft: TxDraft; txId?: string; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
     /** With chooseAccount: the receipt total to start with when a person paid. Editing a row (txId) starts from its own receipt. */
     receiptTotal?: string;
@@ -33,6 +33,12 @@
     /** shared: undefined = unchanged (keep the stored split as edited), an object = re-derive, null = clear. */
     onSave: (draft: TxDraft, payeeName: string, shared: { accountId: string; percent: number } | null | undefined) => void | Promise<void>;
     onCancel: () => void; onDelete?: () => void;
+    /**
+     * Given, a press outside the editor with nothing changed calls it with what was pressed (the
+     * parent closes the editor, or leaves that to the row's own toggle); with changes, the editor
+     * stays open and says to save or cancel.
+     */
+    onOutside?: (target: Element) => void;
   } = $props();
 
   // The editor is mounted per edit, so capturing the initial props is the intent.
@@ -178,6 +184,29 @@
       await onSave({ ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0, ...receipt }, payee.trim(), sharedArg);
     } catch (e) { error = (e as Error).message; }
   }
+  // Everything a person can change, so a press outside can tell an untouched editor from one with work in it.
+  const changeKey = () => JSON.stringify([$state.snapshot(d), payee, outflow, inflow, $state.snapshot(lineText), sharedPerson, sharedPercent, receiptTotal, receiptPercent, card]);
+  // Taken after the payee pre-fill above, which is the editor's own doing, not the person's.
+  const untouched = changeKey();
+  let root: HTMLDivElement | undefined;
+  let unsaved = $state(false);
+  let holdClick = false;
+  function onWindowPointerDown(e: PointerEvent) {
+    holdClick = false;
+    const target = e.target as Element | null;
+    // The page's own scrollbar reports the root element: scrolling is not leaving the editor.
+    if (!onOutside || !root || !target || root.contains(target) || target === document.documentElement) return;
+    if (changeKey() === untouched) { onOutside(target); return; }
+    unsaved = true;
+    holdClick = true;
+  }
+  /** The click after a refused press would otherwise open another row, or toggle this one shut, over the changes. */
+  function onWindowClick(e: MouseEvent) {
+    if (!holdClick) return;
+    holdClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }
   function onKey(e: KeyboardEvent) {
     if (e.key === 'Enter' && canSave) void save();
     if (e.key === 'Escape') onCancel();
@@ -188,7 +217,9 @@
   {#if warnings[field]}<span class="warn" data-testid={`ed-warn-${field}`} title={warnings[field]} aria-label={`Check this: ${warnings[field]}`}>⚠</span>{/if}
 {/snippet}
 
-<div class="editor" data-testid="editor">
+<svelte:window onpointerdown={onWindowPointerDown} onclickcapture={onWindowClick} />
+
+<div class="editor" data-testid="editor" bind:this={root}>
   {#if note}<p class="note">{note}</p>{/if}
   <div class="grid">
     {#if chooseAccount}
@@ -307,6 +338,7 @@
     <button data-testid="ed-cancel" onclick={onCancel}>Cancel</button>
     <button data-testid="ed-save" class="primary" disabled={!canSave} onclick={() => void save()}>Save</button>
   </div>
+  {#if unsaved}<p class="error" data-testid="ed-unsaved">Save or cancel your changes first.</p>{/if}
   {#if error}<p class="error" data-testid="ed-error">{error}</p>{/if}
 </div>
 

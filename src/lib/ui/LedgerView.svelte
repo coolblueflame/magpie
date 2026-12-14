@@ -189,7 +189,7 @@
       </div>
     {/if}
     {#if editing === 'new'}
-      <TransactionEditor draft={emptyDraft(id, todayKey())} onSave={(d, p, s) => save(null, d, p, s)} onCancel={() => (editing = null)} />
+      <TransactionEditor draft={emptyDraft(id, todayKey())} onSave={(d, p, s) => save(null, d, p, s)} onCancel={() => (editing = null)} onOutside={() => (editing = null)} />
     {/if}
     <table>
       <thead><tr><th>Date</th><th>Payee</th><th>Category</th><th>Memo</th><th class="money">Outflow</th><th class="money">Inflow</th><th class="money">Balance</th><th>C</th></tr></thead>
@@ -210,7 +210,8 @@
             {@const e = draftFor(row)}
             <tr class="editrow"><td colspan="8">
               <TransactionEditor draft={e.draft} txId={row.txId} payeeName={e.payee} note={e.note} shared={e.shared}
-                onSave={(d, p, s) => save(row, d, p, s)} onCancel={() => (editing = null)} onDelete={() => void remove(row)} />
+                onSave={(d, p, s) => save(row, d, p, s)} onCancel={() => (editing = null)} onDelete={() => void remove(row)}
+                onOutside={(target) => { if (!target.closest(`[data-testid="row-${row.id}"]`)) editing = null; }} />
             </td></tr>
           {/if}
         {/each}

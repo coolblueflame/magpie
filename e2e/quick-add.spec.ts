@@ -174,3 +174,19 @@ test('quick add keeps account, date and share between receipts, and prefills a k
   await page.keyboard.press('ControlOrMeta+z');
   await expect(page.getByTestId('acct-working-acc_card')).toHaveText('-$813.34');
 });
+
+test('an added row\'s editor closes on a click outside it; the entry form stays', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-account').selectOption('acc_card');
+  await page.getByTestId('ed-payee').fill('Grocer');
+  await page.getByTestId('ed-outflow').fill('5');
+  await page.getByTestId('ed-outflow').press('Enter');
+  await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(1);
+
+  await page.getByTestId('qa-added').locator('[data-testid^="qa-row-"]').click();
+  await expect(page.getByTestId('editor')).toHaveCount(2);
+  await page.locator('h2').first().click();
+  await expect(page.getByTestId('editor')).toHaveCount(1);
+  await expect(page.getByTestId('ed-payee')).toBeVisible();
+});
