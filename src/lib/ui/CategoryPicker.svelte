@@ -118,10 +118,12 @@
         {#if s.heading}<li class="heading" role="presentation">{s.heading}</li>{/if}
         {#each s.options as o (o.value)}
           {@const i = flat.indexOf(o)}
-          <!-- The input keeps focus and owns the keys (arrows, Enter), as a combobox does; options only take the pointer. -->
+          <!-- The input keeps focus and owns the keys (arrows, Enter), as a combobox does; options only take the pointer.
+               A click on an option is kept from a <label> around the picker, which would pass it to the input and reopen the list. -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <li id={`${listId}-${i}`} role="option" data-value={o.value} aria-selected={i === active} class:current={o.value === encode(value)}
-            onpointerdown={(e) => e.preventDefault()} onpointerenter={() => (active = i)} onclick={() => choose(o)}>{o.label}</li>
+            onpointerdown={(e) => e.preventDefault()} onpointerenter={() => (active = i)}
+            onclick={(e) => { e.preventDefault(); choose(o); }}>{o.label}</li>
         {/each}
       {:else}
         <li class="empty" role="presentation">Nothing matches.</li>

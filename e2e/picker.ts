@@ -4,6 +4,8 @@ import { expect, type Locator } from '@playwright/test';
 export async function pick(picker: Locator, value: string) {
   await picker.click();
   await picker.locator('xpath=..').locator(`[role="option"][data-value="${value}"]`).click();
+  // A pick closes the list; one left open covers whatever sits below it.
+  await expect(picker).toHaveAttribute('aria-expanded', 'false');
 }
 
 /** Type into a CategoryPicker and take the first match with Enter, as a person would. */
