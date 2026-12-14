@@ -66,7 +66,7 @@ This file records where the project stands and what is left, so work can resume 
 - **Editor**: Split sits under Category, Shared with under Split. Click outside an unchanged editor closes it; with changes it asks to save or cancel first.
 - **Shared rows** read as their category ("Groceries · shared 35%"), not "Split (2)".
 - **Sheet**: What is "Category - memo" when a row has a memo. Payments between the user and the partner (a whole transfer to or from her account after the cutover) are Magpie rows too, as the payer paying it all at the other's 100% (`writesAsPayment` in `sheetLink.ts`). The owner reconciled the partner's account against the sheet on 2026-12-14 to within 3 cents (a hand-typed 2026 carry-over was $18.20 stale; a payment was missing from the sheet).
-- **Possible follow-up:** a bank memo on a payment or shared row goes into the sheet as typed by the bank, account digits included; the owner cleared the one that had them. If more turn up, decide whether Magpie should leave bank memos out of the sheet.
+- A bank memo on a payment or shared row goes into the sheet as the bank wrote it, account digits included. Decided with the owner (2026-12-14): fine as is, since the sheet is private to the two of them; no filtering wanted.
 
 ## Picking it up on another machine
 
