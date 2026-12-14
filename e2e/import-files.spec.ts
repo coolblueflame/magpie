@@ -155,7 +155,7 @@ test('statements: new rows, remembered account, all-skipped re-import, a matched
 
   // A raw statement descriptor with no history offers its likely twin; accepting pre-fills the category.
   await page.getByTestId('nav-review').click();
-  const grocerRow = page.locator('tr', { hasText: 'GROCER MART #12' }).first();
+  const grocerRow = page.locator('tr', { has: page.locator('input[title*="GROCER MART #12"]') }).first();
   await expect(grocerRow.locator('[data-testid^="rv-same-"]')).toHaveText('Same as Grocer?');
   await grocerRow.locator('[data-testid^="rv-same-"]').click();
   const merged = page.locator('tr', { hasText: '$45.10' });

@@ -280,6 +280,24 @@ describe('AppStore', () => {
     expect(s.state.transactions.find((t) => t.id === 'seed_t15')!.status).toBe('new');
   });
 
+  test('editPayeeAndMemo changes a review row\'s payee and memo in one entry and leaves it to categorise', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const tx = () => s.state.transactions.find((t) => t.id === 'seed_t14')!;
+    await s.editPayeeAndMemo('seed_t14', { payeeName: 'grocer', memo: 'birthday cake' });
+    expect(tx()).toMatchObject({ payeeId: 'pay_grocer', memo: 'birthday cake', status: 'new', amount: -4200 });
+    expect(await undoStack.undo()).toBe('edit payee and memo');
+    expect(tx()).toMatchObject({ payeeId: 'pay_mystery', memo: '' });
+    await s.editPayeeAndMemo('seed_t14', { payeeName: '  Corner Shop ' });
+    expect(s.state.payees.find((p) => p.id === tx().payeeId)?.name).toBe('Corner Shop');
+    await s.editPayeeAndMemo('seed_t14', { memo: ' kept ' });
+    expect(s.state.payees.find((p) => p.id === tx().payeeId)?.name).toBe('Corner Shop');
+    expect(tx().memo).toBe('kept');
+    await s.editPayeeAndMemo('seed_t14', { payeeName: '' });
+    expect(tx().payeeId).toBeUndefined();
+    expect(tx().memo).toBe('kept');
+  });
+
   test('a claim-based split keeps its lines on other edits and re-derives from the stored total when the share changes', async () => {
     const s = await fresh();
     await s.loadSeed();

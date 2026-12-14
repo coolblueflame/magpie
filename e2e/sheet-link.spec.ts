@@ -99,7 +99,7 @@ test('a partner row appears in the person account and in Review', async ({ page,
   // The typed row got an ID, and the partner's share of it is in the person account.
   expect(sheet.tab(YEAR)[1]![ID_COL]).toMatch(/^sh_/);
   await page.getByTestId('nav-review').click();
-  const row = page.locator('tr', { hasText: 'Pet Store' });
+  const row = page.locator('tr', { has: page.locator('input[title="Pet Store"]') });
   await expect(row).toContainText('Partner');
   await expect(row).toContainText(`${YEAR}-${MONTH}-05`);
   await expect(row).toContainText('-$39.00');
@@ -253,5 +253,5 @@ test("a row typed with a date Magpie can't read shows in Review until it is fixe
   await expect(page.getByTestId('sheet-status')).toContainText('idle');
   await page.getByTestId('nav-review').click();
   await expect(flag).toHaveCount(0);
-  await expect(page.locator('tr', { hasText: 'Vet' })).toContainText('Partner');
+  await expect(page.locator('tr', { has: page.locator('input[title="Vet"]') })).toContainText('Partner');
 });

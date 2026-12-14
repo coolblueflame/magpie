@@ -1001,6 +1001,18 @@ export class AppStore {
     await this.patchRow<Transaction>('transactions', id, this.confirmPatch(this.transaction(id), target), 'confirm transaction');
   }
 
+  /**
+   * Set a row's payee or memo, or both, in one undo entry; its amount, lines and status stay as they are.
+   * @param change.payeeName Found by name or alias, created when new; blank leaves the row with no payee; absent keeps it.
+   * @param change.memo Absent keeps the memo.
+   */
+  async editPayeeAndMemo(id: string, change: { payeeName?: string; memo?: string }): Promise<void> {
+    this.transaction(id);
+    const payee = change.payeeName === undefined ? undefined : this.ensurePayee(change.payeeName);
+    const patch = { ...(payee ? { payeeId: payee.id } : {}), ...(change.memo === undefined ? {} : { memo: change.memo.trim() }) };
+    await this.commitEdits([...(payee?.edits ?? []), { table: 'transactions', id, patch: patch as Partial<Row> }], 'edit payee and memo');
+  }
+
   async confirmAll(items: { id: string; target?: LineTarget }[]): Promise<void> {
     await this.patchRows<Transaction>('transactions',
       items.map((i) => ({ id: i.id, patch: this.confirmPatch(this.transaction(i.id), i.target) })),

@@ -109,6 +109,20 @@
       undoToast('Confirmed');
     } catch (e) { error = (e as Error).message; }
   }
+  /** Saved on Enter or when the field loses focus; a new payee also changes the category pre-filled from its history. */
+  async function edit(id: string, change: { payeeName?: string; memo?: string }) {
+    error = '';
+    try {
+      await app.editPayeeAndMemo(id, change);
+      undoToast(change.memo === undefined ? 'Changed payee' : 'Changed memo');
+    } catch (e) { error = (e as Error).message; }
+  }
+  /** Escape puts the stored value back and leaves the field, so nothing is saved. */
+  function fieldKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }, stored: string) {
+    if (e.key !== 'Escape') return;
+    e.currentTarget.value = stored;
+    e.currentTarget.blur();
+  }
   async function confirmPrefilled() {
     if (!armed) { armed = true; armTimer = setTimeout(() => (armed = false), 5000); return; }
     clearTimeout(armTimer);
@@ -223,10 +237,10 @@
           <tr data-testid={`rv-${t.id}`} class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'}>
             <td>{accountName(t.accountId)}</td>
             <td class="date">{t.date}</td>
-            <td>{payeeName(t.payeeId)}
+            <td><input class="cell" data-testid={`rv-payee-${t.id}`} list="rv-payee-list" aria-label="Payee" title={payeeName(t.payeeId)} value={payeeName(t.payeeId)} onkeydown={(e) => fieldKey(e, payeeName(t.payeeId))} onchange={(e) => void edit(t.id, { payeeName: e.currentTarget.value })} />
               {#if same}<button class="same" data-testid={`rv-same-${t.id}`} title={`Treat as ${same.payee.name} from now on`} onclick={() => void acceptSameAs(t.payeeId!, same.payee.id)}>Same as {same.payee.name}?</button>{/if}
             </td>
-            <td class="dim">{t.memo}</td>
+            <td><input class="cell" data-testid={`rv-memo-${t.id}`} aria-label="Memo" title={t.memo} value={t.memo} onkeydown={(e) => fieldKey(e, t.memo)} onchange={(e) => void edit(t.id, { memo: e.currentTarget.value })} /></td>
             <td class={`money ${t.amount < 0 ? 'neg' : 'pos'}`}>{formatMoney(t.amount)}</td>
             <td onkeydown={(e) => { if (e.key === 'Enter') void confirm(t.id, t.payeeId); }}>
               <CategoryPicker testid={`rv-target-${t.id}`} value={targetFor(t.id, t.payeeId)} accountId={t.accountId} onChange={(v) => (picks[t.id] = v)} />
@@ -236,6 +250,7 @@
         {/each}
       </tbody>
     </table>
+    <datalist id="rv-payee-list">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>
   {/if}
 </section>
 
@@ -262,5 +277,7 @@
   .flags { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
   .flags li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
   .flags .versions { display: grid; gap: 2px; font-family: var(--font-mono); font-size: 0.9rem; }
+  input.cell { font: inherit; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; width: 100%; min-width: 8em; }
+  input.cell:hover, input.cell:focus { border-color: var(--line); background: var(--bg2); }
   select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; max-width: 320px; }
 </style>

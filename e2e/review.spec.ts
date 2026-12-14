@@ -39,3 +39,30 @@ test('the review queue pre-fills from payee history and confirms one by one or i
   await expect(page.getByTestId('available-cat_fun')).toHaveText('$58.00');
   await expect(page.getByTestId('rta')).toHaveText('$4,000.00');
 });
+
+test('a review row\'s payee and memo can be changed in place, and a known payee pre-fills its category', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-review').click();
+  await expect(page.getByTestId('rv-seed_t14')).not.toHaveClass(/prefilled/);
+  await expect(page.getByTestId('rv-payee-seed_t14')).toHaveValue('Mystery');
+
+  await page.getByTestId('rv-payee-seed_t14').fill('Grocer');
+  await page.getByTestId('rv-payee-seed_t14').press('Tab');
+  await expect(page.getByTestId('rv-seed_t14')).toHaveClass(/prefilled/);
+  await expect(page.getByTestId('rv-target-seed_t14')).toHaveValue('cat:cat_groc');
+
+  await page.getByTestId('rv-memo-seed_t14').fill('Birthday cake');
+  await page.getByTestId('rv-memo-seed_t14').press('Enter');
+  await expect(page.getByTestId('undo-toast')).toContainText('Changed memo');
+  await page.reload();
+  await expect(page.getByTestId('rv-payee-seed_t14')).toHaveValue('Grocer');
+  await expect(page.getByTestId('rv-memo-seed_t14')).toHaveValue('Birthday cake');
+  // Escape puts the stored memo back and saves nothing.
+  await page.getByTestId('rv-memo-seed_t14').fill('typo');
+  await page.getByTestId('rv-memo-seed_t14').press('Escape');
+  await expect(page.getByTestId('rv-memo-seed_t14')).toHaveValue('Birthday cake');
+  await page.reload();
+  await expect(page.getByTestId('rv-memo-seed_t14')).toHaveValue('Birthday cake');
+  // The other row is untouched.
+  await expect(page.getByTestId('rv-memo-seed_t15')).toHaveValue('');
+});
