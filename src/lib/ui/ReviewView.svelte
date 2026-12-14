@@ -165,7 +165,10 @@
     } catch (e) { error = (e as Error).message; }
   }
   /** Escape puts the stored value back and leaves the field, so nothing is saved. */
-  function fieldKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }, stored: string) {
+  function fieldKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }, stored: string, leaveOnEnter = false) {
+    // Enter saves through the change event; leaving the field shows its full text wrapped again. The payee
+    // stays put, since Enter there may be picking a suggestion from its list.
+    if (e.key === 'Enter' && leaveOnEnter) { e.currentTarget.blur(); return; }
     if (e.key !== 'Escape') return;
     e.currentTarget.value = stored;
     e.currentTarget.blur();
@@ -287,10 +290,12 @@
           <tr data-testid={`rv-${t.id}`} class="item" class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'} onclick={(e) => rowClick(e, t.id)}>
             <td>{accountName(t.accountId)}</td>
             <td class="date">{t.date}</td>
-            <td><input class="cell" data-testid={`rv-payee-${t.id}`} list="rv-payee-list" aria-label="Payee" title={payeeName(t.payeeId)} value={payeeName(t.payeeId)} onkeydown={(e) => fieldKey(e, payeeName(t.payeeId))} onchange={(e) => void edit(t.id, { payeeName: e.currentTarget.value })} />
+            <!-- An input can't wrap, so each field shows its stored text in a wrapping span and lays a transparent
+                 input over it; the input turns opaque only while focused. The payee keeps its input for the datalist. -->
+            <td class="text"><span class="wrap"><span class="shown" aria-hidden="true">{payeeName(t.payeeId)}</span><input class="cell" data-testid={`rv-payee-${t.id}`} list="rv-payee-list" aria-label="Payee" title={payeeName(t.payeeId)} value={payeeName(t.payeeId)} onkeydown={(e) => fieldKey(e, payeeName(t.payeeId))} onchange={(e) => void edit(t.id, { payeeName: e.currentTarget.value })} /></span>
               {#if same}<button class="same" data-testid={`rv-same-${t.id}`} title={`Treat as ${same.payee.name} from now on`} onclick={() => void acceptSameAs(t.payeeId!, same.payee.id)}>Same as {same.payee.name}?</button>{/if}
             </td>
-            <td><input class="cell" data-testid={`rv-memo-${t.id}`} aria-label="Memo" title={t.memo} value={t.memo} onkeydown={(e) => fieldKey(e, t.memo)} onchange={(e) => void edit(t.id, { memo: e.currentTarget.value })} /></td>
+            <td class="text"><span class="wrap"><span class="shown" aria-hidden="true">{t.memo}</span><input class="cell" data-testid={`rv-memo-${t.id}`} aria-label="Memo" title={t.memo} value={t.memo} onkeydown={(e) => fieldKey(e, t.memo, true)} onchange={(e) => void edit(t.id, { memo: e.currentTarget.value })} /></span></td>
             <td class={`money ${t.amount < 0 ? 'neg' : 'pos'}`}>{formatMoney(t.amount)}</td>
             <td onkeydown={(e) => { if (e.key === 'Enter') void confirm(t.id, t.payeeId); }}>
               <!-- Two pickers side by side read as one choice unless each says what it picks. One layout either
@@ -310,7 +315,7 @@
               <button data-testid={`rv-confirm-${t.id}`} class="primary" onclick={() => void confirm(t.id, t.payeeId)}>Confirm</button>
               <button data-testid={`rv-edit-${t.id}`} title="Open the full editor: share, split, date" onclick={() => (editing = editing === t.id ? null : t.id)}>Edit…</button>
               {#if twin}
-                <button data-testid={`rv-twin-${t.id}`} title={`The same move is in ${accountsById.get(twin.accountId)?.name} on ${twin.date} (${formatMoney(twin.amount)}): make the two one transfer`}
+                <button class="twin" data-testid={`rv-twin-${t.id}`} title={`The same move is in ${accountsById.get(twin.accountId)?.name} on ${twin.date} (${formatMoney(twin.amount)}): make the two one transfer`}
                   onclick={() => void joinTwin(t, twin)}>Transfer with {accountsById.get(twin.accountId)?.name}</button>
               {/if}
             </td>
@@ -333,7 +338,7 @@
 <style>
   .xfer { display: flex; gap: 8px; flex-wrap: wrap; }
   .xfer label { display: grid; gap: 2px; color: var(--dim); font-size: 0.8rem; }
-  .review { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
+  .review { max-width: 1600px; margin: 0 auto; padding: 16px 24px; }
   header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
   h2 { margin: 0; }
   .dim { color: var(--dim); }
@@ -349,6 +354,8 @@
   tr.item { cursor: pointer; }
   tr.item:hover td { background: var(--bg1); }
   td.actions button + button { margin-left: 6px; }
+  /* Its own line under Confirm and Edit, so a long account name widens the column only to its own width. */
+  td.actions button.twin { display: block; margin: 4px 0 0; }
   tr.editrow td { padding: 8px; }
   td.money { text-align: right; }
   td.date { font-family: var(--font-mono); font-size: 0.9rem; white-space: nowrap; }
@@ -360,7 +367,14 @@
   .flags { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 8px; }
   .flags li { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
   .flags .versions { display: grid; gap: 2px; font-family: var(--font-mono); font-size: 0.9rem; }
-  input.cell { font: inherit; color: var(--text); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; width: 100%; min-width: 8em; }
-  input.cell:hover, input.cell:focus { border-color: var(--line); background: var(--bg2); }
+  td.text { min-width: 9em; }
+  .wrap { position: relative; display: block; }
+  /* Same box as the input (1px border, 2px 4px padding), so the text doesn't move when the input takes over. */
+  .shown { display: block; min-height: 1.4em; padding: 3px 5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  input.cell { position: absolute; inset: 0; width: 100%; height: 100%; font: inherit; color: transparent; caret-color: var(--text);
+    background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; }
+  input.cell:hover { border-color: var(--line); }
+  input.cell:focus { color: var(--text); background: var(--bg2); border-color: var(--line); }
+  .wrap:focus-within .shown { visibility: hidden; }
   select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; max-width: 320px; }
 </style>

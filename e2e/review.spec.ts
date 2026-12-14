@@ -68,12 +68,24 @@ test('a review row\'s payee and memo can be changed in place, and a known payee 
   // The other row is untouched.
   await expect(page.getByTestId('rv-memo-seed_t15')).toHaveValue('');
 
+  // A long memo wraps onto more lines instead of being cut off; a short one stays one line.
+  await page.setViewportSize({ width: 1000, height: 800 });
+  const oneLine = (await page.getByTestId('rv-memo-seed_t15').boundingBox())!.height;
+  const long = 'INTERAC E-TRANSFER SENT REF 0000 a long bank memo that runs on well past the width of its column';
+  await page.getByTestId('rv-memo-seed_t14').fill(long);
+  await page.getByTestId('rv-memo-seed_t14').press('Enter');
+  await expect(page.getByTestId('rv-seed_t14').getByText(long)).toBeVisible();
+  expect((await page.getByTestId('rv-memo-seed_t14').boundingBox())!.height).toBeGreaterThan(oneLine * 1.8);
+  expect((await page.getByTestId('rv-memo-seed_t15').boundingBox())!.height).toBe(oneLine);
+
   // A new name takes the old payee's place on every row: seed_t14 was merged into Grocer above.
   await page.getByTestId('rv-payee-seed_t15').fill('Corner Shop');
   await page.getByTestId('rv-payee-seed_t15').press('Enter');
   await expect(page.getByTestId('undo-toast')).toContainText('Merged Grocer into Corner Shop (5 rows)');
   await expect(page.getByTestId('rv-payee-seed_t14')).toHaveValue('Corner Shop');
   await page.getByTestId('nav-payees').click();
+  // Review shows payee names as text too, so wait for the Payees screen before looking for one.
+  await expect(page.getByTestId('pay-search')).toBeVisible();
   await expect(page.getByText('Corner Shop', { exact: true })).toBeVisible();
   await expect(page.getByText('Grocer', { exact: true })).toHaveCount(0);
 });
