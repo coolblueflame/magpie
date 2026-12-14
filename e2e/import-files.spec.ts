@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pickByTyping, expectPicked } from './picker';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { BANK_QFX, CARD_QFX, LOAN_PAYER_QFX, LOAN_QFX } from '../src/lib/domain/ofxFixture';
 import { SHEET_ROWS_FOR_YNAB_FIXTURE, toCsv } from '../src/lib/domain/sheetFixture';
@@ -107,7 +108,7 @@ test('a payer row turned into a transfer to the loan pairs with the loan file\'s
   // The hand edit: the payer's row becomes a transfer to the loan, keeping its bank id.
   await page.goto('./#/account/acc_chq');
   await page.locator('tr', { hasText: 'Transfer out to loan' }).click();
-  await page.getByTestId('ed-target').selectOption({ label: 'House' });
+  await pickByTyping(page.getByTestId('ed-target'), 'House');
   await page.getByTestId('ed-save').click();
 
   await importLoanFile(page);
@@ -160,7 +161,7 @@ test('statements: new rows, remembered account, all-skipped re-import, a matched
   await grocerRow.locator('[data-testid^="rv-same-"]').click();
   const merged = page.locator('tr', { hasText: '$45.10' });
   await expect(merged).toHaveClass(/prefilled/);
-  await expect(merged.locator('[data-testid^="rv-target-"]')).toHaveValue('cat:cat_groc');
+  await expectPicked(merged.locator('[data-testid^="rv-target-"]'), 'cat:cat_groc');
   await merged.locator('[data-testid^="rv-target-"]').press('Enter');
   await expect(page.locator('tr', { hasText: '$45.10' })).toHaveCount(0);
 });

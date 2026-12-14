@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pick } from './picker';
 
 async function resetWithSeed(page: Page) {
   await page.goto('./');
@@ -26,10 +27,10 @@ test('change all shown: ticked rows become one target in one undo entry', async 
   const keep = hits.first();
   await keep.locator('[data-testid^="pick-"]').uncheck();
   await expect(page).toHaveURL(/#\/search\/landlord$/);
-  await page.getByTestId('bulk-target').selectOption('xfer:acc_inv');
+  await pick(page.getByTestId('bulk-target'), 'xfer:acc_inv');
   // A budget account sending to an off-budget one needs the budget category too.
   await expect(page.getByTestId('bulk-apply')).toBeDisabled();
-  await page.getByTestId('bulk-xfer-category').selectOption('cat:cat_save');
+  await pick(page.getByTestId('bulk-xfer-category'), 'cat:cat_save');
   await expect(page.getByTestId('bulk-apply')).toHaveText(`Change ${n - 1} rows`);
   await page.getByTestId('bulk-apply').click();
   await expect(page.getByTestId('bulk-apply')).toHaveText(`Change ${n - 1} rows? Click again`);

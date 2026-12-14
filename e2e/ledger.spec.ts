@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pick } from './picker';
 
 async function resetWithSeed(page: Page) {
   await page.goto('./');
@@ -29,7 +30,7 @@ test('accounts and the card ledger: far transfer row, add, split, cleared, delet
   await page.getByTestId('add-tx').click();
   await page.getByTestId('ed-payee').fill('Corner Shop');
   await page.getByTestId('ed-outflow').fill('12');
-  await page.getByTestId('ed-target').selectOption('cat:cat_groc');
+  await pick(page.getByTestId('ed-target'), 'cat:cat_groc');
   await page.getByTestId('ed-save').click();
   await expect(page.getByTestId('editor')).toHaveCount(0);
   await expect(page.getByTestId('ledger-working')).toHaveText('-$813.00');
@@ -45,7 +46,7 @@ test('accounts and the card ledger: far transfer row, add, split, cleared, delet
   await page.locator('tr', { hasText: 'Corner Shop' }).first().click();
   await page.getByTestId('ed-split').click();
   await page.getByTestId('ed-line-0-amount').fill('8');
-  await page.getByTestId('ed-line-1-target').selectOption('cat:cat_fun');
+  await pick(page.getByTestId('ed-line-1-target'), 'cat:cat_fun');
   await page.getByTestId('ed-line-1-amount').fill('4');
   await expect(page.getByTestId('ed-remainder')).toHaveText('Remainder $0.00');
   await page.getByTestId('ed-save').click();
@@ -248,7 +249,7 @@ test('ledger rows can be selected to change category, mark cleared or delete tog
   await page.getByTestId('sel-seed_t15').check();
   await expect(page.getByTestId('editor')).toHaveCount(0);
   await expect(page.getByTestId('bulk-count')).toHaveText('2 selected');
-  await page.getByTestId('bulk-target').selectOption('cat:cat_fun');
+  await pick(page.getByTestId('bulk-target'), 'cat:cat_fun');
   await page.getByTestId('bulk-apply').click();
   await expect(page.getByTestId('undo-toast')).toContainText('Changed 2 rows');
   await expect(page.getByTestId('row-seed_t14')).toContainText('Fun');
@@ -259,7 +260,7 @@ test('ledger rows can be selected to change category, mark cleared or delete tog
   // The far side of a transfer keeps its own lines.
   await page.getByTestId('sel-seed_t10:0').check();
   await page.getByTestId('sel-seed_t13').check();
-  await page.getByTestId('bulk-target').selectOption('cat:cat_fun');
+  await pick(page.getByTestId('bulk-target'), 'cat:cat_fun');
   await expect(page.getByTestId('bulk-apply')).toHaveText('Change category of 1 row');
   await expect(page.getByTestId('bulk-left-alone')).toContainText('1 selected row');
   await page.getByTestId('bulk-clear').click();

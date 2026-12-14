@@ -242,6 +242,7 @@
         {#each items as t (t.id)}
           {@const same = sameAs(t.payeeId)}
           {@const target = targetFor(t.id, t.payeeId)}
+          {@const two = target.type === 'transfer' && xferNeedsCategory(t.accountId, target)}
           <tr data-testid={`rv-${t.id}`} class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'}>
             <td>{accountName(t.accountId)}</td>
             <td class="date">{t.date}</td>
@@ -251,12 +252,18 @@
             <td><input class="cell" data-testid={`rv-memo-${t.id}`} aria-label="Memo" title={t.memo} value={t.memo} onkeydown={(e) => fieldKey(e, t.memo)} onchange={(e) => void edit(t.id, { memo: e.currentTarget.value })} /></td>
             <td class={`money ${t.amount < 0 ? 'neg' : 'pos'}`}>{formatMoney(t.amount)}</td>
             <td onkeydown={(e) => { if (e.key === 'Enter') void confirm(t.id, t.payeeId); }}>
-              <CategoryPicker testid={`rv-target-${t.id}`} value={target} accountId={t.accountId} onChange={(v) => (picks[t.id] = v)} />
-              {#if target.type === 'transfer' && xferNeedsCategory(t.accountId, target)}
-                <CategoryPicker testid={`rv-xfer-category-${t.id}`} mode="categories" accountId={t.accountId}
-                  value={target.categoryId ? { type: 'category', categoryId: target.categoryId } : { type: 'none' }}
-                  onChange={(c) => (picks[t.id] = { ...target, categoryId: c.type === 'category' ? c.categoryId : undefined })} />
-              {/if}
+              <!-- Two pickers side by side read as one choice unless each says what it picks. One layout either
+                   way, so the first picker is not rebuilt (and does not lose focus) when the second appears. -->
+              <div class="xfer">
+                <label>{#if two}<span>Transfer to:</span>{/if}
+                  <CategoryPicker testid={`rv-target-${t.id}`} value={target} accountId={t.accountId} onChange={(v) => (picks[t.id] = v)} /></label>
+                {#if two && target.type === 'transfer'}
+                  <label><span>Category:</span>
+                    <CategoryPicker testid={`rv-xfer-category-${t.id}`} mode="categories" accountId={t.accountId}
+                      value={target.categoryId ? { type: 'category', categoryId: target.categoryId } : { type: 'none' }}
+                      onChange={(c) => (picks[t.id] = { ...target, categoryId: c.type === 'category' ? c.categoryId : undefined })} /></label>
+                {/if}
+              </div>
             </td>
             <td><button data-testid={`rv-confirm-${t.id}`} class="primary" onclick={() => void confirm(t.id, t.payeeId)}>Confirm</button></td>
           </tr>
@@ -268,6 +275,8 @@
 </section>
 
 <style>
+  .xfer { display: flex; gap: 8px; flex-wrap: wrap; }
+  .xfer label { display: grid; gap: 2px; color: var(--dim); font-size: 0.8rem; }
   .review { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
   header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
   h2 { margin: 0; }
@@ -281,7 +290,7 @@
   th.money { text-align: right; }
   td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
   td.money { text-align: right; }
-  td.date { font-family: var(--font-mono); font-size: 0.9rem; }
+  td.date { font-family: var(--font-mono); font-size: 0.9rem; white-space: nowrap; }
   tr.prefilled td { background: rgba(79, 209, 197, 0.05); }
   .same { margin-left: 8px; border: 1px dashed var(--line); color: var(--dim); font-size: 0.85rem; padding: 0 8px; }
   .same:hover { color: var(--blue); border-color: var(--blue); }

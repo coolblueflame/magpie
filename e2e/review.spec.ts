@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pick, expectPicked } from './picker';
 
 async function resetWithSeed(page: Page) {
   await page.goto('./');
@@ -17,12 +18,12 @@ test('the review queue pre-fills from payee history and confirms one by one or i
   await page.getByTestId('nav-review').click();
   await expect(page.getByTestId('rv-count')).toHaveText('2 to categorise');
   await expect(page.getByTestId('rv-seed_t15')).toHaveClass(/prefilled/);
-  await expect(page.getByTestId('rv-target-seed_t15')).toHaveValue('cat:cat_groc');
+  await expectPicked(page.getByTestId('rv-target-seed_t15'), 'cat:cat_groc');
   await expect(page.getByTestId('rv-seed_t14')).not.toHaveClass(/prefilled/);
 
   await page.getByTestId('rv-confirm-seed_t14').click();
   await expect(page.getByTestId('rv-error')).toContainText('category');
-  await page.getByTestId('rv-target-seed_t14').selectOption('cat:cat_fun');
+  await pick(page.getByTestId('rv-target-seed_t14'), 'cat:cat_fun');
   await page.getByTestId('rv-confirm-seed_t14').click();
   await expect(page.getByTestId('rv-seed_t14')).toHaveCount(0);
 
@@ -50,7 +51,7 @@ test('a review row\'s payee and memo can be changed in place, and a known payee 
   await page.getByTestId('rv-payee-seed_t14').press('Tab');
   await expect(page.getByTestId('undo-toast')).toContainText('Merged Mystery into Grocer (1 row)');
   await expect(page.getByTestId('rv-seed_t14')).toHaveClass(/prefilled/);
-  await expect(page.getByTestId('rv-target-seed_t14')).toHaveValue('cat:cat_groc');
+  await expectPicked(page.getByTestId('rv-target-seed_t14'), 'cat:cat_groc');
 
   await page.getByTestId('rv-memo-seed_t14').fill('Birthday cake');
   await page.getByTestId('rv-memo-seed_t14').press('Enter');
@@ -82,12 +83,15 @@ test('a review row sent to a tracking account takes its budget category there', 
   await page.getByTestId('nav-review').click();
 
   // A transfer between two budget accounts needs no category.
-  await page.getByTestId('rv-target-seed_t14').selectOption('xfer:acc_chq');
+  await pick(page.getByTestId('rv-target-seed_t14'), 'xfer:acc_chq');
   await expect(page.getByTestId('rv-xfer-category-seed_t14')).toHaveCount(0);
+  await expect(page.getByTestId('rv-seed_t14')).not.toContainText('Transfer to:');
 
-  await page.getByTestId('rv-target-seed_t14').selectOption('xfer:acc_inv');
+  await pick(page.getByTestId('rv-target-seed_t14'), 'xfer:acc_inv');
   await expect(page.getByTestId('rv-xfer-category-seed_t14')).toBeVisible();
-  await page.getByTestId('rv-xfer-category-seed_t14').selectOption('cat:cat_save');
+  await expect(page.getByTestId('rv-seed_t14').locator('label', { has: page.getByTestId('rv-target-seed_t14') })).toContainText('Transfer to:');
+  await expect(page.getByTestId('rv-seed_t14').locator('label', { has: page.getByTestId('rv-xfer-category-seed_t14') })).toContainText('Category:');
+  await pick(page.getByTestId('rv-xfer-category-seed_t14'), 'cat:cat_save');
   await page.getByTestId('rv-confirm-seed_t14').click();
   await expect(page.getByTestId('rv-seed_t14')).toHaveCount(0);
   await expect(page.getByTestId('rv-seed_t15')).toHaveCount(1);
@@ -95,6 +99,43 @@ test('a review row sent to a tracking account takes its budget category there', 
   await page.goto('./#/account/acc_card');
   await expect(page.getByTestId('row-seed_t14')).toContainText('Brokerage');
   await page.getByTestId('row-seed_t14').click();
-  await expect(page.getByTestId('ed-target')).toHaveValue('xfer:acc_inv');
-  await expect(page.getByTestId('ed-xfer-category')).toHaveValue('cat:cat_save');
+  await expectPicked(page.getByTestId('ed-target'), 'xfer:acc_inv');
+  await expectPicked(page.getByTestId('ed-xfer-category'), 'cat:cat_save');
+});
+
+test('the category picker filters as you type, by category or group, and Enter picks before it confirms', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-review').click();
+  const picker = page.getByTestId('rv-target-seed_t14');
+  const options = picker.locator('xpath=..').getByRole('option');
+
+  await picker.click();
+  await picker.fill('bills');
+  await expect(options).toHaveText(['Rent', 'Utilities', 'Savings']);
+  await picker.fill('every u');
+  await expect(options).toHaveText(['Fun']);
+  await picker.fill('zzz');
+  await expect(options).toHaveText([]);
+  await picker.fill('FUN');
+  await expect(options).toHaveText(['Fun']);
+  // Enter takes the match and leaves the row to confirm.
+  await picker.press('Enter');
+  await expect(picker).toHaveValue('Fun · Everyday');
+  await expect(page.getByTestId('rv-seed_t14')).toHaveCount(1);
+
+  // Escape leaves the pick as it was; arrows move through the list.
+  await picker.click();
+  await picker.fill('rent');
+  await picker.press('Escape');
+  await expect(picker).toHaveValue('Fun · Everyday');
+  await picker.press('ArrowDown');
+  await picker.press('ArrowDown');
+  await picker.press('Enter');
+  await expect(picker).toHaveAttribute('data-value', 'cat:cat_rent');
+
+  // With the list closed, or opened by focus alone, Enter confirms the row as before.
+  await picker.blur();
+  await picker.focus();
+  await picker.press('Enter');
+  await expect(page.getByTestId('rv-seed_t14')).toHaveCount(0);
 });

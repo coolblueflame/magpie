@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pick, expectPicked } from './picker';
 
 async function resetWithSeed(page: Page) {
   await page.goto('./');
@@ -231,13 +232,13 @@ test('set balance on a tracking account writes the difference with a remembered 
   await expect(page.getByTestId('sb-amount')).toHaveValue('500.00');
   await page.getByTestId('sb-amount').fill('612.34');
   await page.getByTestId('sb-payee').fill('The Ether');
-  await page.getByTestId('sb-category').selectOption('cat:cat_save');
+  await pick(page.getByTestId('sb-category'), 'cat:cat_save');
   await page.getByTestId('sb-save').click();
   await expect(page.getByTestId('ledger-working')).toHaveText('$612.34');
   await expect(page.locator('tr', { hasText: 'The Ether' })).toContainText('$112.34');
   await page.getByTestId('set-balance').click();
   await expect(page.getByTestId('sb-payee')).toHaveValue('The Ether');
-  await expect(page.getByTestId('sb-category')).toHaveValue('cat:cat_save');
+  await expectPicked(page.getByTestId('sb-category'), 'cat:cat_save');
 
   // A loan starts from a plain adjustment, takes what is owed as the statement shows it, and
   // leaves the investment memory alone.
@@ -251,7 +252,7 @@ test('set balance on a tracking account writes the difference with a remembered 
   await page.locator('tr', { hasText: 'House' }).click();
   await page.getByTestId('set-balance').click();
   await expect(page.getByTestId('sb-payee')).toHaveValue('Balance adjustment');
-  await expect(page.getByTestId('sb-category')).toHaveValue('');
+  await expectPicked(page.getByTestId('sb-category'), '');
   await page.getByTestId('sb-amount').fill('2500');
   await page.getByTestId('sb-save').click();
   await expect(page.getByTestId('ledger-working')).toHaveText('-$2,500.00');

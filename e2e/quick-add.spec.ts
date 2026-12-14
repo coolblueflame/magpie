@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pick, expectPicked } from './picker';
 
 async function resetWithSeed(page: Page) {
   await page.goto('./');
@@ -134,7 +135,7 @@ test('quick add keeps account, date and share between receipts, and prefills a k
   await page.getByTestId('ed-account').selectOption('acc_card');
   const date = await page.getByTestId('ed-date').inputValue();
   await page.getByTestId('ed-payee').fill('Grocer');
-  await expect(page.getByTestId('ed-target')).toHaveValue('cat:cat_groc');
+  await expectPicked(page.getByTestId('ed-target'), 'cat:cat_groc');
   await page.getByTestId('ed-outflow').fill('12.34');
   await page.getByTestId('ed-shared-person').selectOption({ label: 'Roomie' });
   await page.getByTestId('ed-shared-percent').fill('50');
@@ -151,9 +152,9 @@ test('quick add keeps account, date and share between receipts, and prefills a k
   await expect(page.getByTestId('ed-shared-percent')).toHaveValue('50');
 
   // A category picked first stays when the payee is typed after it.
-  await page.getByTestId('ed-target').selectOption('cat:cat_util');
+  await pick(page.getByTestId('ed-target'), 'cat:cat_util');
   await page.getByTestId('ed-payee').fill('Arcade');
-  await expect(page.getByTestId('ed-target')).toHaveValue('cat:cat_util');
+  await expectPicked(page.getByTestId('ed-target'), 'cat:cat_util');
   await page.getByTestId('ed-outflow').fill('5.00');
   await page.getByTestId('ed-outflow').press('Enter');
   await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(2);

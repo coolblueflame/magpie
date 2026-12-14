@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { pick, expectPicked } from './picker';
 
 async function resetWithSeed(page: Page) {
   await page.goto('./');
@@ -35,12 +36,12 @@ test('a coin holding priced from CoinGecko: one day row, replaced on the next up
   await page.getByTestId('crypto-units').fill('0.5');
   await expect(page.getByTestId('crypto-payee')).toHaveValue('Balance adjustment');
   await page.getByTestId('crypto-payee').fill('The Ether');
-  await page.getByTestId('crypto-category').selectOption('cat:cat_save');
+  await pick(page.getByTestId('crypto-category'), 'cat:cat_save');
   await page.getByTestId('crypto-save').click();
   await expect(page.getByTestId('crypto-summary')).toHaveText('0.5 BTC');
   await page.getByTestId('crypto-edit').click();
   await expect(page.getByTestId('crypto-payee')).toHaveValue('The Ether');
-  await expect(page.getByTestId('crypto-category')).toHaveValue('cat:cat_save');
+  await expectPicked(page.getByTestId('crypto-category'), 'cat:cat_save');
   await page.getByTestId('crypto-cancel').click();
 
   await page.goto('./#/accounts');
