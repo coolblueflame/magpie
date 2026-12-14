@@ -117,6 +117,11 @@
     if (!draft.split && draft.target.type === 'none') draft.target = $state.snapshot(targetFor(t.id, t.payeeId));
     return draft;
   }
+  /** A click on a row away from its fields and buttons opens (or closes) the full editor, as Edit… does. */
+  function rowClick(e: MouseEvent, id: string) {
+    if ((e.target as Element).closest('input, button, select, textarea, a, label, [role="option"], [role="listbox"]')) return;
+    editing = editing === id ? null : id;
+  }
   async function saveEdit(id: string, draft: TxDraft, payee: string, shared: { accountId: string; percent: number } | null | undefined) {
     await app.updateTransaction(id, draft, payee, shared);
     editing = null;
@@ -265,7 +270,7 @@
           {@const same = sameAs(t.payeeId)}
           {@const target = targetFor(t.id, t.payeeId)}
           {@const two = target.type === 'transfer' && xferNeedsCategory(t.accountId, target)}
-          <tr data-testid={`rv-${t.id}`} class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'}>
+          <tr data-testid={`rv-${t.id}`} class="item" class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'} onclick={(e) => rowClick(e, t.id)}>
             <td>{accountName(t.accountId)}</td>
             <td class="date">{t.date}</td>
             <td><input class="cell" data-testid={`rv-payee-${t.id}`} list="rv-payee-list" aria-label="Payee" title={payeeName(t.payeeId)} value={payeeName(t.payeeId)} onkeydown={(e) => fieldKey(e, payeeName(t.payeeId))} onchange={(e) => void edit(t.id, { payeeName: e.currentTarget.value })} />
@@ -297,7 +302,7 @@
               <TransactionEditor draft={editorDraft(t)} txId={t.id} payeeName={payeeName(t.payeeId)}
                 shared={t.shared ? { accountId: t.shared.accountId, percent: t.shared.percent } : null}
                 onSave={(d, p, sh) => saveEdit(t.id, d, p, sh)} onCancel={() => (editing = null)} onDelete={() => void deleteEdit(t.id)}
-                onOutside={(el) => { if (!el.closest(`[data-testid="rv-edit-${t.id}"]`)) editing = null; }} />
+                onOutside={(el) => { if (!el.closest(`[data-testid="rv-${t.id}"]`)) editing = null; }} />
             </td></tr>
           {/if}
         {/each}
@@ -323,6 +328,8 @@
   th.money { text-align: right; }
   td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
   td.actions { white-space: nowrap; }
+  tr.item { cursor: pointer; }
+  tr.item:hover td { background: var(--bg1); }
   td.actions button + button { margin-left: 6px; }
   tr.editrow td { padding: 8px; }
   td.money { text-align: right; }

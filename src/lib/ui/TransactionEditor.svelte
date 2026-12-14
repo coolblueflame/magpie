@@ -289,6 +289,8 @@
       </tbody>
     </table>
   {/if}
+  <!-- Split sits with the category it divides, and the share (which re-derives the lines) under it. -->
+  <div class="split-row"><button data-testid="ed-split" onclick={toggleSplit}>{d.split ? 'Unsplit' : 'Split'}</button></div>
   {#if canShare()}
     <div class="shared">
       <label>Shared with
@@ -332,7 +334,6 @@
     </div>
   {/if}
   <div class="actions">
-    <button data-testid="ed-split" onclick={toggleSplit}>{d.split ? 'Unsplit' : 'Split'}</button>
     <span class="spacer"></span>
     {#if onDelete}<button data-testid="ed-delete" class="danger" onclick={onDelete}>Delete</button>{/if}
     <button data-testid="ed-cancel" onclick={onCancel}>Cancel</button>
@@ -355,6 +356,7 @@
   .hint { color: var(--dim); font-size: 0.85rem; }
   .warn { color: var(--amber); margin-left: 4px; cursor: help; }
   .hint-btn { margin-top: 4px; font-size: 0.8rem; }
+  .split-row { display: flex; }
   .nearby ul { list-style: none; margin: 4px 0 0; padding: 0; }
   .nearby li { display: grid; grid-template-columns: 100px 1fr 1fr 90px 170px 90px auto; gap: 10px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); }
   .nearby .date { color: var(--dim); font-family: var(--font-mono); }

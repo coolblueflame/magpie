@@ -157,6 +157,19 @@ test('a review row opens the full editor, where it can be shared with a person a
   await page.locator('h2').first().click();
   await expect(page.getByTestId('editor')).toHaveCount(0);
 
+  // A click on the row away from its fields opens the editor too; one on a field does not.
+  await page.getByTestId('rv-payee-seed_t14').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+  await page.getByTestId('rv-seed_t14').getByText('-$42.00').click();
+  await expect(page.getByTestId('editor')).toHaveCount(1);
+  // Split sits right under the category, and the share under Split.
+  const top = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
+  expect(await top('ed-target')).toBeLessThan(await top('ed-split'));
+  expect(await top('ed-split')).toBeLessThan(await top('ed-shared-person'));
+  // Clicking the row again closes it.
+  await page.getByTestId('rv-seed_t14').getByText('-$42.00').click();
+  await expect(page.getByTestId('editor')).toHaveCount(0);
+
   // The editor starts from the category Review shows: the pre-fill here.
   await page.getByTestId('rv-edit-seed_t15').click();
   await expectPicked(page.getByTestId('ed-target'), 'cat:cat_groc');
