@@ -48,6 +48,7 @@ test('a review row\'s payee and memo can be changed in place, and a known payee 
 
   await page.getByTestId('rv-payee-seed_t14').fill('Grocer');
   await page.getByTestId('rv-payee-seed_t14').press('Tab');
+  await expect(page.getByTestId('undo-toast')).toContainText('Merged Mystery into Grocer (1 row)');
   await expect(page.getByTestId('rv-seed_t14')).toHaveClass(/prefilled/);
   await expect(page.getByTestId('rv-target-seed_t14')).toHaveValue('cat:cat_groc');
 
@@ -65,4 +66,13 @@ test('a review row\'s payee and memo can be changed in place, and a known payee 
   await expect(page.getByTestId('rv-memo-seed_t14')).toHaveValue('Birthday cake');
   // The other row is untouched.
   await expect(page.getByTestId('rv-memo-seed_t15')).toHaveValue('');
+
+  // A new name takes the old payee's place on every row: seed_t14 was merged into Grocer above.
+  await page.getByTestId('rv-payee-seed_t15').fill('Corner Shop');
+  await page.getByTestId('rv-payee-seed_t15').press('Enter');
+  await expect(page.getByTestId('undo-toast')).toContainText('Merged Grocer into Corner Shop (5 rows)');
+  await expect(page.getByTestId('rv-payee-seed_t14')).toHaveValue('Corner Shop');
+  await page.getByTestId('nav-payees').click();
+  await expect(page.getByText('Corner Shop', { exact: true })).toBeVisible();
+  await expect(page.getByText('Grocer', { exact: true })).toHaveCount(0);
 });

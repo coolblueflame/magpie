@@ -280,22 +280,63 @@ describe('AppStore', () => {
     expect(s.state.transactions.find((t) => t.id === 'seed_t15')!.status).toBe('new');
   });
 
-  test('editPayeeAndMemo changes a review row\'s payee and memo in one entry and leaves it to categorise', async () => {
+  test('editPayeeAndMemo merges the row\'s old payee into the one typed, so its statement name lands there next time', async () => {
     const s = await fresh();
     await s.loadSeed();
-    const tx = () => s.state.transactions.find((t) => t.id === 'seed_t14')!;
-    await s.editPayeeAndMemo('seed_t14', { payeeName: 'grocer', memo: 'birthday cake' });
-    expect(tx()).toMatchObject({ payeeId: 'pay_grocer', memo: 'birthday cake', status: 'new', amount: -4200 });
+    const tx = (id: string) => s.state.transactions.find((t) => t.id === id)!;
+    const payee = (id: string | undefined) => s.state.payees.find((p) => p.id === id);
+    const grocerRows = ['seed_t3', 'seed_t9', 'seed_t13', 'seed_t15'];
+
+    // Into an existing payee: the old one's rows follow and its name becomes an alias.
+    expect(await s.editPayeeAndMemo('seed_t14', { payeeName: 'grocer', memo: 'birthday cake' })).toEqual({ moved: 1 });
+    expect(tx('seed_t14')).toMatchObject({ payeeId: 'pay_grocer', memo: 'birthday cake', status: 'new', amount: -4200 });
+    expect(payee('pay_mystery')).toBeUndefined();
+    expect(payee('pay_grocer')!.aliases).toContain('mystery');
+    expect(s.categoryForPayee('MYSTERY')).toBe('cat_groc');
     expect(await undoStack.undo()).toBe('edit payee and memo');
-    expect(tx()).toMatchObject({ payeeId: 'pay_mystery', memo: '' });
-    await s.editPayeeAndMemo('seed_t14', { payeeName: '  Corner Shop ' });
-    expect(s.state.payees.find((p) => p.id === tx().payeeId)?.name).toBe('Corner Shop');
-    await s.editPayeeAndMemo('seed_t14', { memo: ' kept ' });
-    expect(s.state.payees.find((p) => p.id === tx().payeeId)?.name).toBe('Corner Shop');
-    expect(tx().memo).toBe('kept');
-    await s.editPayeeAndMemo('seed_t14', { payeeName: '' });
-    expect(tx().payeeId).toBeUndefined();
-    expect(tx().memo).toBe('kept');
+    expect(tx('seed_t14')).toMatchObject({ payeeId: 'pay_mystery', memo: '' });
+    expect(payee('pay_grocer')!.aliases).not.toContain('mystery');
+
+    // Into a new payee: every row of the old one moves to it.
+    expect(await s.editPayeeAndMemo('seed_t15', { payeeName: '  Corner Shop ' })).toEqual({ moved: 4 });
+    const corner = payee(tx('seed_t15').payeeId)!;
+    expect(corner.name).toBe('Corner Shop');
+    expect(corner.aliases).toContain('grocer');
+    for (const id of grocerRows) expect(tx(id).payeeId).toBe(corner.id);
+    expect(payee('pay_grocer')).toBeUndefined();
+    expect(tx('seed_t14').payeeId).toBe('pay_mystery');
+
+    // The same payee typed again, a memo alone, and a blank payee move nothing else.
+    expect(await s.editPayeeAndMemo('seed_t15', { payeeName: 'corner shop', memo: ' kept ' })).toEqual({ moved: 0 });
+    expect(tx('seed_t15')).toMatchObject({ payeeId: corner.id, memo: 'kept' });
+    expect(await s.editPayeeAndMemo('seed_t15', { payeeName: '' })).toEqual({ moved: 0 });
+    expect(tx('seed_t15').payeeId).toBeUndefined();
+    expect(tx('seed_t13').payeeId).toBe(corner.id);
+    expect(payee(corner.id)).toBeDefined();
+  });
+
+  test('deleteTransactions deletes every listed row in one undo entry', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    await s.deleteTransactions(['seed_t14', 'seed_t15']);
+    expect(s.state.transactions.some((t) => t.id === 'seed_t14' || t.id === 'seed_t15')).toBe(false);
+    expect(s.state.transactions.some((t) => t.id === 'seed_t13')).toBe(true);
+    expect(await undoStack.undo()).toBe('delete 2 transactions');
+    expect(s.state.transactions.filter((t) => t.id === 'seed_t14' || t.id === 'seed_t15')).toHaveLength(2);
+  });
+
+  test('setClearedAll sets this account\'s side of every listed row, a transfer\'s far side included, in one undo entry', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const tx = (id: string) => s.state.transactions.find((t) => t.id === id)!;
+    await s.setClearedAll(['seed_t10', 'seed_t14'], 'acc_card', 'uncleared');
+    expect(tx('seed_t14').cleared).toBe('uncleared');
+    expect(tx('seed_t10').lines[0]!.farCleared).toBe('uncleared');
+    expect(tx('seed_t10').cleared).toBe('cleared');
+    expect(tx('seed_t13').cleared).toBe('cleared');
+    expect(await undoStack.undo()).toBe('unclear 2 transactions');
+    expect(tx('seed_t14').cleared).toBe('cleared');
+    expect(tx('seed_t10').lines[0]!.farCleared).toBe('cleared');
   });
 
   test('a claim-based split keeps its lines on other edits and re-derives from the stored total when the share changes', async () => {

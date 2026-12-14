@@ -113,8 +113,11 @@
   async function edit(id: string, change: { payeeName?: string; memo?: string }) {
     error = '';
     try {
-      await app.editPayeeAndMemo(id, change);
-      undoToast(change.memo === undefined ? 'Changed payee' : 'Changed memo');
+      const before = payeeName(app.state.transactions.find((t) => t.id === id)?.payeeId);
+      const { moved } = await app.editPayeeAndMemo(id, change);
+      const after = payeeName(app.state.transactions.find((t) => t.id === id)?.payeeId);
+      undoToast(moved ? `Merged ${before} into ${after} (${moved} ${moved === 1 ? 'row' : 'rows'})`
+        : change.memo === undefined ? 'Changed payee' : 'Changed memo');
     } catch (e) { error = (e as Error).message; }
   }
   /** Escape puts the stored value back and leaves the field, so nothing is saved. */

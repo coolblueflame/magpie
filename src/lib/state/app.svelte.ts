@@ -973,6 +973,21 @@ export class AppStore {
     return this.patchRow<Transaction>('transactions', id, { deleted: true }, 'delete transaction');
   }
 
+  /** Delete every listed row in one undo entry. */
+  deleteTransactions(ids: string[]): Promise<void> {
+    return this.patchRows<Transaction>('transactions', ids.map((id) => ({ id, patch: { deleted: true } })), `delete ${ids.length} transactions`);
+  }
+
+  /** `accountId`'s side of every listed row (see setCleared) set to `cleared`, in one undo entry. */
+  setClearedAll(txIds: string[], accountId: string, cleared: ClearedState): Promise<void> {
+    const items = txIds.map((id) => {
+      const tx = this.transaction(id);
+      if (tx.accountId === accountId) return { id, patch: { cleared } as Partial<Transaction> };
+      return { id, patch: { lines: $state.snapshot(tx.lines).map((l) => (l.transferAccountId === accountId ? { ...l, farCleared: cleared } : l)) } as Partial<Transaction> };
+    });
+    return this.patchRows<Transaction>('transactions', items, `${cleared === 'cleared' ? 'clear' : 'unclear'} ${txIds.length} transactions`);
+  }
+
   /** Cleared state for one side of a row: the owning account's, or a transfer's far side. */
   setCleared(txId: string, accountId: string, cleared: ClearedState): Promise<void> {
     const tx = this.transaction(txId);
@@ -1003,15 +1018,40 @@ export class AppStore {
 
   /**
    * Set a row's payee or memo, or both, in one undo entry; its amount, lines and status stay as they are.
-   * @param change.payeeName Found by name or alias, created when new; blank leaves the row with no payee; absent keeps it.
+   * A different payee takes the old one's place everywhere: every row of the old payee moves to it and
+   * the old name becomes its alias, so the next statement carrying that name lands on it too.
+   * @param change.payeeName Found by name or alias, created when new; blank takes this row's payee off
+   *   and merges nothing; absent keeps it.
    * @param change.memo Absent keeps the memo.
+   * @returns How many rows moved to the new payee, this one included; 0 when no merge happened.
    */
-  async editPayeeAndMemo(id: string, change: { payeeName?: string; memo?: string }): Promise<void> {
-    this.transaction(id);
+  async editPayeeAndMemo(id: string, change: { payeeName?: string; memo?: string }): Promise<{ moved: number }> {
+    const tx = this.transaction(id);
+    const memo = change.memo === undefined ? {} : { memo: change.memo.trim() };
     const payee = change.payeeName === undefined ? undefined : this.ensurePayee(change.payeeName);
-    const patch = { ...(payee ? { payeeId: payee.id } : {}), ...(change.memo === undefined ? {} : { memo: change.memo.trim() }) };
-    await this.commitEdits([...(payee?.edits ?? []), { table: 'transactions', id, patch: patch as Partial<Row> }], 'edit payee and memo');
+    const old = tx.payeeId ? this.state.payees.find((p) => p.id === tx.payeeId && !p.deleted) : undefined;
+    if (!payee?.id || !old || payee.id === old.id) {
+      const patch = { ...(payee ? { payeeId: payee.id } : {}), ...memo };
+      await this.commitEdits([...(payee?.edits ?? []), { table: 'transactions', id, patch: patch as Partial<Row> }], 'edit payee and memo');
+      return { moved: 0 };
+    }
+    // A payee made here is folded into its create, so the merge's alias patch has a row to land on.
+    const created = payee.edits[0];
+    const survivor: Pick<Payee, 'id' | 'aliases' | 'receiptLines'> = created
+      ? { id: payee.id, aliases: [] }
+      : this.state.payees.find((p) => p.id === payee.id)!;
+    const merged = this.mergeEdits([old], survivor);
+    const moved = merged.filter((e) => e.table === 'transactions').length;
+    const survivorPatch = merged.find((e) => e.table === 'payees' && e.id === payee.id)!;
+    const edits: Edit[] = merged.filter((e) => e !== survivorPatch);
+    edits.unshift(created && 'create' in created
+      ? { ...created, create: { ...created.create, ...(survivorPatch as { patch: object }).patch } } as Edit
+      : survivorPatch);
+    if (Object.keys(memo).length) edits.push({ table: 'transactions', id, patch: memo as Partial<Row> });
+    await this.commitEdits(edits, 'edit payee and memo');
+    return { moved };
   }
+
 
   async confirmAll(items: { id: string; target?: LineTarget }[]): Promise<void> {
     await this.patchRows<Transaction>('transactions',
@@ -1054,16 +1094,25 @@ export class AppStore {
     const others = ids.filter((id) => id !== into);
     const survivor = this.state.payees.find((p) => p.id === into);
     if (!survivor || !others.length) throw new Error('pick at least two payees');
-    const gone = this.state.payees.filter((p) => others.includes(p.id));
+    return this.commitEdits(this.mergeEdits(this.state.payees.filter((p) => others.includes(p.id)), survivor), `merge ${ids.length} payees`);
+  }
+
+  /**
+   * The writes that fold `gone` into `survivor`: their rows repointed, their names and aliases and
+   * receipt lines added to the survivor's in one patch, then each tombstoned.
+   */
+  private mergeEdits(gone: Payee[], survivor: Pick<Payee, 'id' | 'aliases' | 'receiptLines'>): Edit[] {
+    const ids = new Set(gone.map((p) => p.id));
     const aliases = [...new Set([...survivor.aliases, ...gone.flatMap((p) => [normalisePayeeKey(p.name), ...p.aliases])])];
     const receiptLines = gone.reduce((have, p) => rememberKeys(have, [...(p.receiptLines ?? [])]), [...(survivor.receiptLines ?? [])]);
     const edits: Edit[] = this.state.transactions
-      .filter((t) => t.payeeId && others.includes(t.payeeId))
-      .map((t) => ({ table: 'transactions', id: t.id, patch: { payeeId: into } as Partial<Row> }));
-    edits.push({ table: 'payees', id: into, patch: (receiptLines.length ? { aliases, receiptLines } : { aliases }) as unknown as Partial<Row> });
+      .filter((t) => t.payeeId && ids.has(t.payeeId))
+      .map((t) => ({ table: 'transactions', id: t.id, patch: { payeeId: survivor.id } as Partial<Row> }));
+    edits.push({ table: 'payees', id: survivor.id, patch: (receiptLines.length ? { aliases, receiptLines } : { aliases }) as unknown as Partial<Row> });
     for (const p of gone) edits.push({ table: 'payees', id: p.id, patch: { deleted: true } });
-    return this.commitEdits(edits, `merge ${ids.length} payees`);
+    return edits;
   }
+
 
   // ── file import (phase 4) ───────────────────────────────────────────────
 
