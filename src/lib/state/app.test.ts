@@ -9,6 +9,7 @@ import { draftFromTransaction, emptyDraft, type TxDraft } from '../domain/transa
 import { autoPayeeId } from '../domain/payees';
 import type { RemoteFile, RemoteFileEntry } from '../sync/githubClient';
 import type { SyncClient } from './app.svelte';
+import { FakePhotoFiles } from '../sync/fixtures';
 
 /** The engine test's fake, plus checkAuth. */
 class FakeClient implements SyncClient {
@@ -16,9 +17,14 @@ class FakeClient implements SyncClient {
   puts: string[] = [];
   private n = 0;
   async checkAuth() { return { ok: true }; }
-  async listFiles(): Promise<RemoteFileEntry[]> { return [...this.files].map(([path, f]) => ({ path, sha: f.sha })); }
+  async listFiles(): Promise<RemoteFileEntry[]> { return [...[...this.files].map(([path, f]) => ({ path, sha: f.sha })), ...this.photos.dirEntries()]; }
   async getFile(path: string): Promise<RemoteFile | null> { const f = this.files.get(path); return f ? { json: JSON.parse(JSON.stringify(f.json)), sha: f.sha } : null; }
   async putFile(path: string, json: unknown): Promise<string> { const sha = `s${++this.n}`; this.files.set(path, { json: JSON.parse(JSON.stringify(json)), sha }); this.puts.push(path); return sha; }
+  photos = new FakePhotoFiles();
+  listTree(sha: string) { return this.photos.listTree(sha); }
+  putBytes(path: string, data: Uint8Array) { return this.photos.putBytes(path, data); }
+  getBytes(path: string) { return this.photos.getBytes(path); }
+  deleteFile(path: string, sha: string) { return this.photos.deleteFile(path, sha); }
 }
 const settle = (ms = 40) => new Promise((r) => setTimeout(r, ms));
 import { buildYnabImport, readYnabPlan, readYnabRegister } from '../domain/ynab';
@@ -1498,5 +1504,52 @@ describe('AppStore: photos', () => {
     expect(s.state.categories.find((c) => c.id === 'cat_fun')!.keepPhotos).toBeUndefined();
     await s.setKeepPhotos('cat_groc', false);
     expect(s.state.categories.find((c) => c.id === 'cat_groc')!.keepPhotos).toBe(false);
+  });
+});
+
+describe('AppStore: photo data', () => {
+  const kept = { data: new Uint8Array([0xff, 0xd8, 5]), width: 10, height: 20 };
+  async function seeded(name = 'a'): Promise<AppStore> {
+    const s = new AppStore();
+    await s.init(`photo-data-${name}-${++n}-${Date.now()}`);
+    s.syncDebounceMs = 1;
+    return s;
+  }
+
+  test('a photo attached here reads from this device; without sync another is unavailable', async () => {
+    const s = await seeded();
+    await s.loadSeed();
+    const tx = s.state.transactions[0]!;
+    await s.attachPhotos(tx.id, [kept]);
+    const id = s.photosOf(tx.id)[0]!.id;
+    expect(await s.photoData(id)).toEqual({ ok: true, data: kept.data });
+    expect(await s.photoData('elsewhere')).toEqual({ ok: false, reason: 'unavailable' });
+  });
+
+  test('a photo attached on another device downloads once and stays; one not uploaded yet is not synced', async () => {
+    const client = new FakeClient();
+    const a = await seeded('a');
+    a.clientFactory = () => client;
+    await a.loadSeed();
+    await a.connectSync({ owner: 'o', repo: 'magpie-data', token: 'tok' });
+    const tx = a.state.transactions[0]!;
+    await a.attachPhotos(tx.id, [kept]);
+    await a.syncNow();
+    const id = a.photosOf(tx.id)[0]!.id;
+    expect(client.photos.bytes.has(`receipts/${id}.jpg`)).toBe(true);
+
+    const b = await seeded('b');
+    b.clientFactory = () => client;
+    await b.connectSync({ owner: 'o', repo: 'magpie-data', token: 'tok' });
+    expect(b.photosOf(tx.id).map((p) => p.id)).toEqual([id]);
+    expect(await b.photoData(id)).toEqual({ ok: true, data: kept.data });
+    const gets = client.photos.log.filter((l) => l.startsWith('get')).length;
+    expect(await b.photoData(id)).toEqual({ ok: true, data: kept.data });
+    expect(client.photos.log.filter((l) => l.startsWith('get')).length).toBe(gets);
+
+    client.photos.bytes.clear();
+    expect(await b.photoData('not-uploaded')).toEqual({ ok: false, reason: 'not-synced' });
+    await a.disconnectSync();
+    await b.disconnectSync();
   });
 });

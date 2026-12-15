@@ -8,6 +8,8 @@ import { AuthError, ConflictError, type RemoteFileEntry, type RemoteFile } from 
 import { fromFiles, ROW_TABLES, SCHEMA_VERSION, toFiles, type SyncFilePayloads } from './files';
 import type { Snapshot as RemoteSnapshot } from '../storage/repo';
 import { mergeSnapshots } from './merge';
+import { PHOTO_DIR, photoPath, planPhotoSync } from './photos';
+import type { Photo } from '../domain/types';
 
 export type SyncStatus = 'disabled' | 'idle' | 'syncing' | 'error' | 'offline';
 
@@ -16,6 +18,10 @@ export interface ClientLike {
   listFiles(): Promise<RemoteFileEntry[]>;
   getFile(path: string): Promise<RemoteFile | null>;
   putFile(path: string, json: unknown, sha?: string): Promise<string>;
+  listTree(sha: string): Promise<RemoteFileEntry[]>;
+  putBytes(path: string, data: Uint8Array): Promise<void>;
+  getBytes(path: string): Promise<Uint8Array | null>;
+  deleteFile(path: string, sha: string): Promise<void>;
 }
 
 export interface EngineDeps {
@@ -32,6 +38,8 @@ export interface EngineDeps {
    */
   loadCache?: () => Promise<FileCache | null>;
   saveCache?: (cache: FileCache) => Promise<void>;
+  /** This device's photo JPEGs. Without it the engine syncs rows only and never touches `receipts/`. */
+  photoData?: { ids(): Promise<Set<string>>; read(id: string): Promise<Uint8Array | undefined> };
 }
 
 /**
@@ -71,6 +79,8 @@ export class SyncEngine {
   private running = false;
   private pending = false;
   private sleep: (ms: number) => Promise<void>;
+  /** What the last cycle saw: the root listing and the merged photo rows, for the photo phase. */
+  private seen: { entries: RemoteFileEntry[]; photos: Photo[] } | null = null;
 
   constructor(private deps: EngineDeps) {
     this.debounceMs = deps.debounceMs ?? 4000;
@@ -121,6 +131,7 @@ export class SyncEngine {
         }
         await this.sleep(RETRY_BACKOFF_MS[attempt - 1] ?? 1750);
       }
+      await this.syncPhotos();
       this.lastSyncAt = Date.now();
       this.setStatus('idle');
     } catch (e) {
@@ -140,6 +151,38 @@ export class SyncEngine {
         this.pending = false;
         void this.syncNow();
       }
+    }
+  }
+
+  /**
+   * After the JSON is pushed: upload each photo this device holds that the repo lacks, and delete
+   * the files of removed photos, one request at a time (writes to one branch must not race). A
+   * conflict ends the phase quietly; the next cycle lists again and carries on.
+   */
+  private async syncPhotos(): Promise<void> {
+    const data = this.deps.photoData, seen = this.seen;
+    if (!data || !seen || !seen.photos.length || this.disposed) return;
+    const dir = seen.entries.find((e) => e.path === PHOTO_DIR && e.type === 'dir');
+    const remote = new Map<string, string>();
+    if (dir) {
+      for (const f of await this.deps.client.listTree(dir.sha)) {
+        const m = /^(.+)\.jpg$/.exec(f.path);
+        if (m) remote.set(m[1]!, f.sha);
+      }
+    }
+    const plan = planPhotoSync(seen.photos, await data.ids(), remote);
+    try {
+      for (const id of plan.upload) {
+        const bytes = await data.read(id);
+        if (this.disposed) return;
+        if (bytes) await this.deps.client.putBytes(photoPath(id), bytes);
+      }
+      for (const { id, sha } of plan.remove) {
+        if (this.disposed) return;
+        await this.deps.client.deleteFile(photoPath(id), sha);
+      }
+    } catch (e) {
+      if (!(e instanceof ConflictError)) throw e;
     }
   }
 
@@ -181,6 +224,8 @@ export class SyncEngine {
     const local = await this.deps.loadLocal();
     if (gone()) return false;
     const { merged, localChanged, remoteChanged } = mergeSnapshots(local, remoteSnap);
+    // The JSON pushes below never touch receipts/, so this listing's tree sha for it stays good.
+    this.seen = { entries, photos: merged.photos };
 
     if (localChanged) await this.deps.saveLocal(merged);
     if (gone()) return false;

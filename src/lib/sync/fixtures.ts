@@ -1,4 +1,29 @@
 import type { Snapshot } from '../storage/repo';
+import { ConflictError, type RemoteFileEntry } from './githubClient';
+
+/** The photo half of a fake data repo: `receipts/<id>.jpg` files, listed as one directory. */
+export class FakePhotoFiles {
+  bytes = new Map<string, { data: Uint8Array; sha: string }>();
+  log: string[] = [];
+  conflictOnce = new Set<string>();
+  private n = 0;
+  /** The root listing's entry for `receipts/`, present once a file is in it. */
+  dirEntries(): RemoteFileEntry[] { return this.bytes.size ? [{ path: 'receipts', sha: `tree${this.n}`, type: 'dir' }] : []; }
+  async listTree(sha: string): Promise<RemoteFileEntry[]> {
+    this.log.push(`tree ${sha}`);
+    return [...this.bytes].map(([path, f]) => ({ path: path.replace('receipts/', ''), sha: f.sha }));
+  }
+  async putBytes(path: string, data: Uint8Array): Promise<void> {
+    if (this.conflictOnce.delete(path)) throw new ConflictError(`conflict ${path}`);
+    this.log.push(`put ${path}`);
+    if (!this.bytes.has(path)) this.bytes.set(path, { data: data.slice(), sha: `b${++this.n}` });
+  }
+  async getBytes(path: string): Promise<Uint8Array | null> { this.log.push(`get ${path}`); return this.bytes.get(path)?.data.slice() ?? null; }
+  async deleteFile(path: string, sha: string): Promise<void> {
+    this.log.push(`delete ${path}`);
+    if (this.bytes.get(path)?.sha === sha) this.bytes.delete(path);
+  }
+}
 
 export const NOW = new Date('2026-09-05T12:00:00Z');
 export const fresh = NOW.getTime() - 1000;

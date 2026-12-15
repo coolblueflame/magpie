@@ -19,6 +19,8 @@ export interface RemoteFile {
 export interface RemoteFileEntry {
   path: string;
   sha: string;
+  /** From the root listing: a file or a directory (`receipts/`). Absent in a tree listing, which lists files only. */
+  type?: 'file' | 'dir';
 }
 
 /** PUT lost the optimistic-concurrency race — caller re-pulls, re-merges, retries. */
@@ -29,9 +31,13 @@ export class AuthError extends Error {}
 
 /** UTF-8-safe base64 (btoa alone chokes on non-Latin1 payee names). */
 function toB64(s: string): string {
-  const bytes = new TextEncoder().encode(s);
+  return bytesToB64(new TextEncoder().encode(s));
+}
+
+/** Base64 of raw bytes, built in chunks: a photo is hundreds of kilobytes. */
+function bytesToB64(bytes: Uint8Array): string {
   let bin = '';
-  for (const b of bytes) bin += String.fromCharCode(b);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
 
@@ -56,14 +62,14 @@ export class GithubClient {
     return `https://api.github.com/repos/${this.cfg.owner}/${this.cfg.repo}/contents/${path}`;
   }
 
-  /** Root listing — how the engine discovers which tx-<year> files exist. */
+  /** Root listing: how the engine discovers which tx-<year> files exist, and the `receipts/` directory's tree sha. */
   async listFiles(): Promise<RemoteFileEntry[]> {
     const res = await fetch(this.url(''), { headers: this.headers() });
     if (res.status === 404) return this.confirmRepoIsEmpty();
     if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
     if (!res.ok) throw new Error(`GitHub list failed: ${res.status}`);
     const rows = (await res.json()) as Array<{ path: string; sha: string; type: string }>;
-    return rows.filter((r) => r.type === 'file').map((r) => ({ path: r.path, sha: r.sha }));
+    return rows.filter((r) => r.type === 'file' || r.type === 'dir').map((r) => ({ path: r.path, sha: r.sha, type: r.type as 'file' | 'dir' }));
   }
 
   /**
@@ -148,6 +154,69 @@ export class GithubClient {
     if (!res.ok) throw new Error(`GitHub put ${path} failed: ${res.status}`);
     const body = (await res.json()) as { content: { sha: string } };
     return body.content.sha;
+  }
+
+  /**
+   * The files in one directory, by name, through the Git Trees API: the Contents API lists at
+   * most 1,000 entries a directory, the tree has no such ceiling.
+   * @param sha The directory's tree sha, from the root listing.
+   * @throws Error when GitHub truncates the tree.
+   */
+  async listTree(sha: string): Promise<RemoteFileEntry[]> {
+    const res = await fetch(`https://api.github.com/repos/${this.cfg.owner}/${this.cfg.repo}/git/trees/${sha}`, { headers: this.headers() });
+    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    if (!res.ok) throw new Error(`GitHub tree ${sha} failed: ${res.status}`);
+    const body = (await res.json()) as { tree: { path: string; sha: string; type: string }[]; truncated?: boolean };
+    if (body.truncated) throw new Error('The photo folder is too large for GitHub to list.');
+    return body.tree.filter((e) => e.type === 'blob').map((e) => ({ path: e.path, sha: e.sha }));
+  }
+
+  /**
+   * Create a binary file. Photo files are written once, so this never replaces one.
+   * @throws ConflictError on a 409 (the branch moved; the next cycle retries).
+   */
+  async putBytes(path: string, data: Uint8Array): Promise<void> {
+    const res = await fetch(this.url(path), {
+      method: 'PUT',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: `magpie: ${path}`, content: bytesToB64(data) }),
+    });
+    if (res.status === 409) throw new ConflictError(`conflict on ${path}`);
+    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    // GitHub's docs don't say which status a create over an existing file returns; a 422 counts
+    // as done only when the file is really there, so a different 422 still fails loudly.
+    if (res.status === 422) {
+      const there = await fetch(this.url(path), { headers: this.headers() });
+      if (there.ok) return;
+      throw new Error(`GitHub put ${path} failed: 422`);
+    }
+    if (!res.ok) throw new Error(`GitHub put ${path} failed: ${res.status}`);
+  }
+
+  /** A binary file's bytes, or null when it is not there. */
+  async getBytes(path: string): Promise<Uint8Array | null> {
+    const res = await fetch(this.url(path), { headers: { ...this.headers(), Accept: 'application/vnd.github.raw+json' } });
+    if (res.status === 404) return null;
+    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    if (!res.ok) throw new Error(`GitHub get ${path} failed: ${res.status}`);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+
+  /**
+   * Delete a file. One already gone counts as done.
+   * @param sha The file's blob sha, from a listing.
+   * @throws ConflictError on a 409 or 422 (stale sha or a moved branch; the next cycle retries).
+   */
+  async deleteFile(path: string, sha: string): Promise<void> {
+    const res = await fetch(this.url(path), {
+      method: 'DELETE',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: `magpie: remove ${path}`, sha }),
+    });
+    if (res.status === 404) return;
+    if (res.status === 409 || res.status === 422) throw new ConflictError(`conflict deleting ${path}`);
+    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    if (!res.ok) throw new Error(`GitHub delete ${path} failed: ${res.status}`);
   }
 
   /** Pre-flight for the Settings "connect" button. */

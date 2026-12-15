@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from 'vitest';
 import { SyncEngine, type ClientLike, type FileCache } from './engine';
 import { AuthError, ConflictError, GithubClient, type RemoteFile, type RemoteFileEntry } from './githubClient';
 import { fromFiles, SCHEMA_VERSION } from './files';
-import { fullSnapshot } from './fixtures';
+import { FakePhotoFiles, fullSnapshot } from './fixtures';
 import type { Snapshot } from '../storage/repo';
 
 /** In-memory Contents API: listing, get, put with optimistic shas, optional one-shot conflicts. */
@@ -12,7 +12,12 @@ class FakeClient implements ClientLike {
   gets: string[] = [];
   conflictOnce = new Set<string>();
   private n = 0;
-  async listFiles(): Promise<RemoteFileEntry[]> { return [...this.files].map(([path, f]) => ({ path, sha: f.sha })); }
+  photos = new FakePhotoFiles();
+  async listFiles(): Promise<RemoteFileEntry[]> { return [...[...this.files].map(([path, f]) => ({ path, sha: f.sha })), ...this.photos.dirEntries()]; }
+  listTree(sha: string) { return this.photos.listTree(sha); }
+  putBytes(path: string, data: Uint8Array) { return this.photos.putBytes(path, data); }
+  getBytes(path: string) { return this.photos.getBytes(path); }
+  deleteFile(path: string, sha: string) { return this.photos.deleteFile(path, sha); }
   async getFile(path: string): Promise<RemoteFile | null> { this.gets.push(path); const f = this.files.get(path); return f ? { json: JSON.parse(JSON.stringify(f.json)), sha: f.sha } : null; }
   async putFile(path: string, json: unknown, sha?: string): Promise<string> {
     if (this.conflictOnce.delete(path)) throw new ConflictError(`conflict ${path}`);
@@ -25,7 +30,7 @@ class FakeClient implements ClientLike {
   }
 }
 
-function harness(local: Snapshot, client = new FakeClient()) {
+function harness(local: Snapshot, client = new FakeClient(), here = new Map<string, Uint8Array>()) {
   const state = { local };
   let cache: FileCache | null = null;
   const saved: Snapshot[] = [];
@@ -39,6 +44,7 @@ function harness(local: Snapshot, client = new FakeClient()) {
     now: () => new Date('2026-09-05T12:00:00Z'),
     sleep: async (ms) => { slept.push(ms); },
     debounceMs: 1,
+    photoData: { ids: async () => new Set(here.keys()), read: async (id) => here.get(id) },
   });
   const statuses: string[] = [];
   engine.onStatus = (s, d) => statuses.push(d ? `${s}:${d}` : s);
@@ -148,6 +154,50 @@ describe('SyncEngine', () => {
   });
 });
 
+describe('SyncEngine: photos', () => {
+  const photo = (id: string, deleted = false) => ({ id, transactionId: 't1', kind: 'receipt' as const, width: 1, height: 1, bytes: 3, updatedAt: Date.parse('2026-09-05T11:00:00Z'), deleted });
+  const withPhotos = (...photos: ReturnType<typeof photo>[]) => ({ ...fullSnapshot(), photos });
+
+  test('a new photo uploads after the JSON push, and a second cycle uploads nothing', async () => {
+    const here = new Map([['ph1', new Uint8Array([0xff, 0xd8, 7])], ['ph9', new Uint8Array([1])]]);
+    const h = harness(withPhotos(photo('ph1')), new FakeClient(), here);
+    await h.engine.syncNow();
+    expect(h.client.puts).toContain('active.json');
+    expect([...h.client.photos.bytes.keys()]).toEqual(['receipts/ph1.jpg']);   // ph9 has data but no row
+    expect([...h.client.photos.bytes.get('receipts/ph1.jpg')!.data]).toEqual([0xff, 0xd8, 7]);
+    const log = h.client.photos.log.length;
+    await h.engine.syncNow();
+    expect(h.client.photos.log.slice(log).filter((l) => l.startsWith('put'))).toEqual([]);
+    expect(h.statuses.at(-1)).toBe('idle');
+  });
+
+  test('a removed photo has its file deleted from the repo', async () => {
+    const here = new Map([['ph1', new Uint8Array([1])], ['ph2', new Uint8Array([2])]]);
+    const h = harness(withPhotos(photo('ph1'), photo('ph2')), new FakeClient(), here);
+    await h.engine.syncNow();
+    h.state.local = { ...h.state.local, photos: [photo('ph1'), { ...photo('ph2', true), updatedAt: Date.parse('2026-09-05T11:30:00Z') }] };
+    await h.engine.syncNow();
+    expect([...h.client.photos.bytes.keys()]).toEqual(['receipts/ph1.jpg']);
+  });
+
+  test('with no photo rows the engine never lists receipts', async () => {
+    const h = harness(fullSnapshot(), new FakeClient(), new Map([['stray', new Uint8Array([1])]]));
+    await h.engine.syncNow();
+    await h.engine.syncNow();
+    expect(h.client.photos.log).toEqual([]);
+  });
+
+  test('a conflict on an upload leaves the sync idle, and the next cycle uploads it', async () => {
+    const h = harness(withPhotos(photo('ph1')), new FakeClient(), new Map([['ph1', new Uint8Array([1])]]));
+    h.client.photos.conflictOnce.add('receipts/ph1.jpg');
+    await h.engine.syncNow();
+    expect(h.statuses.at(-1)).toBe('idle');
+    expect(h.client.photos.bytes.size).toBe(0);
+    await h.engine.syncNow();
+    expect([...h.client.photos.bytes.keys()]).toEqual(['receipts/ph1.jpg']);
+  });
+});
+
 describe('GithubClient against a mocked fetch', () => {
   const cfg = { owner: 'o', repo: 'r', token: 't' };
   const respond = (routes: Record<string, () => Response>) => vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
@@ -168,6 +218,76 @@ describe('GithubClient against a mocked fetch', () => {
       'GET https://api.github.com/repos/o/r/git/blobs/big': () => new Response(JSON.stringify({ schema: 1, transactions: [] }), { status: 200 }),
     });
     expect(await new GithubClient(cfg).getFile('tx-2026.json')).toEqual({ json: { schema: 1, transactions: [] }, sha: 'big' });
+    vi.unstubAllGlobals();
+  });
+  /** fetch replaced by a recorder that answers each request in turn; returns the requests made. */
+  function record(...answers: Response[]) {
+    const calls: { url: string; method: string; headers: Record<string, string>; body?: string }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), method: init?.method ?? 'GET', headers: (init?.headers ?? {}) as Record<string, string>, body: init?.body as string | undefined });
+      const next = answers.shift();
+      if (!next) throw new Error(`unanswered ${String(url)}`);
+      return next;
+    }));
+    return calls;
+  }
+
+  test('the root listing includes directories, typed', async () => {
+    record(new Response(JSON.stringify([{ path: 'active.json', sha: 'a', type: 'file' }, { path: 'receipts', sha: 't', type: 'dir' }]), { status: 200 }));
+    expect(await new GithubClient(cfg).listFiles()).toEqual([{ path: 'active.json', sha: 'a', type: 'file' }, { path: 'receipts', sha: 't', type: 'dir' }]);
+    vi.unstubAllGlobals();
+  });
+
+  test('putBytes creates the file from base64 of its bytes, with no sha', async () => {
+    const calls = record(new Response(JSON.stringify({ content: { sha: 'n' } }), { status: 201 }));
+    await new GithubClient(cfg).putBytes('receipts/x.jpg', new Uint8Array([0xff, 0xd8, 0x00, 0xff]));
+    expect(calls[0]!.method).toBe('PUT');
+    expect(calls[0]!.url).toBe('https://api.github.com/repos/o/r/contents/receipts/x.jpg');
+    const body = JSON.parse(calls[0]!.body!) as { content: string; sha?: string };
+    expect(body.content).toBe(btoa(String.fromCharCode(0xff, 0xd8, 0x00, 0xff)));
+    expect(body.sha).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  test('putBytes counts a 422 as done only when the file is there', async () => {
+    record(new Response('{}', { status: 422 }), new Response(JSON.stringify({ sha: 's', content: '' }), { status: 200 }));
+    await expect(new GithubClient(cfg).putBytes('receipts/x.jpg', new Uint8Array([1]))).resolves.toBeUndefined();
+    record(new Response('{}', { status: 422 }), new Response('', { status: 404 }));
+    await expect(new GithubClient(cfg).putBytes('receipts/x.jpg', new Uint8Array([1]))).rejects.toThrow('422');
+    record(new Response('', { status: 409 }));
+    await expect(new GithubClient(cfg).putBytes('receipts/x.jpg', new Uint8Array([1]))).rejects.toBeInstanceOf(ConflictError);
+    vi.unstubAllGlobals();
+  });
+
+  test('getBytes asks for the raw file and returns its bytes; a missing file is null', async () => {
+    const calls = record(new Response(new Uint8Array([0xff, 0xd8, 9]), { status: 200 }), new Response('', { status: 404 }));
+    const c = new GithubClient(cfg);
+    expect([...(await c.getBytes('receipts/x.jpg'))!]).toEqual([0xff, 0xd8, 9]);
+    expect(calls[0]!.headers.Accept).toBe('application/vnd.github.raw+json');
+    expect(await c.getBytes('receipts/y.jpg')).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  test('deleteFile sends the sha; a file already gone is fine', async () => {
+    const calls = record(new Response('{}', { status: 200 }), new Response('', { status: 404 }), new Response('', { status: 409 }));
+    const c = new GithubClient(cfg);
+    await c.deleteFile('receipts/x.jpg', 'abc');
+    expect(calls[0]!.method).toBe('DELETE');
+    expect(JSON.parse(calls[0]!.body!)).toMatchObject({ sha: 'abc' });
+    await expect(c.deleteFile('receipts/x.jpg', 'abc')).resolves.toBeUndefined();
+    await expect(c.deleteFile('receipts/x.jpg', 'abc')).rejects.toBeInstanceOf(ConflictError);
+    vi.unstubAllGlobals();
+  });
+
+  test('listTree lists blobs by name and refuses a truncated tree', async () => {
+    const calls = record(
+      new Response(JSON.stringify({ tree: [{ path: 'a.jpg', sha: '1', type: 'blob' }, { path: 'sub', sha: '2', type: 'tree' }], truncated: false }), { status: 200 }),
+      new Response(JSON.stringify({ tree: [], truncated: true }), { status: 200 }),
+    );
+    const c = new GithubClient(cfg);
+    expect(await c.listTree('t1')).toEqual([{ path: 'a.jpg', sha: '1' }]);
+    expect(calls[0]!.url).toBe('https://api.github.com/repos/o/r/git/trees/t1');
+    await expect(c.listTree('t2')).rejects.toThrow();
     vi.unstubAllGlobals();
   });
 });

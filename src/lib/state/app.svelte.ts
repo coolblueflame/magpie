@@ -22,6 +22,7 @@ import { fetchCadPrices } from '../prices/coingecko';
 import { accountBalances } from '../domain/ledger';
 import { joinAsTransfer } from '../domain/transferPair';
 import { photosFollow, photosMove, type KeptPhoto } from '../domain/photos';
+import { photoPath } from '../sync/photos';
 import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
 import { nanoid } from 'nanoid';
@@ -107,18 +108,22 @@ export class AppStore {
   /** Test seam: the debounce after a write. */
   syncDebounceMs = 4000;
   private engine: SyncEngine | null = null;
+  /** The client the running engine uses; photos another device attached download through it. */
+  private syncClient: SyncClient | null = null;
 
   private startEngine(cfg: SyncConfig): void {
     this.engine?.dispose();
     // The engine holds the repo it was started with: after delete-all the store opens a new
     // database, and a cycle still in flight must not be able to reach it.
     const repo = this.repo;
+    const client = this.clientFactory(cfg);
     const engine = new SyncEngine({
-      client: this.clientFactory(cfg),
+      client,
       loadLocal: () => repo.loadSnapshot(),
       saveLocal: async (snap) => { await repo.replaceAll(snap); if (this.repo === repo) await this.hydrate(); },
       loadCache: async () => (await repo.getDevice<FileCache>('fileCache')) ?? null,
       saveCache: (cache) => repo.setDevice('fileCache', cache),
+      photoData: { ids: () => repo.photoDataIds(), read: (id) => repo.getPhotoData(id) },
       debounceMs: this.syncDebounceMs,
     });
     engine.onStatus = (status, detail) => {
@@ -127,6 +132,7 @@ export class AppStore {
       if (status === 'idle') this.lastSyncAt = Date.now();
     };
     this.engine = engine;
+    this.syncClient = client;
     this.syncTarget = { owner: cfg.owner, repo: cfg.repo };
     this.syncStatus = 'idle';
   }
@@ -143,6 +149,7 @@ export class AppStore {
   async disconnectSync(): Promise<void> {
     this.engine?.dispose();
     this.engine = null;
+    this.syncClient = null;
     await this.repo.setDevice('syncConfig', undefined);
     await this.repo.setDevice('fileCache', undefined);
     this.syncTarget = null;
@@ -459,6 +466,7 @@ export class AppStore {
     this.ready = false;
     this.engine?.dispose();
     this.engine = null;
+    this.syncClient = null;
     this.syncTarget = null;
     this.syncStatus = 'disabled';
     this.sheetEngine?.dispose();
@@ -1034,6 +1042,24 @@ export class AppStore {
   /** Remove one photo. Its data stays on this device, so undo can bring it back and sync it again. */
   removePhoto(id: string): Promise<void> {
     return this.patchRow<Photo>('photos', id, { deleted: true }, 'remove a photo');
+  }
+
+  /**
+   * A photo's JPEG: this device's copy, else downloaded from the data repo and kept here.
+   * @returns `not-synced` when the repo has no file for it yet (the device that attached it has
+   *   not uploaded it); `unavailable` without a sync connection or when the download fails.
+   */
+  async photoData(id: string): Promise<{ ok: true; data: Uint8Array } | { ok: false; reason: 'not-synced' | 'unavailable' }> {
+    const repo = this.repo;
+    const here = await repo.getPhotoData(id);
+    if (here) return { ok: true, data: here };
+    const client = this.syncClient;
+    if (!client) return { ok: false, reason: 'unavailable' };
+    let data: Uint8Array | null;
+    try { data = await client.getBytes(photoPath(id)); } catch { return { ok: false, reason: 'unavailable' }; }
+    if (!data) return { ok: false, reason: 'not-synced' };
+    await repo.putPhotoData(id, data);
+    return { ok: true, data };
   }
 
   /** A transaction's photos, in the order they were added. */
