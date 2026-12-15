@@ -31,10 +31,21 @@ describe('files', () => {
     expect((files['active.json'] as { sheetRows: { id: string }[] }).sheetRows.map((r) => r.id)).toEqual(['mg_t1']);
     expect(fromFiles(files).sheetRows).toEqual(fullSnapshot().sheetRows);
   });
-  test('the layout is schema 2, so a schema 1 build refuses it instead of dropping sheetRows', () => {
-    expect(SCHEMA_VERSION).toBe(2);
-    expect(toFiles(fullSnapshot(), NOW)['meta.json']).toEqual({ schema: 2 });
-    expect(() => fromFiles({ 'meta.json': { schema: 3 } })).toThrow(SchemaTooNewError);
+  test('the layout is schema 3, so a schema 2 build refuses it instead of dropping photos', () => {
+    expect(SCHEMA_VERSION).toBe(3);
+    expect(toFiles(fullSnapshot(), NOW)['meta.json']).toEqual({ schema: 3 });
+    expect(() => fromFiles({ 'meta.json': { schema: 4 } })).toThrow(SchemaTooNewError);
+  });
+  test('toFiles puts photos in active.json and fromFiles reads them back', () => {
+    const files = toFiles(fullSnapshot(), NOW);
+    expect((files['active.json'] as { photos: { id: string }[] }).photos.map((r) => r.id)).toEqual(['ph1']);
+    expect(fromFiles(files).photos).toEqual(fullSnapshot().photos);
+  });
+  test('reads a schema 2 remote with no photos as empty', () => {
+    const files = toFiles(fullSnapshot(), NOW);
+    const { photos, ...active } = files['active.json'] as Record<string, unknown>;
+    void photos;
+    expect(fromFiles({ ...files, 'meta.json': { schema: 2 }, 'active.json': { ...active, schema: 2 } }).photos).toEqual([]);
   });
   test('reads a schema 1 remote with no sheetRows as empty', () => {
     const files = toFiles(fullSnapshot(), NOW);

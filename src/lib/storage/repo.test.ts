@@ -31,6 +31,23 @@ describe('sheetRows', () => {
   });
 });
 
+describe('photos', () => {
+  test('photo data is stored per id, read back byte for byte, and listed', async () => {
+    await repo.putPhotoData('ph1', new Uint8Array([0xff, 0xd8, 1, 2]));
+    await repo.putPhotoData('ph2', new Uint8Array([0xff, 0xd8, 3]));
+    expect([...(await repo.getPhotoData('ph1'))!]).toEqual([0xff, 0xd8, 1, 2]);
+    expect(await repo.getPhotoData('nope')).toBeUndefined();
+    expect([...(await repo.photoDataIds())].sort()).toEqual(['ph1', 'ph2']);
+  });
+  test('photo rows round-trip, and loadState keeps only the living', async () => {
+    const live = { id: 'ph1', updatedAt: 5, editedAt: 5, deleted: false, transactionId: 't1', kind: 'receipt' as const, width: 10, height: 20, bytes: 300 };
+    const gone = { ...live, id: 'ph2', deleted: true };
+    await repo.replaceAll({ ...(await repo.loadSnapshot()), photos: [live, gone] });
+    expect((await repo.loadSnapshot()).photos).toHaveLength(2);
+    expect((await repo.loadState()).photos).toEqual([live]);
+  });
+});
+
 describe('Repo', () => {
   test('create stamps and loadState returns it', async () => {
     const a = await repo.create<Account>('accounts', draft);

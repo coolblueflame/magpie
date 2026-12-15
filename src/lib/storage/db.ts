@@ -4,7 +4,7 @@
  * version() block with a migration (PB §2.4).
  */
 import Dexie, { type Table } from 'dexie';
-import type { Account, Assignment, Category, CategoryGroup, CsvProfile, Payee, ShareClaim, SheetRowLink, Transaction, YnabHistory } from '../domain/types';
+import type { Account, Assignment, Category, CategoryGroup, CsvProfile, Payee, Photo, ShareClaim, SheetRowLink, Transaction, YnabHistory } from '../domain/types';
 
 export class MagpieDb extends Dexie {
   accounts!: Table<Account, string>;
@@ -17,6 +17,9 @@ export class MagpieDb extends Dexie {
   profiles!: Table<CsvProfile, string>;
   history!: Table<YnabHistory, string>;
   sheetRows!: Table<SheetRowLink, string>;
+  photos!: Table<Photo, string>;
+  /** Device-local JPEG bytes per photo id: a cache of the data repo's `receipts/`, never in a snapshot. */
+  photoData!: Table<{ id: string; data: Uint8Array }, string>;
   /** Singletons: settings (sparse, stamped). The sync token lives in `device`. */
   kv!: Table<{ key: string; value: unknown }, string>;
   /** Device-local values that never sync. */
@@ -39,6 +42,7 @@ export class MagpieDb extends Dexie {
     });
     // Adding a store needs no upgrade body: existing databases gain it empty.
     this.version(2).stores({ sheetRows: 'id, transactionId, updatedAt' });
+    this.version(3).stores({ photos: 'id, transactionId, updatedAt', photoData: 'id' });
   }
 }
 

@@ -126,6 +126,8 @@ export interface Category extends Row {
    * Absent or 0 for categories created after cutover.
    */
   carriedIn?: Cents;
+  /** Quick add's "Keep this photo with the transaction" starts ticked for a receipt entered on this category. */
+  keepPhotos?: boolean;
 }
 
 export interface Assignment extends Row {
@@ -150,6 +152,8 @@ export interface Line {
   /** Cleared state and bank id of the far side of a transfer (spec §4.3). */
   farCleared?: ClearedState;
   farExternalId?: string;
+  /** Tax on this line, in cents (the expense report's GST and PST); its subtotal is the outflow minus both. */
+  tax?: { gst: Cents; pst: Cents };
 }
 
 export interface TxSource {
@@ -180,7 +184,23 @@ export interface Transaction extends Row {
    * worked out from. Display only; trusted while the amount is still the user's share of it.
    */
   receipt?: { total: Cents; percent: number };
+  /** The day an expense report holding one of this row's lines was exported. */
+  reportedOn?: IsoDate;
   lines: Line[];
+}
+
+/**
+ * A photo kept with a transaction (`receipt`) or the expense report's signature (`signature`, no
+ * transaction). Its JPEG lives on the device and in the data repo at `receipts/<id>.jpg`, never in
+ * a JSON file; the id is random, so that file is written once and never changes.
+ */
+export interface Photo extends Row {
+  transactionId?: string;
+  kind: 'receipt' | 'signature';
+  width: number;
+  height: number;
+  /** The JPEG's size in bytes. */
+  bytes: number;
 }
 
 export interface Payee extends Row {
@@ -277,6 +297,8 @@ export interface Settings {
   sheet?: { mineFirst: boolean; personAccountId: string };
   /** Last balance-adjustment choices (spec §4.8): the payee name and an optional reporting-only category. */
   adjustment?: { payeeName: string; categoryId?: string };
+  /** The expense report's header and signature; the signature is a `signature` photo. */
+  report?: { heading: string; subheading: string; name: string; signaturePhotoId?: string };
 }
 
 export const DEFAULT_SETTINGS: Settings = { currency: 'CAD' };
