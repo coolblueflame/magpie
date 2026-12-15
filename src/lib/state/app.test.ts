@@ -1391,3 +1391,112 @@ const $snap = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 // Type-only use so the import is not flagged unused when a test above changes.
 export type _SheetRowLink = SheetRowLink;
+
+describe('AppStore: photos', () => {
+  /** The store's repo, private to it, read here to check what reached the disk. */
+  const repoOf = (s: AppStore) => (s as unknown as { repo: import('../storage/repo').Repo }).repo;
+  const kept = (n: number) => ({ data: new Uint8Array([0xff, 0xd8, n, n, n]), width: 1200 + n, height: 1600 });
+  async function seeded(): Promise<AppStore> {
+    const s = await fresh();
+    await s.loadSeed();
+    undoStack.clear();
+    return s;
+  }
+  const groceries = (date: string, outflow = 500) =>
+    ({ ...emptyDraft('acc_chq', date), outflow, target: { type: 'category' as const, categoryId: 'cat_groc' } });
+
+  test('attaching two photos keeps their data and rows; one undo removes both rows', async () => {
+    const s = await seeded();
+    const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
+    await s.attachPhotos(tx.id, [kept(1), kept(2)]);
+    const photos = s.photosOf(tx.id);
+    expect(photos.map((p) => [p.width, p.height, p.bytes, p.kind])).toEqual([[1201, 1600, 5, 'receipt'], [1202, 1600, 5, 'receipt']]);
+    expect([...(await repoOf(s).getPhotoData(photos[0]!.id))!]).toEqual([0xff, 0xd8, 1, 1, 1]);
+    expect(await undoStack.undo()).toBe('attach 2 photos');
+    expect(s.photosOf(tx.id)).toEqual([]);
+    expect(s.state.transactions.some((t) => t.id === tx.id)).toBe(true);
+  });
+
+  test('deleting a transaction deletes its photos, and one undo brings both back', async () => {
+    const s = await seeded();
+    const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
+    const other = await s.addTransaction(groceries('2026-12-02'), 'Corner Grocer');
+    await s.attachPhotos(tx.id, [kept(1)]);
+    await s.attachPhotos(other.id, [kept(2)]);
+    await s.deleteTransaction(tx.id);
+    expect(s.state.photos.map((p) => p.transactionId)).toEqual([other.id]);
+    const disk = await repoOf(s).allRows('photos');
+    expect(disk.filter((r) => r.deleted)).toHaveLength(1);
+    await undoStack.undo();
+    expect(s.photosOf(tx.id)).toHaveLength(1);
+    expect(s.photosOf(other.id)).toHaveLength(1);
+  });
+
+  test('deleting several transactions deletes each one\'s photos', async () => {
+    const s = await seeded();
+    const a = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
+    const b = await s.addTransaction(groceries('2026-12-02'), 'Corner Grocer');
+    const c = await s.addTransaction(groceries('2026-12-03'), 'Corner Grocer');
+    for (const [i, t] of [a, b, c].entries()) await s.attachPhotos(t.id, [kept(i)]);
+    await s.deleteTransactions([a.id, b.id]);
+    expect(s.state.photos.map((p) => p.transactionId)).toEqual([c.id]);
+    await undoStack.undo();
+    expect(s.state.photos).toHaveLength(3);
+  });
+
+  test('joining two rows into a transfer moves the deleted twin\'s photos to the row that stays', async () => {
+    const s = await seeded();
+    const keep = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 5000 }, 'Card payment');
+    const twin = await s.addTransaction({ ...emptyDraft('acc_card', '2026-12-02'), inflow: 5000 }, 'Payment received');
+    await s.attachPhotos(keep.id, [kept(1)]);
+    await s.attachPhotos(twin.id, [kept(2)]);
+    await s.joinTransfer(keep.id, twin.id);
+    expect(s.state.transactions.some((t) => t.id === twin.id)).toBe(false);
+    expect(s.photosOf(keep.id).map((p) => p.width)).toEqual([1201, 1202]);
+    await undoStack.undo();
+    expect(s.photosOf(twin.id).map((p) => p.width)).toEqual([1202]);
+  });
+
+  test('a photo added with a new row or a merge goes in the same undo entry', async () => {
+    const s = await seeded();
+    const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer', undefined, undefined, [kept(1)]);
+    expect(s.photosOf(tx.id)).toHaveLength(1);
+    expect(await undoStack.undo()).toBe('add transaction');
+    expect(s.state.photos).toEqual([]);
+
+    const bank = await s.addTransaction(groceries('2026-12-05'), 'Paper Shop');
+    await s.mergeReceipt(bank.id, groceries('2026-12-05'), '', null, { photos: [kept(3)] });
+    expect(s.photosOf(bank.id).map((p) => p.width)).toEqual([1203]);
+    await undoStack.undo();
+    expect(s.photosOf(bank.id)).toEqual([]);
+    expect(s.state.transactions.some((t) => t.id === bank.id)).toBe(true);
+  });
+
+  test('a merge or new row without photos attaches none', async () => {
+    const s = await seeded();
+    const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
+    await s.mergeReceipt(tx.id, groceries('2026-12-01'), '', null, {});
+    expect(s.state.photos).toEqual([]);
+  });
+
+  test('removing a photo deletes only that photo, and undo brings it back with its data', async () => {
+    const s = await seeded();
+    const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
+    await s.attachPhotos(tx.id, [kept(1), kept(2)]);
+    const [first, second] = s.photosOf(tx.id);
+    await s.removePhoto(first!.id);
+    expect(s.photosOf(tx.id).map((p) => p.id)).toEqual([second!.id]);
+    expect(await repoOf(s).getPhotoData(first!.id)).toBeDefined();
+    expect(await undoStack.undo()).toBe('remove a photo');
+    expect(s.photosOf(tx.id).map((p) => p.id)).toEqual([first!.id, second!.id]);
+  });
+
+  test('keep receipt photos is a per-category switch', async () => {
+    const s = await seeded();
+    await s.setKeepPhotos('cat_groc', true);
+    expect(s.state.categories.find((c) => c.id === 'cat_groc')!.keepPhotos).toBe(true);
+    expect(s.state.categories.find((c) => c.id === 'cat_fun')!.keepPhotos).toBeUndefined();
+    await s.setKeepPhotos('cat_groc', false);
+    expect(s.state.categories.find((c) => c.id === 'cat_groc')!.keepPhotos).toBe(false);
+  });
+});

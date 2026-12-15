@@ -201,6 +201,8 @@ export interface Photo extends Row {
   height: number;
   /** The JPEG's size in bytes. */
   bytes: number;
+  /** When it was attached (ms); orders a transaction's photos, since undo and redo restamp `updatedAt`. */
+  addedAt?: number;
 }
 
 export interface Payee extends Row {

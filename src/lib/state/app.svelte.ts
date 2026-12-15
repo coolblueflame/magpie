@@ -21,11 +21,12 @@ import { isPriced, priceAdjustments, priceRowId } from '../domain/crypto';
 import { fetchCadPrices } from '../prices/coingecko';
 import { accountBalances } from '../domain/ledger';
 import { joinAsTransfer } from '../domain/transferPair';
+import { photosFollow, photosMove, type KeptPhoto } from '../domain/photos';
 import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
 import { nanoid } from 'nanoid';
 import { monthKeyOf } from '../domain/month';
-import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, EarmarkMove, IsoDate, LoanTerms, MonthKey, Payee, Row, Settings, ShareClaim, SheetRowLink, Transaction } from '../domain/types';
+import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, EarmarkMove, IsoDate, LoanTerms, MonthKey, Payee, Photo, Row, Settings, ShareClaim, SheetRowLink, Transaction } from '../domain/types';
 import { assignmentId, DEFAULT_SETTINGS } from '../domain/types';
 import { openDb } from '../storage/db';
 import { Repo, type AppState, type BatchOp, type Snapshot, type TableName } from '../storage/repo';
@@ -558,6 +559,10 @@ export class AppStore {
    * re-applies (a create comes back by clearing its tombstone).
    */
   async commitEdits(edits: Edit[], label: string): Promise<void> {
+    // A deleted transaction takes its photos in the same entry, so one undo brings both back.
+    // Every user flow that deletes a transaction comes through here; the sheet engine's direct
+    // writeBatch deletes only sheetRows, never a transaction.
+    edits = [...edits, ...photosFollow(edits, this.state.photos)];
     const steps = edits.map((e) => {
       if ('create' in e) return { ...e, prior: undefined };
       if ('revive' in e) return e;
@@ -707,13 +712,17 @@ export class AppStore {
     return { fields: { ...fields, payeeId: payee.id }, edits: payee.edits };
   }
 
-  /** @param receiptLines The header of the receipt photo this row was read from (receiptKeys), remembered on its payee. */
-  async addTransaction(draft: TxDraft, payeeName?: string, shared?: { accountId: string; percent: number } | null, receiptLines?: string[]): Promise<Transaction> {
+  /**
+   * @param receiptLines The header of the receipt photo this row was read from (receiptKeys), remembered on its payee.
+   * @param photos Photos to keep with the new row, in the same undo entry.
+   */
+  async addTransaction(draft: TxDraft, payeeName?: string, shared?: { accountId: string; percent: number } | null, receiptLines?: string[], photos: KeptPhoto[] = []): Promise<Transaction> {
     const id = nanoid();
     const sheet = await this.sheetShareEdits(id, this.draftBase(draft), this.draftPayeeName(draft, payeeName), shared);
     const { fields, edits } = this.resolveDraft(draft, payeeName, shared, undefined, sheet.claim);
     edits.push(...this.receiptLineEdits(fields.payeeId, edits, receiptLines));
     edits.push({ table: 'transactions', id, create: { ...fields, source: { kind: 'manual', batchId: 'manual' } } }, ...sheet.edits);
+    edits.push(...await this.photoCreates(id, photos));
     await this.commitEdits(edits, 'add transaction');
     return this.transaction(id);
   }
@@ -742,11 +751,12 @@ export class AppStore {
    * is marked so the next sheet sync writes the total and percent to the partner's row. Any
    * other row keeps its amount, so a typed total must equal it; throws when it does not.
    * @param opts.receiptLines The receipt photo's header (receiptKeys), remembered on the row's payee.
+   * @param opts.photos Photos to keep with the row, in the same undo entry.
    * @param opts.shared A share chosen in quick add; it splits the row (and, with the sheet linked,
    *   writes it there) unless it is the share the row already has. Ignored on a partner's sheet row.
    */
   async mergeReceipt(id: string, draft: TxDraft, payeeName: string, receipt: { total: Cents; percent: number } | null,
-    opts: { receiptLines?: string[]; shared?: { accountId: string; percent: number } | null } = {}): Promise<void> {
+    opts: { receiptLines?: string[]; shared?: { accountId: string; percent: number } | null; photos?: KeptPhoto[] } = {}): Promise<void> {
     const { receiptLines } = opts;
     // Plain copies: a patch built from the live proxies cannot be stored by IndexedDB.
     const existing = this.transactionsSnap.find((t) => t.id === id && !t.deleted);
@@ -792,6 +802,7 @@ export class AppStore {
     // `seen` rides along unchanged so that undo, after the sheet took the write, puts back the
     // last read: the sheet's new numbers then come back as a sheet edit to review, not silently kept.
     if (toSheet) edits.push({ table: 'sheetRows', id: link!.id, patch: { want: { total: receipt!.total, percent: receipt!.percent }, seen: link!.seen } as Partial<Row> });
+    edits.push(...await this.photoCreates(id, opts.photos ?? []));
     await this.commitEdits(edits, `merge a receipt into ${typedPayee?.trim() || this.state.payees.find((p) => p.id === existing.payeeId)?.name || 'a row'}`);
   }
 
@@ -990,7 +1001,49 @@ export class AppStore {
    */
   joinTransfer(keepId: string, twinId: string): Promise<void> {
     const keep = $state.snapshot(this.transaction(keepId)) as Transaction, twin = $state.snapshot(this.transaction(twinId)) as Transaction;
-    return this.patchRows<Transaction>('transactions', joinAsTransfer(keep, twin, this.accountsById()), 'make transfer');
+    const edits: Edit[] = joinAsTransfer(keep, twin, this.accountsById()).map((e) => ({ table: 'transactions', id: e.id, patch: e.patch as Partial<Row> }));
+    // The twin's photos stay with the move: they go to the row that stays rather than with the twin.
+    edits.push(...photosMove(twinId, keepId, this.state.photos));
+    return this.commitEdits(edits, 'make transfer');
+  }
+
+  // ── photos ──────────────────────────────────────────────────────────────
+
+  /**
+   * Create edits for photos kept with a transaction. Each photo's data is stored first, so a live
+   * photo row on this device always has its data here (the sync engine uploads from it).
+   */
+  private async photoCreates(transactionId: string, kept: KeptPhoto[]): Promise<Edit[]> {
+    const edits: Edit[] = [];
+    const now = Date.now();
+    for (const [i, k] of kept.entries()) {
+      const id = nanoid();
+      await this.repo.putPhotoData(id, k.data);
+      const photo: Omit<Photo, keyof Row> = { transactionId, kind: 'receipt', width: k.width, height: k.height, bytes: k.data.length, addedAt: now + i };
+      edits.push({ table: 'photos', id, create: photo });
+    }
+    return edits;
+  }
+
+  /** Keep photos with a transaction, in one undo entry. */
+  async attachPhotos(transactionId: string, kept: KeptPhoto[]): Promise<void> {
+    if (!kept.length) return;
+    await this.commitEdits(await this.photoCreates(transactionId, kept), kept.length === 1 ? 'attach a photo' : `attach ${kept.length} photos`);
+  }
+
+  /** Remove one photo. Its data stays on this device, so undo can bring it back and sync it again. */
+  removePhoto(id: string): Promise<void> {
+    return this.patchRow<Photo>('photos', id, { deleted: true }, 'remove a photo');
+  }
+
+  /** A transaction's photos, in the order they were added. */
+  photosOf(transactionId: string): Photo[] {
+    return this.state.photos.filter((p) => p.transactionId === transactionId).sort((a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0));
+  }
+
+  /** Whether quick add starts with "Keep this photo with the transaction" ticked for this category. */
+  setKeepPhotos(categoryId: string, on: boolean): Promise<void> {
+    return this.patchRow<Category>('categories', categoryId, { keepPhotos: on }, on ? 'keep receipt photos' : 'stop keeping receipt photos');
   }
 
   /** Delete every listed row in one undo entry. */
