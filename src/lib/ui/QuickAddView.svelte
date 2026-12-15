@@ -68,11 +68,21 @@
     entry++;
     await finishPhoto(true, before, `already entered: ${payeeName(tx.payeeId) || 'a row'}`, () => unnote(tx.id));
   }
+  /** "Keep this photo with the transaction", as the shown entry's editor has it. */
+  let keepPhoto = $state(false);
+  /** The shown photo converted for keeping, when that is ticked; Save and Merge keep it, Already entered never does. */
+  async function keptPhotos() {
+    const shown = current;
+    if (!keepPhoto || !shown) return [];
+    const { convertPhoto } = await import('../receipts/keepPhoto');
+    return [await convertPhoto(shown.file, shown.result.quarters)];
+  }
+
   /** Throws to the editor, which shows why the merge was refused. */
   async function merge(tx: Transaction, draft: TxDraft, payee: string, receipt: { total: number; percent: number } | null, shared: Share | null) {
     const before = undoStack.latest?.id;
     remember({ ...draft, ...(receipt ? { receipt } : {}) }, payee);
-    await app.mergeReceipt(tx.id, draft, payee, receipt, { receiptLines: learnKeys(), shared });
+    await app.mergeReceipt(tx.id, draft, payee, receipt, { receiptLines: learnKeys(), shared, photos: await keptPhotos() });
     keep(draft.accountId, draft.date);
     share = shared;
     note(tx.id, true);
@@ -113,7 +123,7 @@
     const nextShare = shared === undefined ? share : shared;
     const before = undoStack.latest?.id;
     remember(draft, payee);
-    const tx = await app.addTransaction(draft, payee, nextShare, learnKeys());
+    const tx = await app.addTransaction(draft, payee, nextShare, learnKeys(), await keptPhotos());
     keep(draft.accountId, draft.date);
     share = nextShare;
     addedIds = [tx.id, ...addedIds];
@@ -364,7 +374,7 @@
       <div data-app-undo={typedIn === entry ? undefined : ''} oninput={() => (typedIn = entry)}>
       <TransactionEditor draft={current ? photoDraft() : emptyDraft(accountId, date)} shared={share} chooseAccount focus="payee"
         payeeName={current ? payeeText : ''} warn={current ? warn : {}} dateHint={current ? dateHint : undefined} receiptTotal={current ? receiptTotal : ''}
-        bind:card bind:receiptPercent={percent} onSkip={skip} onMerge={merge} onSave={save} onCancel={() => entry++} />
+        offerKeepPhoto={!!current} bind:keepPhoto bind:card bind:receiptPercent={percent} onSkip={skip} onMerge={merge} onSave={save} onCancel={() => entry++} />
       </div>
     {/key}
     {#if skipped.length}

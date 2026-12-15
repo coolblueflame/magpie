@@ -20,6 +20,8 @@
   const activity = $derived(history ?? lines.total);
   // Lookups by id from plain snapshots: a row reads them several times, and proxy finds are slow.
   const txById = $derived(new Map(app.transactionsSnap.map((t) => [t.id, t])));
+  /** How many photos each transaction keeps. */
+  const photoCount = $derived(app.state.photos.reduce((m, p) => (p.transactionId ? m.set(p.transactionId, (m.get(p.transactionId) ?? 0) + 1) : m), new Map<string, number>()));
   const accountNames = $derived(new Map(app.accountsSnap.map((a) => [a.id, a.name])));
   const payeeNames = $derived(new Map(app.payeesSnap.map((p) => [p.id, p.name])));
   const accountName = (aid: string) => accountNames.get(aid) ?? '?';
@@ -87,7 +89,7 @@
               <td class="date">{r.date}</td>
               <td>{accountName(r.accountId)}</td>
               <td>{counterpart(r)}</td>
-              <td class="memo">{r.memo}</td>
+              <td class="memo">{r.memo}{#if photoCount.get(r.txId)}{@const n = photoCount.get(r.txId)!}<span class="mark" data-testid={`cv-photos-${r.key}`} title={n === 1 ? '1 photo' : `${n} photos`}>📎{n > 1 ? n : ''}</span>{/if}</td>
               <td class={`money ${tone(r.amount)}`}>{formatMoney(r.amount)}</td>
             </tr>
             {#if editing === r.key && t}
@@ -123,6 +125,7 @@
   td.pick, th.pick { width: 2em; }
   td.date { font-family: var(--font-mono); font-size: 0.9rem; white-space: nowrap; }
   td.memo { overflow-wrap: anywhere; }
+  .mark { margin-left: 6px; color: var(--dim); white-space: nowrap; }
   tr.item { cursor: pointer; }
   tr.item:hover td { background: var(--bg1); }
   tr.editrow td { padding: 8px; }

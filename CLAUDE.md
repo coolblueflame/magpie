@@ -80,9 +80,17 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   in quick add (the total and the partner's percent, once); a partner's edit made first wins. The sheet's pre-filled default rows ($0.00, $0.00, a percent) are padding.
 - Receipt photos are read in the browser (`docs/superpowers/specs/2026-12-13-receipt-reader-design.md`):
   OCR and the HEIC decoder are served from Magpie's own build, never a CDN, and no AI or API is
-  involved. Photos are never stored or synced; a finished photo is remembered on the device by
-  name, size and date. A field the reader can't back up shows ⚠; a confident wrong value is the
+  involved. A photo that is only read is never stored; a finished photo is remembered on the device
+  by name, size and date. A field the reader can't back up shows ⚠; a confident wrong value is the
   failure to avoid.
+- A photo the user attaches to a transaction is kept
+  (`docs/superpowers/specs/2026-12-14-receipts-and-expense-report-design.md`, Part B): re-encoded
+  as a JPEG in the browser (long side 2400px, quality 0.85, no metadata), its bytes on the device
+  and in the private data repo at `receipts/<id>.jpg`, its row in `photos` (schema 3). Attaching
+  is a choice: in the editor, or quick add's "Keep this photo with the transaction" (off unless the
+  category has "Keep receipt photos"); Merge keeps it, Already entered never does. A deleted
+  transaction takes its photos in the same undo entry; a join moves them to the row that stays.
+  Photos never enter the public repo; tests use synthetic images.
 - Investment accounts track a CAD total only; the drift is a transaction with a designated
   payee and a reporting-only category. Loans carry terms; loans without statements get
   generated monthly interest (spec §4.8).

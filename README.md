@@ -61,13 +61,15 @@ private GitHub repository you own.
   average and goal, investment income. Every chart has a table view.
 - Sync through the GitHub Contents API to a private repository, with the repository's
   commit history as a point-in-time backup. A JSON export for when you would rather not.
+- Receipt photos kept with any transaction, converted in the browser to plain JPEGs (no
+  location or camera data) and synced to the same private repository.
 - Installable as a web app. Dark, magpie-coloured, desktop-first.
 
 ## Privacy, plainly
 
 Everything stays on your machine unless you connect sync. Sync talks only to
 api.github.com; GitHub can read a private repository; git history keeps
-everything ever synced, including deleted rows; the token is stored unencrypted on the
+everything ever synced, including deleted rows and removed photos; the token is stored unencrypted on the
 device and never synced or exported. Keep the data repository private. Once an account
 holds a coin, price updates ask api.coingecko.com for CAD prices, sending coin ids only.
 

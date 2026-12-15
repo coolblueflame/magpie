@@ -8,9 +8,10 @@
   import { alreadyEntered, cardAccount, editedReceipt, NEARBY_DAYS, receiptEditable, receiptLabel } from '../domain/receipts';
   import { shareSplit } from '../domain/shares';
   import CategoryPicker from './CategoryPicker.svelte';
+  import TransactionPhotos from './TransactionPhotos.svelte';
   import { focusOnMount } from './focusOnMount';
 
-  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', card = $bindable(''), receiptPercent = $bindable(''), receiptTotal: initialReceiptTotal = '', warn = {}, dateHint, onSkip, onMerge, onSave, onCancel, onDelete, onOutside }: {
+  let { draft: initial, txId, payeeName: initialPayee = '', note = '', shared: initialShared = null, chooseAccount = false, focus = 'date', card = $bindable(''), receiptPercent = $bindable(''), receiptTotal: initialReceiptTotal = '', warn = {}, dateHint, offerKeepPhoto = false, keepPhoto = $bindable(false), onSkip, onMerge, onSave, onCancel, onDelete, onOutside }: {
     draft: TxDraft; txId?: string; payeeName?: string; note?: string; shared?: { accountId: string; percent: number } | null;
     /** With chooseAccount: the receipt total to start with when a person paid. Editing a row (txId) starts from its own receipt. */
     receiptTotal?: string;
@@ -28,6 +29,10 @@
     onSkip?: (tx: Transaction, accountId: string, date: string) => void;
     /** With onSkip: a second button that puts what was typed onto that row; `receipt` is set when a person paid. */
     onMerge?: (tx: Transaction, draft: TxDraft, payeeName: string, receipt: { total: number; percent: number } | null, shared: { accountId: string; percent: number } | null) => Promise<void>;
+    /** Show "Keep this photo with the transaction" (quick add, while a photo is shown). */
+    offerKeepPhoto?: boolean;
+    /** With offerKeepPhoto: whether it is ticked. It follows the chosen categories' "Keep receipt photos" until ticked or unticked by hand. */
+    keepPhoto?: boolean;
     /** The field that takes the keyboard on mount. */
     focus?: 'date' | 'payee';
     /** shared: undefined = unchanged (keep the stored split as edited), an object = re-derive, null = clear. */
@@ -128,6 +133,14 @@
       await onMerge?.(tx, { ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), typedReceipt, sharedChoice);
     } catch (e) { error = (e as Error).message; }
   }
+
+  // Ticked by default while any chosen category keeps receipt photos, until the person decides.
+  let keepDecided = false;
+  const keepByCategory = $derived.by(() => {
+    const ids = d.split ? d.lines.map((l) => l.target.type === 'category' ? l.target.categoryId : undefined) : [d.target.type === 'category' ? d.target.categoryId : undefined];
+    return ids.some((id) => id && app.state.categories.find((c) => c.id === id)?.keepPhotos);
+  });
+  $effect(() => { if (offerKeepPhoto && !keepDecided) keepPhoto = keepByCategory; });
 
   // The category last pre-filled from the payee, so a later payee may replace it but never one the person picked.
   let prefilled = $state<string | null>(null);
@@ -332,6 +345,11 @@
         {/each}
       </ul>
     </div>
+  {/if}
+  {#if txId}<TransactionPhotos transactionId={txId} />{/if}
+  {#if offerKeepPhoto}
+    <label class="check keep"><input type="checkbox" data-testid="qa-keep-photo" checked={keepPhoto}
+      onchange={(e) => { keepDecided = true; keepPhoto = e.currentTarget.checked; }} /> Keep this photo with the transaction</label>
   {/if}
   <div class="actions">
     <span class="spacer"></span>

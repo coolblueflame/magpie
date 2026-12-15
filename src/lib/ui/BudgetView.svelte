@@ -132,6 +132,7 @@
     { label: 'Move up', testid: `menu-${c.id}-up`, run: () => void app.moveCategory(c.id, -1) },
     { label: 'Move down', testid: `menu-${c.id}-down`, run: () => void app.moveCategory(c.id, 1) },
     { label: c.hidden ? 'Unhide' : 'Hide', testid: `menu-${c.id}-hide`, run: () => void app.setCategoryHidden(c.id, !c.hidden) },
+    { label: c.keepPhotos ? 'Stop keeping receipt photos' : 'Keep receipt photos', testid: `menu-${c.id}-keep`, run: () => void app.setKeepPhotos(c.id, !c.keepPhotos) },
   ];
   const groupItems = (g: CategoryGroup) => [
     { label: 'Add category', testid: `menu-${g.id}-add`, run: () => { addingIn = g.id; addDraft = ''; } },

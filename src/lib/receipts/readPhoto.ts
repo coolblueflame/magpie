@@ -10,6 +10,7 @@ import { greyStretch, paperBox, type Pixels } from '../domain/receiptPaper';
 import { mergeReads, readReceipt, type OcrLine, type ReceiptRead } from '../domain/receiptText';
 import { receiptHeader } from '../domain/receiptPayee';
 import type { IsoDate } from '../domain/types';
+import { canvasOf, decode, scaled, turned } from './canvas';
 
 /**
  * What one photo gave: the fields (null when it could not be read), a JPEG to show, and the
@@ -19,6 +20,8 @@ import type { IsoDate } from '../domain/types';
 export interface PhotoRead {
   read: ReceiptRead | null;
   previewUrl: string;
+  /** Quarter turns clockwise that made the photo read upright; a kept copy is turned the same way. */
+  quarters: number;
   /** `paper` is the paper-only reading's, the cleaner one, and the one remembered on a payee. */
   header: { photo: string[]; paper: string[] };
   error?: string;
@@ -45,44 +48,6 @@ const TURN_BELOW = 8;
 /** A clearly read word: three or more letters at this word confidence or above. */
 const CLEAR_WORD = 80;
 
-function canvasOf(width: number, height: number): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = width;
-  c.height = height;
-  return c;
-}
-
-/** `source` drawn into a new canvas whose longer side is at most `max`. */
-function scaled(source: CanvasImageSource & { width: number; height: number }, max: number): HTMLCanvasElement {
-  const k = Math.min(1, max / Math.max(source.width, source.height));
-  const c = canvasOf(Math.round(source.width * k), Math.round(source.height * k));
-  c.getContext('2d')!.drawImage(source, 0, 0, c.width, c.height);
-  return c;
-}
-
-/** The photo at full resolution. */
-async function decode(file: File): Promise<HTMLCanvasElement> {
-  if (/\.(heic|heif)$/i.test(file.name)) {
-    // Loaded on first use: the decoder is 2 MB that nothing else in the app needs.
-    const libheif = await (await import('libheif-js/libheif-wasm/libheif-bundle.mjs')).default();
-    const images = new libheif.HeifDecoder().decode(new Uint8Array(await file.arrayBuffer()));
-    const image = images[0];
-    if (!image) throw new Error('No picture in this HEIC file');
-    try {
-      const full = canvasOf(image.get_width(), image.get_height());
-      const ctx = full.getContext('2d')!;
-      const pixels = ctx.createImageData(full.width, full.height);
-      await new Promise<void>((resolve, reject) => image.display(pixels, (r) => (r ? resolve() : reject(new Error('Could not decode this HEIC file')))));
-      ctx.putImageData(pixels, 0, 0);
-      return full;
-    } finally {
-      for (const i of images) i.free?.();
-    }
-  }
-  const bitmap = await createImageBitmap(file);
-  try { return scaled(bitmap, Infinity); } finally { bitmap.close(); }
-}
-
 /** The receipt alone, in grey with its tones stretched. */
 function paperOnly(photo: HTMLCanvasElement): HTMLCanvasElement {
   const small = scaled(photo, FIND_SIDE);
@@ -95,17 +60,6 @@ function paperOnly(photo: HTMLCanvasElement): HTMLCanvasElement {
   const c = canvasOf(w, h);
   // greyStretch allocates its own ArrayBuffer, never a shared one.
   c.getContext('2d')!.putImageData(new ImageData(grey.data as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
-  return c;
-}
-
-/** `source` turned clockwise by `quarters` quarter turns. */
-function turned(source: HTMLCanvasElement, quarters: number): HTMLCanvasElement {
-  const odd = quarters % 2 === 1;
-  const c = canvasOf(odd ? source.height : source.width, odd ? source.width : source.height);
-  const ctx = c.getContext('2d')!;
-  ctx.translate(c.width / 2, c.height / 2);
-  ctx.rotate((quarters * Math.PI) / 2);
-  ctx.drawImage(source, -source.width / 2, -source.height / 2);
   return c;
 }
 
@@ -163,9 +117,9 @@ export function createPhotoReader(cards: () => string[], today: () => IsoDate) {
         previewUrl = await toJpegUrl(scaled(photo, SHOW_SIDE));
         const { lines: paper } = await recognise(paperOnly(photo));
         const read = mergeReads([whole, paper].map((lines) => readReceipt(lines, cards(), today())));
-        return { read, previewUrl, header: { photo: receiptHeader(whole), paper: receiptHeader(paper) } };
+        return { read, previewUrl, quarters, header: { photo: receiptHeader(whole), paper: receiptHeader(paper) } };
       } catch (e) {
-        return { read: null, previewUrl, header: { photo: [], paper: [] }, error: (e as Error).message || 'Could not read this photo' };
+        return { read: null, previewUrl, quarters: 0, header: { photo: [], paper: [] }, error: (e as Error).message || 'Could not read this photo' };
       }
     },
     /** Ends the OCR worker. */
