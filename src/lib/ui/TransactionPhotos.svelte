@@ -1,6 +1,6 @@
 <!-- A transaction's kept photos inside its editor: thumbnails, attach, remove, and a full-size viewer. -->
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { app } from '../state/app.svelte';
   import { undoToast } from './toast.svelte';
 
@@ -15,14 +15,23 @@
   let dialog = $state<HTMLDialogElement>();
   let input = $state<HTMLInputElement>();
 
+  let gone = false;
+  const urlOf = (s: (typeof shown)[string] | undefined) => (s && typeof s === 'object' && 'url' in s ? s.url : undefined);
   async function load(id: string) {
     shown[id] = 'loading';
     const r = await app.photoData(id);
+    if (gone) return;
     // Copied into a fresh ArrayBuffer: a Blob part must not be a view onto a shared buffer.
     shown[id] = r.ok ? { url: URL.createObjectURL(new Blob([new Uint8Array(r.data)], { type: 'image/jpeg' })) } : { missing: r.reason };
   }
   $effect(() => { for (const p of photos) if (!(p.id in shown)) void load(p.id); });
-  onDestroy(() => { for (const s of Object.values(shown)) if (typeof s === 'object' && 'url' in s) URL.revokeObjectURL(s.url); });
+  // A photo that was missing may have arrived with the latest sync: try those again.
+  // Only the sync time is a dependency: `shown` is read untracked, since load writes it.
+  $effect(() => {
+    if (!app.lastSyncAt) return;
+    untrack(() => { for (const [id, s] of Object.entries(shown)) if (typeof s === 'object' && 'missing' in s) void load(id); });
+  });
+  onDestroy(() => { gone = true; for (const s of Object.values(shown)) { const u = urlOf(s); if (u) URL.revokeObjectURL(u); } });
 
   /** Converts each chosen file and keeps those that convert; the ones that do not are named. */
   async function attach(files: FileList | null) {
@@ -50,6 +59,10 @@
   async function remove(id: string) {
     if (viewing === id) dialog?.close();
     await app.removePhoto(id);
+    // Undo brings the row back without an entry here, so it loads afresh.
+    const u = urlOf(shown[id]);
+    if (u) URL.revokeObjectURL(u);
+    delete shown[id];
     undoToast('Removed a photo');
   }
 
@@ -68,7 +81,7 @@
       {#if s && typeof s === 'object' && 'url' in s}
         <button type="button" class="thumb" data-testid={`photo-thumb-${p.id}`} title="View" onclick={() => view(p.id)}><img src={s.url} alt="Receipt" /></button>
       {:else if s && typeof s === 'object'}
-        <span class="missing" data-testid={`photo-missing-${p.id}`}>{s.missing === 'not-synced' ? 'Not synced yet' : "Can't load this photo"}</span>
+        <button type="button" class="missing" data-testid={`photo-missing-${p.id}`} title="Try again" onclick={() => void load(p.id)}>{s.missing === 'not-synced' ? 'Not synced yet' : "Can't load this photo"}</button>
       {:else}
         <span class="missing">Loading…</span>
       {/if}
@@ -93,7 +106,8 @@
   .photo { position: relative; display: inline-flex; }
   .thumb { padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: zoom-in; }
   .thumb img { display: block; height: 72px; width: auto; border-radius: 3px; }
-  .missing { display: inline-flex; align-items: center; height: 72px; padding: 0 10px; border: 1px dashed var(--line); border-radius: 4px; color: var(--dim); font-size: 0.85rem; }
+  .missing { display: inline-flex; align-items: center; height: 72px; padding: 0 10px; border: 1px dashed var(--line); border-radius: 4px; background: none; color: var(--dim); font-size: 0.85rem; }
+  button.missing { cursor: pointer; }
   .remove { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; padding: 0; border-radius: 50%; line-height: 1; }
   .attach { display: inline-flex; align-items: center; cursor: pointer; }
   .attach input { position: absolute; width: 1px; height: 1px; opacity: 0; }

@@ -186,7 +186,8 @@ test('a photo syncs to receipts/, another browser shows it once uploaded, and re
 
   gh.releasePhotos();
   await expect.poll(() => gh.files.has(`receipts/${id}.jpg`), { timeout: 15000 }).toBe(true);
-  await openGroceriesRow(pageB);
+  // Without reopening the editor: a click on the placeholder tries again.
+  await pageB.getByTestId(`photo-missing-${id}`).click();
   await expect(pageB.getByTestId(`photo-thumb-${id}`)).toBeVisible();
 
   await pageA.getByTestId(`photo-remove-${id}`).click();

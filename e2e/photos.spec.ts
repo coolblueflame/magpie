@@ -140,6 +140,32 @@ async function receiptPhoto(browser: Browser, path: string, lines: string[]) {
   await page.close();
 }
 
+test('a second Save while the kept photo converts adds nothing and leaves the next receipt alone', async ({ page, browser }, testInfo) => {
+  test.setTimeout(120_000);
+  const folder = testInfo.outputPath('receipts');
+  mkdirSync(folder, { recursive: true });
+  const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10).replaceAll('-', '/');
+  await receiptPhoto(browser, `${folder}/IMG_0001.png`, ['CORNER GROCER', `DATE/TIME: ${day} 14:05`, 'TOTAL $42.10']);
+  await receiptPhoto(browser, `${folder}/IMG_0002.png`, ['PAPER SHOP', `DATE/TIME: ${day} 09:12`, 'TOTAL $12.34']);
+  await resetWithSeed(page);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('qa-folder').setInputFiles(folder);
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('42.10', { timeout: 60_000 });
+  await page.getByTestId('ed-payee').fill('Corner Grocer');
+  await pick(page.getByTestId('ed-target'), 'cat:cat_groc');
+  await page.getByTestId('qa-keep-photo').check();
+  await page.getByTestId('ed-outflow').press('Enter');
+  await page.getByTestId('ed-outflow').press('Enter');
+  await expect(page.getByTestId('qa-queue')).toContainText('IMG_0002.png');
+  await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(1);
+  expect(await storedPhotos(page)).toHaveLength(1);
+  // One more save of the second receipt adds it: the guard lets go once a save is done.
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('12.34', { timeout: 60_000 });
+  await page.getByTestId('ed-payee').fill('Paper Shop');
+  await page.getByTestId('ed-outflow').press('Enter');
+  await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(2);
+});
+
 test('quick add keeps the photo only when asked, and a category can ask by default', async ({ page, browser }, testInfo) => {
   test.setTimeout(120_000);
   const folder = testInfo.outputPath('receipts');

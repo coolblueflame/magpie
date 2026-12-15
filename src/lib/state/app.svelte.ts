@@ -568,8 +568,9 @@ export class AppStore {
    */
   async commitEdits(edits: Edit[], label: string): Promise<void> {
     // A deleted transaction takes its photos in the same entry, so one undo brings both back.
-    // Every user flow that deletes a transaction comes through here; the sheet engine's direct
-    // writeBatch deletes only sheetRows, never a transaction.
+    // Every user flow that deletes a transaction comes through here. Of the paths that call
+    // writeBatch directly, the sheet engine deletes only sheetRows, and the daily price refresh
+    // applies the same rule itself.
     edits = [...edits, ...photosFollow(edits, this.state.photos)];
     const steps = edits.map((e) => {
       if ('create' in e) return { ...e, prior: undefined };
@@ -1035,7 +1036,8 @@ export class AppStore {
 
   /** Keep photos with a transaction, in one undo entry. */
   async attachPhotos(transactionId: string, kept: KeptPhoto[]): Promise<void> {
-    if (!kept.length) return;
+    // Converting takes a while; a row deleted meanwhile takes no photos (they would be invisible).
+    if (!kept.length || !this.state.transactions.some((t) => t.id === transactionId)) return;
     await this.commitEdits(await this.photoCreates(transactionId, kept), kept.length === 1 ? 'attach a photo' : `attach ${kept.length} photos`);
   }
 
@@ -1483,7 +1485,7 @@ export class AppStore {
       if ((await this.repo.getDevice<string>('pricesLastRun')) === today) return;
       let result: Awaited<ReturnType<AppStore['priceEdits']>>;
       try { result = await this.priceEdits(today); } catch { return; }
-      if (result.edits.length) await this.writeBatch(result.edits.map(toBatchOp));
+      if (result.edits.length) await this.writeBatch([...result.edits, ...photosFollow(result.edits, this.state.photos)].map(toBatchOp));
       await this.repo.setDevice('pricesLastRun', today);
     });
   }

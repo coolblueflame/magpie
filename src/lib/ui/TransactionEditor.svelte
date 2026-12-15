@@ -127,11 +127,15 @@
     return paidByPerson && receiptCents > 0 && receiptPercent.trim() !== '' && Number.isFinite(p) && p >= 0 && p <= 100
       ? { total: receiptCents, percent: p } : null;
   });
+  /** A save or merge under way: a second press while it runs (converting a kept photo takes seconds) would enter it twice. */
+  let busy = $state(false);
   async function merge(tx: Transaction) {
+    if (busy) return;
+    busy = true;
     error = '';
     try {
       await onMerge?.(tx, { ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), typedReceipt, sharedChoice);
-    } catch (e) { error = (e as Error).message; }
+    } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
 
   // Ticked by default while any chosen category keeps receipt photos, until the person decides.
@@ -182,6 +186,8 @@
     return t.type === 'transfer' ? { ...t, ...(categoryId ? { categoryId } : { categoryId: undefined }) } : t;
   }
   async function save() {
+    if (busy) return;
+    busy = true;
     error = '';
     try {
       // Only a changed share re-derives the lines; a memo edit on a claim-based split must not.
@@ -195,7 +201,7 @@
         ? (edited !== undefined ? { receipt: edited } : {})
         : (typedReceipt && -shareSplit(typedReceipt.total, typedReceipt.percent).mine === total ? { receipt: typedReceipt } : {});
       await onSave({ ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0, ...receipt }, payee.trim(), sharedArg);
-    } catch (e) { error = (e as Error).message; }
+    } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
   // Everything a person can change, so a press outside can tell an untouched editor from one with work in it.
   const changeKey = () => JSON.stringify([$state.snapshot(d), payee, outflow, inflow, $state.snapshot(lineText), sharedPerson, sharedPercent, receiptTotal, receiptPercent, card]);
@@ -338,7 +344,7 @@
             <span class="row-actions">
               <button onclick={() => onSkip?.(n.tx, d.accountId, d.date)}>Already entered</button>
               {#if onMerge}
-                <button disabled={!canMerge} title="Put what you typed here (payee, memo, category or split) onto this row" onclick={() => void merge(n.tx)}>Merge</button>
+                <button disabled={!canMerge || busy} title="Put what you typed here (payee, memo, category or split) onto this row" onclick={() => void merge(n.tx)}>Merge</button>
               {/if}
             </span>
           </li>
@@ -355,7 +361,7 @@
     <span class="spacer"></span>
     {#if onDelete}<button data-testid="ed-delete" class="danger" onclick={onDelete}>Delete</button>{/if}
     <button data-testid="ed-cancel" onclick={onCancel}>Cancel</button>
-    <button data-testid="ed-save" class="primary" disabled={!canSave} onclick={() => void save()}>Save</button>
+    <button data-testid="ed-save" class="primary" disabled={!canSave || busy} onclick={() => void save()}>Save</button>
   </div>
   {#if unsaved}<p class="error" data-testid="ed-unsaved">Save or cancel your changes first.</p>{/if}
   {#if error}<p class="error" data-testid="ed-error">{error}</p>{/if}

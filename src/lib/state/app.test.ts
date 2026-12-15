@@ -1485,6 +1485,18 @@ describe('AppStore: photos', () => {
     expect(s.state.photos).toEqual([]);
   });
 
+  test('photos for a row deleted meanwhile are not attached; a live row takes them', async () => {
+    const s = await seeded();
+    const gone = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
+    const live = await s.addTransaction(groceries('2026-12-02'), 'Corner Grocer');
+    await s.deleteTransaction(gone.id);
+    await s.attachPhotos(gone.id, [kept(1)]);
+    expect(s.state.photos).toEqual([]);
+    expect(await repoOf(s).allRows('photos')).toEqual([]);
+    await s.attachPhotos(live.id, [kept(2)]);
+    expect(s.photosOf(live.id)).toHaveLength(1);
+  });
+
   test('removing a photo deletes only that photo, and undo brings it back with its data', async () => {
     const s = await seeded();
     const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');

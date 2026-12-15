@@ -252,8 +252,9 @@ describe('GithubClient against a mocked fetch', () => {
   test('putBytes counts a 422 as done only when the file is there', async () => {
     record(new Response('{}', { status: 422 }), new Response(JSON.stringify({ sha: 's', content: '' }), { status: 200 }));
     await expect(new GithubClient(cfg).putBytes('receipts/x.jpg', new Uint8Array([1]))).resolves.toBeUndefined();
+    // A 422 with the file not found may be GitHub's stale read right after a write: retried quietly next cycle.
     record(new Response('{}', { status: 422 }), new Response('', { status: 404 }));
-    await expect(new GithubClient(cfg).putBytes('receipts/x.jpg', new Uint8Array([1]))).rejects.toThrow('422');
+    await expect(new GithubClient(cfg).putBytes('receipts/x.jpg', new Uint8Array([1]))).rejects.toBeInstanceOf(ConflictError);
     record(new Response('', { status: 409 }));
     await expect(new GithubClient(cfg).putBytes('receipts/x.jpg', new Uint8Array([1]))).rejects.toBeInstanceOf(ConflictError);
     vi.unstubAllGlobals();

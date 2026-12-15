@@ -173,7 +173,8 @@ export class GithubClient {
 
   /**
    * Create a binary file. Photo files are written once, so this never replaces one.
-   * @throws ConflictError on a 409 (the branch moved; the next cycle retries).
+   * @throws ConflictError on a 409 (the branch moved), or a 422 for a file GitHub does not show
+   *   yet; the next cycle retries either.
    */
   async putBytes(path: string, data: Uint8Array): Promise<void> {
     const res = await fetch(this.url(path), {
@@ -184,11 +185,12 @@ export class GithubClient {
     if (res.status === 409) throw new ConflictError(`conflict on ${path}`);
     if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
     // GitHub's docs don't say which status a create over an existing file returns; a 422 counts
-    // as done only when the file is really there, so a different 422 still fails loudly.
+    // as done only when the file is really there. Not found may be a stale read just after a
+    // write, so it is retried next cycle rather than reported.
     if (res.status === 422) {
-      const there = await fetch(this.url(path), { headers: this.headers() });
+      const there = await fetch(this.url(path), { method: 'HEAD', headers: this.headers() });
       if (there.ok) return;
-      throw new Error(`GitHub put ${path} failed: 422`);
+      throw new ConflictError(`GitHub refused ${path} (422) and does not show it yet`);
     }
     if (!res.ok) throw new Error(`GitHub put ${path} failed: ${res.status}`);
   }
