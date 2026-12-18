@@ -29,6 +29,33 @@ export class ConflictError extends Error {}
 /** Anything auth-shaped (bad/expired/mis-scoped token, wrong repo). */
 export class AuthError extends Error {}
 
+/** GitHub's rate limit: nothing may be asked of it before `retryAt` (epoch ms). */
+export class RateLimitError extends Error {
+  constructor(readonly retryAt: number) {
+    super('GitHub rate limit');
+  }
+}
+
+/**
+ * Throws for a refused request: RateLimitError for a rate limit, AuthError for anything else
+ * auth-shaped. GitHub answers both limits with 403 or 429; the primary one sets
+ * x-ratelimit-remaining to 0, a secondary one says so in its message. The wait is Retry-After's
+ * seconds, else the reset time when nothing remains, else at least a minute (GitHub's docs, Rate
+ * limits for the REST API).
+ */
+async function refused(res: Response): Promise<void> {
+  if (res.status !== 401 && res.status !== 403 && res.status !== 429) return;
+  const retryAfter = Number(res.headers.get('retry-after'));
+  const remaining = res.headers.get('x-ratelimit-remaining');
+  const reset = Number(res.headers.get('x-ratelimit-reset'));
+  const message = res.status === 401 ? '' : await res.text().catch(() => '');
+  if (res.status === 429 || retryAfter > 0 || remaining === '0' || /rate limit/i.test(message)) {
+    const now = Date.now();
+    throw new RateLimitError(retryAfter > 0 ? now + retryAfter * 1000 : remaining === '0' && reset > 0 ? reset * 1000 : now + 60_000);
+  }
+  throw new AuthError(`GitHub auth failed (${res.status})`);
+}
+
 /** UTF-8-safe base64 (btoa alone chokes on non-Latin1 payee names). */
 function toB64(s: string): string {
   return bytesToB64(new TextEncoder().encode(s));
@@ -66,7 +93,7 @@ export class GithubClient {
   async listFiles(): Promise<RemoteFileEntry[]> {
     const res = await fetch(this.url(''), { headers: this.headers() });
     if (res.status === 404) return this.confirmRepoIsEmpty();
-    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    await refused(res);
     if (!res.ok) throw new Error(`GitHub list failed: ${res.status}`);
     const rows = (await res.json()) as Array<{ path: string; sha: string; type: string }>;
     return rows.filter((r) => r.type === 'file' || r.type === 'dir').map((r) => ({ path: r.path, sha: r.sha, type: r.type as 'file' | 'dir' }));
@@ -111,7 +138,7 @@ export class GithubClient {
       `https://api.github.com/repos/${this.cfg.owner}/${this.cfg.repo}/git/blobs/${sha}`,
       { headers: { ...this.headers(), Accept: 'application/vnd.github.raw' } },
     );
-    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    await refused(res);
     if (!res.ok) throw new Error(`GitHub blob ${sha} failed: ${res.status}`);
     return res.text();
   }
@@ -119,7 +146,7 @@ export class GithubClient {
   async getFile(path: string): Promise<RemoteFile | null> {
     const res = await fetch(this.url(path), { headers: this.headers() });
     if (res.status === 404) return null;
-    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    await refused(res);
     if (!res.ok) throw new Error(`GitHub get ${path} failed: ${res.status}`);
     const body = (await res.json()) as {
       content?: string; encoding?: string; sha: string; size?: number;
@@ -150,7 +177,7 @@ export class GithubClient {
       }),
     });
     if (res.status === 409 || res.status === 422) throw new ConflictError(`sha conflict on ${path}`);
-    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    await refused(res);
     if (!res.ok) throw new Error(`GitHub put ${path} failed: ${res.status}`);
     const body = (await res.json()) as { content: { sha: string } };
     return body.content.sha;
@@ -164,7 +191,7 @@ export class GithubClient {
    */
   async listTree(sha: string): Promise<RemoteFileEntry[]> {
     const res = await fetch(`https://api.github.com/repos/${this.cfg.owner}/${this.cfg.repo}/git/trees/${sha}`, { headers: this.headers() });
-    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    await refused(res);
     if (!res.ok) throw new Error(`GitHub tree ${sha} failed: ${res.status}`);
     const body = (await res.json()) as { tree: { path: string; sha: string; type: string }[]; truncated?: boolean };
     if (body.truncated) throw new Error('The photo folder is too large for GitHub to list.');
@@ -183,7 +210,7 @@ export class GithubClient {
       body: JSON.stringify({ message: `magpie: ${path}`, content: bytesToB64(data) }),
     });
     if (res.status === 409) throw new ConflictError(`conflict on ${path}`);
-    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    await refused(res);
     // GitHub's docs don't say which status a create over an existing file returns; a 422 counts
     // as done only when the file is really there. Not found may be a stale read just after a
     // write, so it is retried next cycle rather than reported.
@@ -199,7 +226,7 @@ export class GithubClient {
   async getBytes(path: string): Promise<Uint8Array | null> {
     const res = await fetch(this.url(path), { headers: { ...this.headers(), Accept: 'application/vnd.github.raw+json' } });
     if (res.status === 404) return null;
-    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    await refused(res);
     if (!res.ok) throw new Error(`GitHub get ${path} failed: ${res.status}`);
     return new Uint8Array(await res.arrayBuffer());
   }
@@ -217,7 +244,7 @@ export class GithubClient {
     });
     if (res.status === 404) return;
     if (res.status === 409 || res.status === 422) throw new ConflictError(`conflict deleting ${path}`);
-    if (res.status === 401 || res.status === 403) throw new AuthError(`GitHub auth failed (${res.status})`);
+    await refused(res);
     if (!res.ok) throw new Error(`GitHub delete ${path} failed: ${res.status}`);
   }
 

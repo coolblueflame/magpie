@@ -4,7 +4,7 @@
  * usability is sacred — every failure path leaves local data untouched and
  * just parks the engine in 'offline'/'error' until the next trigger.
  */
-import { AuthError, ConflictError, type RemoteFileEntry, type RemoteFile } from './githubClient';
+import { AuthError, ConflictError, RateLimitError, type RemoteFileEntry, type RemoteFile } from './githubClient';
 import { fromFiles, ROW_TABLES, SCHEMA_VERSION, toFiles, type SyncFilePayloads } from './files';
 import type { Snapshot as RemoteSnapshot } from '../storage/repo';
 import { mergeSnapshots } from './merge';
@@ -76,6 +76,11 @@ export class SyncEngine {
 
   private debounceMs: number;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Epoch ms before which GitHub asked for no requests (its rate limit); 0 when none. */
+  private holdUntil = 0;
+  private clock(): Date {
+    return (this.deps.now ?? (() => new Date()))();
+  }
   private running = false;
   private pending = false;
   private sleep: (ms: number) => Promise<void>;
@@ -114,6 +119,8 @@ export class SyncEngine {
   /** One full cycle; if one is mid-flight, queues a trailing run instead. */
   async syncNow(): Promise<void> {
     if (this.disposed) return;
+    // Asking again while rate limited can get the token blocked; the timer set with the hold runs the sync.
+    if (this.clock().getTime() < this.holdUntil) return;
     if (this.running) {
       this.pending = true;
       return;
@@ -135,7 +142,14 @@ export class SyncEngine {
       this.lastSyncAt = Date.now();
       this.setStatus('idle');
     } catch (e) {
-      if (e instanceof AuthError) this.setStatus('error', e.message);
+      if (e instanceof RateLimitError) {
+        this.holdUntil = e.retryAt;
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => void this.syncNow(), Math.max(0, e.retryAt - this.clock().getTime()));
+        const at = new Date(e.retryAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        this.setStatus('error', `GitHub's rate limit; trying again at ${at}`);
+      }
+      else if (e instanceof AuthError) this.setStatus('error', e.message);
       else if (e instanceof ConflictError) this.setStatus('error', 'sync conflict would not settle');
       // Only a NETWORK TypeError means offline. fetch() rejects with a
       // browser-specific message ("Failed to fetch" / "Load failed" /

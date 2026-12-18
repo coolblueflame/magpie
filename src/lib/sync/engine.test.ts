@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { SyncEngine, type ClientLike, type FileCache } from './engine';
-import { AuthError, ConflictError, GithubClient, type RemoteFile, type RemoteFileEntry } from './githubClient';
+import { AuthError, ConflictError, GithubClient, RateLimitError, type RemoteFile, type RemoteFileEntry } from './githubClient';
 import { fromFiles, SCHEMA_VERSION } from './files';
 import { FakePhotoFiles, fullSnapshot } from './fixtures';
 import type { Snapshot } from '../storage/repo';
@@ -30,7 +30,7 @@ class FakeClient implements ClientLike {
   }
 }
 
-function harness(local: Snapshot, client = new FakeClient(), here = new Map<string, Uint8Array>()) {
+function harness(local: Snapshot, client = new FakeClient(), here = new Map<string, Uint8Array>(), clock = { t: new Date('2026-09-05T12:00:00Z').getTime() }) {
   const state = { local };
   let cache: FileCache | null = null;
   const saved: Snapshot[] = [];
@@ -41,7 +41,7 @@ function harness(local: Snapshot, client = new FakeClient(), here = new Map<stri
     saveLocal: async (s) => { saved.push(s); state.local = s; },
     loadCache: async () => cache,
     saveCache: async (c) => { cache = c; },
-    now: () => new Date('2026-09-05T12:00:00Z'),
+    now: () => new Date(clock.t),
     sleep: async (ms) => { slept.push(ms); },
     debounceMs: 1,
     photoData: { ids: async () => new Set(here.keys()), read: async (id) => here.get(id) },
@@ -109,6 +109,29 @@ describe('SyncEngine', () => {
     await offline.engine.syncNow();
     expect(offline.engine.status).toBe('offline');
   });
+  test('a rate limit says so and holds every request until GitHub says to try again', async () => {
+    const clock = { t: new Date('2026-09-05T12:00:00Z').getTime() };
+    const client = new FakeClient();
+    let calls = 0;
+    const list = client.listFiles.bind(client);
+    client.listFiles = async () => { calls++; if (calls === 1) throw new RateLimitError(clock.t + 90_000); return list(); };
+    const h = harness(fullSnapshot(), client, new Map(), clock);
+    await h.engine.syncNow();
+    expect(h.engine.status).toBe('error');
+    expect(h.engine.statusDetail).toMatch(/rate limit/);
+    expect(h.engine.statusDetail).not.toMatch(/auth/i);
+    // An edit before the time asks nothing of GitHub.
+    clock.t += 60_000;
+    await h.engine.syncNow();
+    expect(calls).toBe(1);
+    // After it, sync runs again.
+    clock.t += 31_000;
+    await h.engine.syncNow();
+    expect(calls).toBe(2);
+    expect(h.engine.status).toBe('idle');
+    h.engine.dispose();
+  });
+
   test('a cycle disposed mid-fetch touches neither storage nor the remote afterwards', async () => {
     const client = new FakeClient();
     let release!: () => void;
@@ -231,6 +254,31 @@ describe('GithubClient against a mocked fetch', () => {
     }));
     return calls;
   }
+
+  test('a rate limit is told apart from a refused token, with the time to wait', async () => {
+    const now = Date.now();
+    const client = () => new GithubClient(cfg);
+    // Secondary limit with Retry-After (403 or 429 per GitHub's docs).
+    record(new Response('{"message":"You have exceeded a secondary rate limit."}', { status: 403, headers: { 'retry-after': '120' } }));
+    let e = await client().listFiles().catch((x) => x);
+    expect(e).toBeInstanceOf(RateLimitError);
+    expect((e as RateLimitError).retryAt).toBeGreaterThanOrEqual(now + 120_000);
+    // Primary limit: remaining 0, wait until the reset time.
+    const reset = Math.floor(now / 1000) + 600;
+    record(new Response('{}', { status: 429, headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) } }));
+    e = await client().getFile('active.json').catch((x) => x);
+    expect(e).toBeInstanceOf(RateLimitError);
+    expect((e as RateLimitError).retryAt).toBe(reset * 1000);
+    // A secondary limit with no headers: at least a minute.
+    record(new Response('{"message":"You have exceeded a secondary rate limit"}', { status: 403 }));
+    e = await client().putBytes('receipts/x.jpg', new Uint8Array([1])).catch((x) => x);
+    expect(e).toBeInstanceOf(RateLimitError);
+    expect((e as RateLimitError).retryAt).toBeGreaterThanOrEqual(now + 60_000);
+    // A 403 that is not a limit is still a refused token.
+    record(new Response('{"message":"Resource not accessible by personal access token"}', { status: 403 }));
+    await expect(client().listFiles()).rejects.toBeInstanceOf(AuthError);
+    vi.unstubAllGlobals();
+  });
 
   test('the root listing includes directories, typed', async () => {
     record(new Response(JSON.stringify([{ path: 'active.json', sha: 'a', type: 'file' }, { path: 'receipts', sha: 't', type: 'dir' }]), { status: 200 }));
