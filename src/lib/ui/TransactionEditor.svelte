@@ -7,6 +7,7 @@
   import type { Transaction } from '../domain/types';
   import { alreadyEntered, cardAccount, editedReceipt, NEARBY_DAYS, receiptEditable, receiptLabel } from '../domain/receipts';
   import { shareSplit } from '../domain/shares';
+  import type { Tax } from '../domain/tax';
   import CategoryPicker from './CategoryPicker.svelte';
   import TransactionPhotos from './TransactionPhotos.svelte';
   import { focusOnMount } from './focusOnMount';
@@ -134,7 +135,7 @@
     busy = true;
     error = '';
     try {
-      await onMerge?.(tx, { ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }, payee.trim(), typedReceipt, sharedChoice);
+      await onMerge?.(tx, withTax({ ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0 }), payee.trim(), typedReceipt, sharedChoice);
     } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
 
@@ -145,6 +146,57 @@
     return ids.some((id) => id && app.state.categories.find((c) => c.id === id)?.keepPhotos);
   });
   $effect(() => { if (offerKeepPhoto && !keepDecided) keepPhoto = keepByCategory; });
+
+  // GST and PST as printed on the receipt, kept as typed text per line (or for the one-line row).
+  // A purchase a person paid stores your share of the receipt's tax, so its boxes show it worked back.
+  // svelte-ignore state_referenced_locally
+  const workBack = !!storedTx && receiptEditable(storedTx) && !!storedReceipt && storedTx.amount !== 0 && !initial.split;
+  const taxText = (c: number | undefined) => (c === undefined ? '' : formatCents(c));
+  function shownTax(t: Tax | undefined): Tax | undefined {
+    if (!t || !workBack) return t;
+    const k = storedReceipt!.total / Math.abs(storedTx!.amount);
+    return { gst: Math.round(t.gst * k), pst: Math.round(t.pst * k) };
+  }
+  // svelte-ignore state_referenced_locally
+  const initialTax = shownTax(initial.tax);
+  let gstText = $state(taxText(initialTax?.gst));
+  let pstText = $state(taxText(initialTax?.pst));
+  // svelte-ignore state_referenced_locally
+  let lineGst = $state<string[]>(initial.lines.map((l) => taxText(l.tax?.gst)));
+  // svelte-ignore state_referenced_locally
+  let linePst = $state<string[]>(initial.lines.map((l) => taxText(l.tax?.pst)));
+  let taxOpen = $state(false);
+  const taxTyped = $derived([gstText, pstText, ...lineGst, ...linePst].some((t) => t.trim() !== ''));
+  // Open while the row has tax or a chosen category keeps receipt photos; what is typed never hides.
+  const taxShown = $derived(taxOpen || taxTyped || keepByCategory);
+  /** The boxes hold the whole receipt's tax while a share is being chosen or a person paid. */
+  const taxIsReceipts = $derived(!d.split && (!!sharedChoice || paidByPerson));
+
+  function taxFrom(gst: string, pst: string): Tax | undefined {
+    if (!gst.trim() && !pst.trim()) return undefined;
+    const g = gst.trim() ? parseCents(gst) : 0;
+    const p = pst.trim() ? parseCents(pst) : 0;
+    if (g === null || p === null) throw new Error('GST and PST must be amounts.');
+    return { gst: g, pst: p };
+  }
+  /** The draft to hand on, its tax read from the boxes; an empty pair means no tax. */
+  function withTax(snap: TxDraft): TxDraft {
+    const { tax: _drop, ...rest } = snap;
+    if (snap.split) {
+      return { ...rest, lines: snap.lines.map((l, i) => {
+        const { tax: _old, ...line } = l;
+        const t = taxFrom(lineGst[i] ?? '', linePst[i] ?? '');
+        return t ? { ...line, tax: t } : line;
+      }) };
+    }
+    let t = taxFrom(gstText, pstText);
+    // A purchase a person paid keeps your share of the receipt's tax, as the outflow is your share of its total.
+    if (t && paidByPerson && typedReceipt && total !== 0) {
+      const k = Math.abs(total) / typedReceipt.total;
+      t = { gst: Math.round(t.gst * k), pst: Math.round(t.pst * k) };
+    }
+    return t ? { ...rest, tax: t } : rest;
+  }
 
   // The category last pre-filled from the payee, so a later payee may replace it but never one the person picked.
   let prefilled = $state<string | null>(null);
@@ -170,18 +222,28 @@
       d.split = true;
       d.lines = [{ target: d.target, amount: total, memo: '' }, { target: { type: 'none' }, amount: 0, memo: '' }];
       lineText = [formatCents(Math.abs(total)), ''];
+      // The first line starts as the whole row, so the row's tax goes with it.
+      lineGst = [gstText, ''];
+      linePst = [pstText, ''];
+      gstText = pstText = '';
     } else {
       d.split = false;
       d.target = d.lines[0]?.target ?? { type: 'none' };
       d.lines = [];
       lineText = [];
+      gstText = lineGst[0] ?? '';
+      pstText = linePst[0] ?? '';
+      lineGst = [];
+      linePst = [];
     }
   }
   function addLine() {
     d.lines.push({ target: { type: 'none' }, amount: remainder, memo: '' });
     lineText.push(remainder ? formatCents(Math.abs(remainder)) : '');
+    lineGst.push('');
+    linePst.push('');
   }
-  function removeLine(i: number) { d.lines.splice(i, 1); lineText.splice(i, 1); }
+  function removeLine(i: number) { d.lines.splice(i, 1); lineText.splice(i, 1); lineGst.splice(i, 1); linePst.splice(i, 1); }
   function withCategory(t: LineTarget, categoryId: string | undefined): LineTarget {
     return t.type === 'transfer' ? { ...t, ...(categoryId ? { categoryId } : { categoryId: undefined }) } : t;
   }
@@ -200,11 +262,11 @@
       const receipt = txId
         ? (edited !== undefined ? { receipt: edited } : {})
         : (typedReceipt && -shareSplit(typedReceipt.total, typedReceipt.percent).mine === total ? { receipt: typedReceipt } : {});
-      await onSave({ ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0, ...receipt }, payee.trim(), sharedArg);
+      await onSave(withTax({ ...$state.snapshot(d), outflow: total < 0 ? -total : 0, inflow: total > 0 ? total : 0, ...receipt }), payee.trim(), sharedArg);
     } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
   // Everything a person can change, so a press outside can tell an untouched editor from one with work in it.
-  const changeKey = () => JSON.stringify([$state.snapshot(d), payee, outflow, inflow, $state.snapshot(lineText), sharedPerson, sharedPercent, receiptTotal, receiptPercent, card]);
+  const changeKey = () => JSON.stringify([$state.snapshot(d), payee, outflow, inflow, $state.snapshot(lineText), gstText, pstText, $state.snapshot(lineGst), $state.snapshot(linePst), sharedPerson, sharedPercent, receiptTotal, receiptPercent, card]);
   // Taken after the payee pre-fill above, which is the editor's own doing, not the person's.
   const untouched = changeKey();
   let root: HTMLDivElement | undefined;
@@ -297,11 +359,15 @@
                 onChange={(t) => (line.target = withCategory(line.target, t.type === 'category' ? t.categoryId : undefined))} /></td>
             {/if}
             <td><input data-testid={`ed-line-${i}-amount`} use:sums class="money" value={lineText[i] ?? ''} oninput={(e) => setLineAmount(i, e.currentTarget.value)} /></td>
+            {#if taxShown}
+              <td><input data-testid={`ed-line-${i}-gst`} use:sums class="money tax" placeholder="GST" aria-label="GST" bind:value={lineGst[i]} onkeydown={onKey} /></td>
+              <td><input data-testid={`ed-line-${i}-pst`} use:sums class="money tax" placeholder="PST" aria-label="PST" bind:value={linePst[i]} onkeydown={onKey} /></td>
+            {/if}
             <td><input data-testid={`ed-line-${i}-memo`} placeholder="Memo" bind:value={line.memo} /></td>
             <td><button data-testid={`ed-line-remove-${i}`} title="Remove line" onclick={() => removeLine(i)}>×</button></td>
           </tr>
         {/each}
-        <tr><td colspan="5">
+        <tr><td colspan="7">
           <button data-testid="ed-line-add" onclick={addLine}>Add line</button>
           <span data-testid="ed-remainder" class="remainder" class:neg={remainder !== 0}>Remainder {formatMoney(remainder)}</span>
         </td></tr>
@@ -309,7 +375,15 @@
     </table>
   {/if}
   <!-- Split sits with the category it divides, and the share (which re-derives the lines) under it. -->
-  <div class="split-row"><button data-testid="ed-split" onclick={toggleSplit}>{d.split ? 'Unsplit' : 'Split'}</button></div>
+  <div class="split-row">
+    <button data-testid="ed-split" onclick={toggleSplit}>{d.split ? 'Unsplit' : 'Split'}</button>
+    {#if !taxShown}<button data-testid="ed-tax" onclick={() => (taxOpen = true)}>Tax</button>{/if}
+    {#if taxShown && !d.split}
+      <label>GST <input data-testid="ed-gst" use:sums class="money tax" bind:value={gstText} onkeydown={onKey} /></label>
+      <label>PST <input data-testid="ed-pst" use:sums class="money tax" bind:value={pstText} onkeydown={onKey} /></label>
+      {#if taxIsReceipts}<span class="hint" data-testid="ed-tax-share">On the receipt; your share is kept.</span>{/if}
+    {/if}
+  </div>
   {#if canShare()}
     <div class="shared">
       <label>Shared with
@@ -380,7 +454,9 @@
   .hint { color: var(--dim); font-size: 0.85rem; }
   .warn { color: var(--amber); margin-left: 4px; cursor: help; }
   .hint-btn { margin-top: 4px; font-size: 0.8rem; }
-  .split-row { display: flex; }
+  .split-row { display: flex; gap: 10px 14px; align-items: end; flex-wrap: wrap; }
+  .split-row label { flex: none; }
+  input.tax { width: 90px; }
   .nearby ul { list-style: none; margin: 4px 0 0; padding: 0; }
   .nearby li { display: grid; grid-template-columns: 100px 1fr 1fr 90px 170px 90px auto; gap: 10px; align-items: center; padding: 3px 0; border-bottom: 1px solid var(--line); }
   .nearby .date { color: var(--dim); font-family: var(--font-mono); }
