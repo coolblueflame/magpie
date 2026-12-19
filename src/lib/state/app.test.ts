@@ -1472,6 +1472,21 @@ describe('AppStore: tax survives every rebuild', () => {
   });
 });
 
+describe('AppStore: the expense report', () => {
+  test('markReported stamps each transaction once and undo clears it', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    undoStack.clear();
+    await s.markReported(['seed_t13', 'seed_t14', 'seed_t13'], '2026-11-26');
+    expect(s.state.transactions.find((t) => t.id === 'seed_t13')!.reportedOn).toBe('2026-11-26');
+    expect(s.state.transactions.find((t) => t.id === 'seed_t14')!.reportedOn).toBe('2026-11-26');
+    expect(s.state.transactions.find((t) => t.id === 'seed_t15')!.reportedOn).toBeUndefined();
+    expect(undoStack.entries.map((e) => e.label)).toEqual(['mark 2 rows reported']);
+    await undoStack.undo();
+    expect(s.state.transactions.find((t) => t.id === 'seed_t13')!.reportedOn).toBeUndefined();
+  });
+});
+
 describe('AppStore: photos', () => {
   /** The store's repo, private to it, read here to check what reached the disk. */
   const repoOf = (s: AppStore) => (s as unknown as { repo: import('../storage/repo').Repo }).repo;

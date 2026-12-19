@@ -45,6 +45,14 @@ describe('reportPdf', () => {
     expect(s).toContain('(-) Tj');
     expect(s).toContain('(-10.00) Tj');
   });
+  test('each page fills to 18 rows, the empty ones showing a dash for their total, and every amount has its dollar sign', () => {
+    const s = text(reportPdf(doc([row()], { totals: { subtotal: 5716, gst: 245, pst: 294, total: 6255 } }), measure));
+    expect(s.match(/\(-\) Tj/g)).toHaveLength(17);
+    // Four on the row, one on each of the 17 empty rows' totals, four on TOTALS.
+    expect(s.match(/\(\$\) Tj/g)).toHaveLength(25);
+    const dollar = /([\d.]+) [\d.]+ Td \(\$\) Tj/.exec(s)!;
+    expect(Number(dollar[1])).toBeCloseTo(50 + 660 * (0.111 + 0.221 + 0.241) + 3, 1);
+  });
   test('text longer than its cell is cut with an ellipsis, and brackets and backslashes are escaped', () => {
     const s = text(reportPdf(doc([row({ supplier: 'A (b) \\', description: 'x'.repeat(80) })]), measure));
     expect(s).toContain('(A \\(b\\) \\\\) Tj');

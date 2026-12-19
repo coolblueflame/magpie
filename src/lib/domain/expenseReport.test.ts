@@ -56,6 +56,7 @@ describe('file names', () => {
   test('a supplier with nothing usable is a Receipt; accents stay; 100 rows pad to three digits', () => {
     expect(photoFileNames([rl({ supplier: '☕' })])[0]!.name).toBe('01 - Receipt.jpg');
     expect(photoFileNames([rl({ supplier: 'Café Été' })])[0]!.name).toBe('01 - Café Été.jpg');
+    expect(photoFileNames([rl({ supplier: 'A&B Hardware (East), Inc.' })])[0]!.name).toBe('01 - AB Hardware East Inc.jpg');
     const many = Array.from({ length: 100 }, (_, i) => rl({ key: `t${i}:0`, photoIds: [`p${i}`] }));
     expect(photoFileNames(many)[0]!.name).toBe('001 - Corner Grocer.jpg');
   });

@@ -1068,6 +1068,13 @@ export class AppStore {
     await this.updateSettings({ report: id ? { ...rest, signaturePhotoId: id } : rest });
   }
 
+  /** Stamp the day an expense report took these transactions, as one undo entry. */
+  async markReported(txIds: string[], on: IsoDate): Promise<void> {
+    const ids = [...new Set(txIds)];
+    if (!ids.length) return;
+    await this.patchRows<Transaction>('transactions', ids.map((id) => ({ id, patch: { reportedOn: on } })), `mark ${ids.length} rows reported`);
+  }
+
   /** Remove one photo. Its data stays on this device, so undo can bring it back and sync it again. */
   removePhoto(id: string): Promise<void> {
     return this.patchRow<Photo>('photos', id, { deleted: true }, 'remove a photo');

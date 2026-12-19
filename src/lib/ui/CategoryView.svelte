@@ -3,9 +3,10 @@
   import { app } from '../state/app.svelte';
   import { budgetActivity, categoryLines, type CategoryLine } from '../domain/categoryView';
   import { formatMoney } from '../domain/money';
-  import { addMonths, monthLabel } from '../domain/month';
+  import { addMonths, dayLabel, monthLabel } from '../domain/month';
   import { draftFromTransaction, type TxDraft } from '../domain/transactions';
   import type { MonthKey, Transaction } from '../domain/types';
+  import ExportReport from './ExportReport.svelte';
   import TransactionEditor from './TransactionEditor.svelte';
   import { navigate } from './router.svelte';
   import { undoToast } from './toast.svelte';
@@ -75,6 +76,8 @@
       <button data-testid="cv-prev" title="The month before" onclick={() => step(-1)}>‹</button>
       <button data-testid="cv-next" title="The month after" onclick={() => step(1)}>›</button>
       <button data-testid="cv-all" class:on={!month} onclick={() => navigate({ name: 'category', id })}>All time</button>
+      <span class="spacer"></span>
+      <ExportReport rows={lines.rows} {picked} {month} supplierOf={counterpart} />
     </div>
     {#if !lines.rows.length}
       <p class="dim" data-testid="cv-empty">Nothing on this category in {month ? period : 'any month'}.</p>
@@ -89,7 +92,7 @@
               <td class="date">{r.date}</td>
               <td>{accountName(r.accountId)}</td>
               <td>{counterpart(r)}</td>
-              <td class="memo">{r.memo}{#if photoCount.get(r.txId)}{@const n = photoCount.get(r.txId)!}<span class="mark" data-testid={`cv-photos-${r.key}`} title={n === 1 ? '1 photo' : `${n} photos`}>📎{n > 1 ? n : ''}</span>{/if}</td>
+              <td class="memo">{r.memo}{#if photoCount.get(r.txId)}{@const n = photoCount.get(r.txId)!}<span class="mark" data-testid={`cv-photos-${r.key}`} title={n === 1 ? '1 photo' : `${n} photos`}>📎{n > 1 ? n : ''}</span>{/if}{#if t?.reportedOn}<span class="mark" data-testid={`cv-reported-${r.key}`} title={`In the expense report exported ${dayLabel(t.reportedOn)}`}>Reported {dayLabel(t.reportedOn).replace(/, \d{4}$/, '')}</span>{/if}</td>
               <td class={`money ${tone(r.amount)}`}>{formatMoney(r.amount)}</td>
             </tr>
             {#if editing === r.key && t}
@@ -116,7 +119,7 @@
   .spacer { flex: 1; }
   .stat { color: var(--dim); }
   .stat b { margin-left: 4px; }
-  .toolbar { display: flex; gap: 6px; margin-bottom: 12px; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
   .toolbar button.on { border-color: var(--blue); color: var(--blue); }
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; color: var(--dim); font-weight: 500; padding: 6px 8px; border-bottom: 1px solid var(--line); }

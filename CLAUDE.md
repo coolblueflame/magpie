@@ -91,6 +91,16 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   category has "Keep receipt photos"); Merge keeps it, Already entered never does. A deleted
   transaction takes its photos in the same undo entry; a join moves them to the row that stays.
   Photos never enter the public repo; tests use synthetic images.
+- Tax is GST and PST per line, typed as printed on the receipt
+  (`docs/superpowers/plans/2026-12-18-expense-report.md`, decisions 1 to 4). On a shared or
+  partner-paid row Magpie stores the user's share, scaled by the line over the receipt's total; a
+  cent off is accepted. Every path that rebuilds a row's lines carries the tax over, scaled
+  (`carryTax` in `tax.ts`); a new rebuild path must call it.
+- The expense report exports from the category view (spec Part C): the ticked rows, or the shown
+  month's outflows; problems are a warning, never a block. One zip: a folder named for the report
+  holding `NN - <Payee>.jpg` photos and the PDF. Exporting stamps `reportedOn` on each row, as one
+  undo step. The PDF and the zip are written by hand (`reportPdf.ts`, `zip.ts`), no libraries. The
+  heading, name and signature live in Settings; the signature is a `signature` photo.
 - Investment accounts track a CAD total only; the drift is a transaction with a designated
   payee and a reporting-only category. Loans carry terms; loans without statements get
   generated monthly interest (spec §4.8).

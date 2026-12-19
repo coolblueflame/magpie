@@ -116,8 +116,8 @@ export function photoFileNames(lines: ReportLine[]): { photoId: string; name: st
   const width = Math.max(2, String(lines.length).length);
   const out: { photoId: string; name: string }[] = [];
   lines.forEach((l, i) => {
-    // Letters (accents included), digits and plain punctuation; an apostrophe or emoji is dropped.
-    const cleaned = safeFileName(l.supplier.replace(/[^\p{L}\p{N} &.,()-]/gu, '').replace(/\s+/g, ' '));
+    // Letters (accents included), digits and the spaces between words; punctuation and emoji go.
+    const cleaned = safeFileName(l.supplier.replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' '));
     const base = `${String(i + 1).padStart(width, '0')} - ${cleaned || 'Receipt'}`;
     l.photoIds.forEach((photoId, n) => out.push({ photoId, name: `${base}${n === 0 ? '' : ` (${n + 1})`}.jpg` }));
   });

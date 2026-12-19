@@ -149,6 +149,11 @@ function pageContent(doc: ReportDoc, rows: ReportRow[], last: boolean, measure: 
   const [date, supplier, description, subtotal, gst, , total] = COLS as [typeof COLS[0], typeof COLS[0], typeof COLS[0], typeof COLS[0], typeof COLS[0], typeof COLS[0], typeof COLS[0]];
   const right = (s: string, col: { right: number }, baseline: number, bold: boolean, size: number) =>
     text(col.right - INSET - measure(s, bold, size), baseline, s, bold, size);
+  /** An amount as the owner's sheet prints it: "$" at the cell's left, the number at its right. */
+  const amount = (v: number, col: { left: number; right: number }, baseline: number, size: number) => {
+    text(col.left + INSET, baseline, '$', false, size);
+    right(money(v), col, baseline, false, size);
+  };
 
   ops.push('0.5 w 0 G 0 g');
   text(LEFT, 78, fit(doc.heading, true, 22, RIGHT - LEFT), true, 22);
@@ -170,7 +175,13 @@ function pageContent(doc: ReportDoc, rows: ReportRow[], last: boolean, measure: 
     text(date.left + INSET, base, fit(dayLabel(r.date), false, BODY_SIZE, date.right - date.left - 2 * INSET), false, BODY_SIZE);
     text(supplier.left + INSET, base, fit(r.supplier, false, BODY_SIZE, supplier.right - supplier.left - 2 * INSET), false, BODY_SIZE);
     text(description.left + INSET, base, fit(r.description, false, BODY_SIZE, description.right - description.left - 2 * INSET), false, BODY_SIZE);
-    [r.subtotal, r.gst, r.pst, r.total].forEach((v, i) => right(money(v), COLS[3 + i]!, base, false, BODY_SIZE));
+    [r.subtotal, r.gst, r.pst, r.total].forEach((v, i) => amount(v, COLS[3 + i]!, base, BODY_SIZE));
+    top += ROW_H;
+  }
+  // Every page shows the full 18 rows, the empty ones with a nil total.
+  for (let k = rows.length; k < ROWS_PER_PAGE; k++) {
+    COLS.forEach((c) => box(c.left, top, c.right, ROW_H));
+    amount(0, total, top + 10.5, BODY_SIZE);
     top += ROW_H;
   }
   if (!last) return ops.join('\n');
@@ -180,7 +191,7 @@ function pageContent(doc: ReportDoc, rows: ReportRow[], last: boolean, measure: 
   [doc.totals.subtotal, doc.totals.gst, doc.totals.pst, doc.totals.total].forEach((v, i) => {
     const c = COLS[3 + i]!;
     box(c.left, top, c.right, ROW_H);
-    right(money(v), c, totalsBase, false, 11);
+    amount(v, c, totalsBase, 11);
   });
   top += ROW_H;
 
