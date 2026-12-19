@@ -336,7 +336,7 @@
               {/if}
             </td>
           </tr>
-          {#if similarFor === t.id && t.payeeId}
+          {#if similarFor === t.id && t.payeeId && app.similarPayeesOf(t.payeeId).length}
             <tr class="similarrow" data-testid="rv-similar"><td colspan="8"><SimilarPayees payeeId={t.payeeId} onDismiss={() => (similarFor = null)} /></td></tr>
           {/if}
           {#if editing === t.id}

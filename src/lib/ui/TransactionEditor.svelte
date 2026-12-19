@@ -2,7 +2,6 @@
 <script lang="ts">
   import { sums } from './sums';
   import SimilarPayees from './SimilarPayees.svelte';
-  import { normalisePayeeKey } from '../domain/payees';
   import { app } from '../state/app.svelte';
   import { formatCents, formatMoney, parseCents } from '../domain/money';
   import type { LineTarget, TxDraft } from '../domain/transactions';
@@ -55,7 +54,11 @@
   // svelte-ignore state_referenced_locally
   let payee = $state(initialPayee);
   /** The existing payee just typed, when it differs from the one the row came with: payees like it are offered for merging. */
-  const similarId = $derived(normalisePayeeKey(payee) !== normalisePayeeKey(initialPayee) ? app.payeeNamed(payee)?.id : undefined);
+  // The row's own payee, by any of its names, is not a new choice; opening a row offers nothing.
+  const similarId = $derived.by(() => {
+    const id = app.payeeNamed(payee)?.id;
+    return id && id !== app.payeeNamed(initialPayee)?.id ? id : undefined;
+  });
   // svelte-ignore state_referenced_locally
   let outflow = $state(initial.outflow ? formatCents(initial.outflow) : '');
   // svelte-ignore state_referenced_locally
@@ -357,7 +360,6 @@
     <label class="check"><input type="checkbox" data-testid="ed-cleared" checked={d.cleared === 'cleared'}
       onchange={(e) => (d.cleared = e.currentTarget.checked ? 'cleared' : 'uncleared')} /> Cleared</label>
   </div>
-  {#if similarId}<div data-testid="ed-similar"><SimilarPayees payeeId={similarId} /></div>{/if}
   {#if !d.split}
     <div class="target">
       <label>Category <CategoryPicker testid="ed-target" value={d.target} accountId={d.accountId} onChange={(t) => (d.target = t)} /></label>
@@ -459,6 +461,8 @@
     <button data-testid="ed-cancel" onclick={onCancel}>Cancel</button>
     <button data-testid="ed-save" class="primary" disabled={!canSave || busy} onclick={() => void save()}>Save</button>
   </div>
+  <!-- After Save, so typing a payee never puts tick boxes between the fields the keyboard moves through. -->
+  {#if similarId}<div data-testid="ed-similar"><SimilarPayees payeeId={similarId} /></div>{/if}
   {#if unsaved}<p class="error" data-testid="ed-unsaved">Save or cancel your changes first.</p>{/if}
   {#if error}<p class="error" data-testid="ed-error">{error}</p>{/if}
 </div>

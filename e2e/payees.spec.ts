@@ -78,6 +78,11 @@ test('after a payee is set in Review, similar payees are offered; the ticked one
   await expect(page.getByTestId('rv-similar')).toBeVisible();
   await page.getByTestId('rv-similar').getByTestId('similar-dismiss').click();
   await expect(page.getByTestId('rv-similar')).toHaveCount(0);
+  // A payee with no look-alikes leaves no empty strip behind.
+  await page.getByTestId('rv-payee-seed_t15').fill('Landlord');
+  await page.getByTestId('rv-payee-seed_t15').press('Enter');
+  await expect(page.getByTestId('undo-toast')).toContainText('into Landlord');
+  await expect(page.getByTestId('rv-similar')).toHaveCount(0);
 });
 
 test('typing an existing payee in the editor offers its similar payees; opening a row with it does not', async ({ page }) => {
@@ -86,6 +91,10 @@ test('typing an existing payee in the editor offers its similar payees; opening 
   await page.getByTestId('nav-add').click();
   await page.getByTestId('ed-payee').fill('grocer');
   await expect(page.getByTestId('ed-similar').getByTestId('similar-pick-pay_power')).toBeVisible();
+  // The strip sits after the editor's buttons: Tab from Cleared still goes to the category.
+  await page.getByTestId('ed-cleared').focus();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="ed-target"]'))).toBe(true);
   await page.getByTestId('ed-similar').getByTestId('similar-pick-pay_power').check();
   await page.getByTestId('ed-similar').getByTestId('similar-merge').click();
   await expect(page.getByTestId('ed-similar').getByTestId('similar-pick-pay_power')).toHaveCount(0);
@@ -95,6 +104,11 @@ test('typing an existing payee in the editor offers its similar payees; opening 
   await page.getByTestId('row-seed_t15').click();
   await expect(page.getByTestId('ed-payee')).toHaveValue('Grocer');
   await expect(page.getByTestId('ed-similar')).toHaveCount(0);
+  // An alias of the row's own payee (merged in above) is the same payee, not a new one.
+  await page.getByTestId('ed-payee').fill('GROCER 0407');
+  await expect(page.getByTestId('ed-similar')).toHaveCount(0);
+  await page.getByTestId('ed-payee').fill('Grocer #12');
+  await expect(page.getByTestId('ed-similar')).toBeVisible();
 });
 
 test('Find duplicates groups look-alikes, all ticked; Merge folds the ticked into the chosen one, Hide sets a group aside', async ({ page }) => {
@@ -119,4 +133,22 @@ test('Find duplicates groups look-alikes, all ticked; Merge folds the ticked int
   await again.locator('[data-testid^="dupe-hide-"]').click();
   await expect(page.getByTestId('dupe-pick-pay_grocer')).toHaveCount(0);
   await expect(page.getByTestId('dupes-none')).toBeVisible();
+});
+
+test('a Keep choice that leaves its group falls back to the group\'s lead, and the merge still runs', async ({ page }) => {
+  await resetWithSeed(page);
+  await lookAlikes(page);
+  await page.getByTestId('pay-dupes').click();
+  const group = page.locator('[data-testid^="dupe-group-"]').filter({ has: page.getByTestId('dupe-pick-pay_grocer') });
+  await group.locator('select').selectOption('pay_power');
+  await expect(group.locator('[data-testid^="dupe-merge-"]')).toHaveText('Merge 2 into GROCER 0407');
+  // Renamed to something unlike, the chosen payee leaves the group.
+  await page.getByTestId('pay-name-pay_power').click();
+  await page.getByTestId('pay-rename-pay_power').fill('Zeta Utility');
+  await page.getByTestId('pay-rename-pay_power').press('Enter');
+  await expect(page.getByTestId('dupe-pick-pay_power')).toHaveCount(0);
+  await expect(group.locator('[data-testid^="dupe-merge-"]')).toHaveText(/^Merge 1 into (Grocer|Grocer #12)$/);
+  await group.locator('[data-testid^="dupe-merge-"]').click();
+  await expect(page.getByTestId('dupes-none')).toBeVisible();
+  await expect(page.getByTestId('pay-pay_power')).toHaveCount(1);
 });

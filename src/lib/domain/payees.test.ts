@@ -69,6 +69,15 @@ describe('similar payees', () => {
     expect(likePayees('INTERAC E-TRF Alex Example', 'INTERAC E-TRF Jordan Sample')).toBe(false);
     expect(likePayees('Corner Grocer', 'Corner Pizza')).toBe(false);
     expect(likePayees('Corner Grocer', 'Corner Grocer')).toBe(true);
+    // Different people with a first name in common, and accounts of one bank, share most words but not all.
+    expect(likePayees('INTERAC E-TRF Alex Smith', 'INTERAC E-TRF Alex Jones')).toBe(false);
+    expect(likePayees('Royal Bank Visa Payment', 'Royal Bank Mortgage Payment')).toBe(false);
+    // A bank's generic e-transfer descriptor is not every person sent money that way.
+    expect(likePayees('Interac e-Transfer Sent', 'Interac e-Transfer Sent Alex Smith')).toBe(false);
+    // Names with no long word are alike only when they are the same name.
+    expect(likePayees('BP', 'bp')).toBe(true);
+    expect(likePayees('A&W', 'A&W')).toBe(true);
+    expect(likePayees('BP', 'A&W')).toBe(false);
   });
 
   test('a payee\'s similar ones: alike, live, never itself, most used first, at most the limit', () => {

@@ -94,24 +94,38 @@ export function payeeFold(transactions: Transaction[], txIds: string[], intoId: 
   return { oldIds, alsoMoves };
 }
 
-/** A name as `likePayees` compares it: its meaningful words, and its letters alone (digits and punctuation dropped). */
-type Likeness = { words: Set<string>; letters: string };
-const likeness = (name: string): Likeness => ({ words: nameTokens(name), letters: name.toLowerCase().replace(/[^a-z]/g, '') });
+/** A name as `likePayees` compares it: its key, its meaningful words, and its letters alone (digits and punctuation dropped). */
+type Likeness = { key: string; words: Set<string>; letters: string };
+/**
+ * Words that say how money moved, not to whom: a bank's "e-transfer sent" descriptor would otherwise
+ * hold every "e-transfer sent to <person>" as one of its words' supersets.
+ */
+const MOVEMENT_WORDS = new Set(['interac', 'etransfer', 'transfer', 'trf', 'sent', 'received', 'payment', 'deposit', 'withdrawal', 'debit', 'credit', 'preauthorized', 'autopay']);
+const likeness = (name: string): Likeness => ({
+  key: normalisePayeeKey(name),
+  words: new Set([...nameTokens(name)].filter((w) => !MOVEMENT_WORDS.has(w))),
+  letters: name.toLowerCase().replace(/[^a-z]/g, ''),
+});
 
 function alike(a: Likeness, b: Likeness): boolean {
+  // The same name (two devices that each typed it before syncing): short names have no words to compare.
+  if (a.key && a.key === b.key) return true;
   if (a.words.size && b.words.size) {
     let shared = 0;
     for (const w of a.words) if (b.words.has(w)) shared++;
-    if (shared / (a.words.size + b.words.size - shared) >= 0.6) return true;
+    // Every word of the shorter name is in the longer, which has at most twice as many: "Alex Smith"
+    // and "Alex Jones" share most words but are different people.
+    if (shared === Math.min(a.words.size, b.words.size) && shared / (a.words.size + b.words.size - shared) >= 0.5) return true;
   }
   // The four-letter gate is cheap and keeps the ratio, which is slow on long names, to likely pairs.
   return a.letters.length >= 4 && a.letters.slice(0, 4) === b.letters.slice(0, 4) && letterRatio(a.letters, b.letters) >= 0.9;
 }
 
 /**
- * Whether two payee names are likely one place: their meaningful words mostly agree (Jaccard 0.6
- * or more), or they start alike and their letters, digits dropped, nearly match (store and order
- * numbers). Whole names, not the matcher's 14-letter prefix, which joins e-transfers to different people.
+ * Whether two payee names are likely one place: the same name; or every meaningful word of one is
+ * in the other, which has at most twice as many; or they start alike and their letters, digits
+ * dropped, nearly match (store and order numbers). Whole names, not the matcher's 14-letter
+ * prefix, which joins e-transfers to different people.
  */
 export function likePayees(a: string, b: string): boolean {
   return alike(likeness(a), likeness(b));

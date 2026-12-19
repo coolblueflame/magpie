@@ -9,7 +9,7 @@ import { fillPatches, type AssignmentPatch } from '../domain/goals';
 import { movePatches, type MoveEnd } from '../domain/moves';
 import { formatMoney } from '../domain/money';
 import { shareSplit } from '../domain/shares';
-import { autoPayeeId, normalisePayeeKey, payeeFold, payeeLastCategory } from '../domain/payees';
+import { autoPayeeId, normalisePayeeKey, payeeFold, payeeLastCategory, payeeUsage, similarPayees } from '../domain/payees';
 import { rememberKeys } from '../domain/receiptPayee';
 import { needsCategory } from '../domain/ledger';
 import { draftFromTransaction, emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
@@ -94,6 +94,8 @@ export class AppStore {
   payeesSnap = $derived($state.snapshot(this.state.payees));
   claimsSnap = $derived($state.snapshot(this.state.claims));
   historySnap = $derived($state.snapshot(this.state.history));
+  /** Rows and last date per payee, for ordering payees by use. */
+  payeeUse = $derived(payeeUsage(this.transactionsSnap));
   /** navigator.storage.persist() outcome, surfaced in Settings. */
   persistentStorage = $state<'granted' | 'denied' | 'unsupported' | 'unknown'>('unknown');
   /** A newer build is installed and waits for a reload (set by the service worker registration). */
@@ -660,6 +662,12 @@ export class AppStore {
     const changed = this.state.transactions.filter((t) => !t.deleted && ids.includes(t.id) && t.payeeId !== intoId).length;
     const fold = payeeFold(this.state.transactions, ids, intoId);
     return { changed, oldPayees: fold.oldIds.length, alsoMoves: fold.alsoMoves };
+  }
+
+  /** Living payees likely the same place as `payeeId`'s (see likePayees), most used first; none for a missing payee. */
+  similarPayeesOf(payeeId: string): Payee[] {
+    const payee = this.state.payees.find((p) => p.id === payeeId);
+    return payee ? similarPayees(payee, this.state.payees, this.payeeUse) : [];
   }
 
   /** The living payee a typed name or alias stands for; case and spacing do not matter. */

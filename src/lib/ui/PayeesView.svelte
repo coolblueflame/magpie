@@ -42,17 +42,29 @@
   // Worked out only while the section is open: it compares every pair of payees.
   const groups = $derived(findingDupes ? duplicateGroups(app.state.payees, usage).filter((g) => !hidden.includes(g[0]!.id)) : []);
   const nameOf = (id: string) => app.state.payees.find((p) => p.id === id)?.name ?? '';
+  /**
+   * The payee a group merges into: the one chosen, while it is still in the group (a rename, a sync or
+   * another merge can take it out), else the group's lead.
+   */
+  function targetOf(g: typeof groups[number]): string {
+    const chosen = into[g[0]!.id];
+    return chosen && g.some((p) => p.id === chosen) ? chosen : g[0]!.id;
+  }
   /** The group's ticked members, the one it merges into always among them. */
   function tickedOf(g: typeof groups[number]): string[] {
-    const target = into[g[0]!.id] ?? g[0]!.id;
+    const target = targetOf(g);
     return g.filter((p) => p.id === target || !unticked.includes(p.id)).map((p) => p.id);
   }
+  let dupeError = $state('');
   async function mergeGroup(g: typeof groups[number]) {
-    const target = into[g[0]!.id] ?? g[0]!.id;
+    const target = targetOf(g);
     const ids = tickedOf(g);
     if (ids.length < 2) return;
-    await app.mergePayees(ids, target);
-    undoToast(`Merged ${ids.length - 1} ${ids.length === 2 ? 'payee' : 'payees'} into ${nameOf(target)}`);
+    dupeError = '';
+    try {
+      await app.mergePayees(ids, target);
+      undoToast(`Merged ${ids.length - 1} ${ids.length === 2 ? 'payee' : 'payees'} into ${nameOf(target)}`);
+    } catch (e) { dupeError = (e as Error).message; }
   }
 
   async function merge() {
@@ -82,10 +94,11 @@
   </header>
   {#if findingDupes}
     <section class="dupes" data-testid="dupes">
+      {#if dupeError}<p class="error" data-testid="dupes-error">{dupeError}</p>{/if}
       <p class="dim">Payees whose names look like one place: store numbers, order codes, the same words. Every one starts ticked; untick any that are not the same, pick the name to keep, and merge. Rows move to it and the other names become its aliases, in one undo step.</p>
       {#each groups.slice(0, showGroups) as g (g[0]!.id)}
         {@const lead = g[0]!.id}
-        {@const target = into[lead] ?? lead}
+        {@const target = targetOf(g)}
         {@const ticked = tickedOf(g)}
         <div class="group" data-testid={`dupe-group-${lead}`}>
           {#each g as p (p.id)}
@@ -151,6 +164,7 @@
   .name { border: none; padding: 0; text-align: left; }
   .name:hover { color: var(--blue); }
   .dupes { margin-bottom: 20px; }
+  .error { color: var(--red); }
   .group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .group label { display: inline-flex; align-items: center; gap: 4px; }
   .actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
