@@ -39,6 +39,14 @@
   let armTimer: ReturnType<typeof setTimeout> | undefined;
   let error = $state('');
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  // A second click confirms the rows it was armed for: any change of ticks asks again. Blur alone
+  // misses this where a click does not move focus (Safari).
+  const tickKey = $derived(`${txIds.join(',')}|${retargetIds.join(',')}`);
+  $effect(() => {
+    void tickKey;
+    applyArmed = false;
+    deleteArmed = false;
+  });
 
   const accountsById = $derived(new Map(app.state.accounts.map((a) => [a.id, a])));
   // A transfer cannot point at its own account; retargetAll skips those rows too.
@@ -125,7 +133,7 @@
 
 <style>
   .bulk { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; margin-bottom: 8px;
-    background: var(--bg1); border: 1px solid var(--line); border-radius: 6px; }
+    background: var(--bg1); border: 1px solid var(--blue-deep); border-radius: 8px; }
   .dim { color: var(--dim); }
   .error { color: var(--red); }
   .primary { border-color: var(--blue); color: var(--blue); }

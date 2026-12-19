@@ -100,4 +100,18 @@ test('change all shown also sets a payee, marks cleared and deletes the ticked r
   await expect(page.getByTestId('search-empty')).toBeVisible();
   await page.keyboard.press('ControlOrMeta+z');
   await expect(hits).toHaveCount(n);
+  // A new search starts unticked, with nothing typed carried over.
+  await page.getByTestId('bulk-open').click();
+  await page.getByTestId('bulk-payee').fill('Arcade');
+  await page.getByTestId('nav-search').fill('grocer');
+  await page.getByTestId('nav-search').press('Enter');
+  await expect(page.getByTestId('search-count')).toContainText('grocer');
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+  await expect(page.getByTestId('bulk-open')).toBeVisible();
+  // Unticking every row still leaves a way out.
+  await page.getByTestId('bulk-open').click();
+  for (const box of await page.locator('[data-testid^="pick-"]').all()) await box.uncheck();
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+  await page.getByTestId('bulk-cancel').click();
+  await expect(page.locator('[data-testid^="pick-"]')).toHaveCount(0);
 });

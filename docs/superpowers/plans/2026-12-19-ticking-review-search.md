@@ -17,3 +17,12 @@
 1. `setClearedAll(txIds, accountId | undefined, cleared)`; test in `app.test.ts`.
 2. `BulkBar.svelte`; the ledger uses it (its e2e unchanged but for the note's wording).
 3. Review: `rv-pick-all`, `rv-pick-<id>`, the bar in confirm mode. Search: the bar in place of its own. e2e in `review.spec.ts` and `search.spec.ts`.
+
+## Final review (fixed)
+
+- A new search closed tick mode only on Cancel: the typed payee carried to the new results, one click from merging them. A new query now starts over, and Cancel shows whenever tick mode is on.
+- An armed Delete (or Search's second click) stayed armed when the ticks changed where a click does not move focus (Safari). Any change of ticks disarms.
+- A row that left Review kept its tick, so undo brought it back ticked. Ticks follow the rows.
+- Review's tick cell opened the row; the bar's border is the ledger's again.
+
+Deferred: in Review a ticked split is told it keeps its category, not that it also stays unconfirmed; `payeeAllPreview` runs per keystroke over the ticked rows (as in the ledger), not measured on a long queue.

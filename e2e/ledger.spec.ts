@@ -314,6 +314,12 @@ test('ledger rows can be selected to change category, mark cleared or delete tog
   await page.getByTestId('sel-seed_t15').check();
   await page.getByTestId('bulk-delete').click();
   await expect(page.getByTestId('bulk-delete')).toHaveText('Delete 2 rows? Click again');
+  // A change of ticks asks again, even where a click does not move focus off the button (Safari).
+  await page.getByTestId('sel-seed_t13').dispatchEvent('click');
+  await expect(page.getByTestId('bulk-delete')).toHaveText('Delete');
+  await page.getByTestId('sel-seed_t13').dispatchEvent('click');
+  await page.getByTestId('bulk-delete').click();
+  await expect(page.getByTestId('bulk-delete')).toHaveText('Delete 2 rows? Click again');
   await expect(page.getByTestId('row-seed_t14')).toHaveCount(1);
   await page.getByTestId('bulk-delete').click();
   await expect(page.getByTestId('row-seed_t14')).toHaveCount(0);

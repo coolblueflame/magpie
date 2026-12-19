@@ -268,4 +268,16 @@ test('ticked review rows confirm with one category in one undo step; the bar als
   await page.getByTestId('bulk-payee-apply').click();
   await expect(page.getByTestId('rv-payee-seed_t14')).toHaveValue('Arcade');
   await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+  // A row that leaves Review takes its tick: undo brings it back unticked.
+  await page.getByTestId('rv-pick-seed_t15').check();
+  await pick(page.getByTestId('rv-target-seed_t15'), 'cat:cat_fun');
+  await page.getByTestId('rv-confirm-seed_t15').click();
+  await expect(page.getByTestId('rv-seed_t15')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId('rv-seed_t15')).toBeVisible();
+  await expect(page.getByTestId('rv-pick-seed_t15')).not.toBeChecked();
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+  // The tick's cell ticks; it does not open the row.
+  await page.getByTestId('rv-pick-seed_t15').locator('xpath=..').click({ position: { x: 2, y: 2 } });
+  await expect(page.getByTestId('editor')).toHaveCount(0);
 });

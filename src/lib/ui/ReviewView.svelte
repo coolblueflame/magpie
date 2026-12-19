@@ -155,8 +155,14 @@
       undoToast('Confirmed');
     } catch (e) { error = (e as Error).message; }
   }
-  // Ticked rows for the bulk bar, by transaction id; a row that leaves Review leaves the ticks too.
+  // Ticked rows for the bulk bar, by transaction id.
   let ticks = $state<Record<string, boolean>>({});
+  // A row that leaves Review (confirmed, deleted, synced away) drops its tick, so an undo brings it back unticked.
+  $effect(() => {
+    const here = new Set(items.map((t) => t.id));
+    const gone = Object.keys(ticks).filter((id) => !here.has(id));
+    if (gone.length) ticks = Object.fromEntries(Object.entries(ticks).filter(([id]) => here.has(id)));
+  });
   const tickedRows = $derived(items.filter((t) => ticks[t.id]));
   const allTicked = $derived(items.length > 0 && items.every((t) => ticks[t.id]));
   /** The row whose payee was just set, offering payees like it to merge in. */
@@ -302,7 +308,7 @@
           {@const two = target.type === 'transfer' && xferNeedsCategory(t.accountId, target)}
           {@const twin = twinOf(t)}
           <tr data-testid={`rv-${t.id}`} class="item" class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'} onclick={(e) => rowClick(e, t.id)}>
-            <td class="pick"><input type="checkbox" data-testid={`rv-pick-${t.id}`} aria-label="Tick this row" checked={!!ticks[t.id]}
+            <td class="pick" onclick={(e) => { e.stopPropagation(); if (e.target === e.currentTarget) ticks[t.id] = !ticks[t.id]; }}><input type="checkbox" data-testid={`rv-pick-${t.id}`} aria-label="Tick this row" checked={!!ticks[t.id]}
               onchange={(e) => (ticks[t.id] = e.currentTarget.checked)} /></td>
             <td>{accountName(t.accountId)}</td>
             <td class="date">{t.date}</td>

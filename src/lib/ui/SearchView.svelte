@@ -1,5 +1,6 @@
 <!-- Search results across every account; the query lives in the URL so results survive reload and back. -->
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { app } from '../state/app.svelte';
   import { kindLabel, kindOf } from '../domain/ledger';
   import { searchTransactions } from '../domain/search';
@@ -23,6 +24,11 @@
   // Splits keep their own lines; retargetAll skips them.
   const retargetable = $derived(ticked.filter((t) => t.lines.length === 1).map((t) => t.id));
   function closeBulk() { bulk = false; unpicked = {}; }
+  // A new search is a new set of rows: tick mode, and anything typed in the bar, start over.
+  $effect(() => {
+    void q;
+    untrack(closeBulk);
+  });
 </script>
 
 <section class="search">
@@ -31,6 +37,7 @@
     {#if q}<span class="dim" data-testid="search-count">{result.hits.length < result.total ? `${result.hits.length} of ${result.total}` : result.total} matching “{q}”</span>{/if}
     <span class="spacer"></span>
     {#if result.total && !bulk}<button data-testid="bulk-open" onclick={() => (bulk = true)}>Change all shown…</button>{/if}
+    {#if bulk}<button data-testid="bulk-cancel" onclick={closeBulk}>Cancel</button>{/if}
   </header>
   {#if bulk && result.total && ticked.length}
     <BulkBar txIds={ticked.map((t) => t.id)} retargetIds={retargetable} transfers twice onDone={closeBulk}>
