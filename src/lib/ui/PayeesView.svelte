@@ -3,7 +3,7 @@
   import { app } from '../state/app.svelte';
   import { undoStack } from '../state/undo.svelte';
   import { toast, undoToast } from './toast.svelte';
-  import { payeeUsage } from '../domain/payees';
+  import { duplicateGroups, payeeUsage } from '../domain/payees';
   import { focusOnMount } from './focusOnMount';
 
   let search = $state('');
@@ -29,6 +29,32 @@
     picked = on ? [...picked, id] : picked.filter((x) => x !== id);
     if (!picked.includes(mergeInto)) mergeInto = picked[0] ?? '';
   }
+  // ── Find duplicates: likely duplicates in groups, for a cleanup sitting ──
+  let findingDupes = $state(false);
+  /** Groups set aside this visit, by their leading payee; not remembered. */
+  let hidden = $state<string[]>([]);
+  /** Members a person unticked, by payee id; every member starts ticked. */
+  let unticked = $state<string[]>([]);
+  /** The payee each group merges into, by its leading payee; the most used unless chosen. */
+  let into = $state<Record<string, string>>({});
+  const SHOW_STEP = 30;
+  let showGroups = $state(SHOW_STEP);
+  // Worked out only while the section is open: it compares every pair of payees.
+  const groups = $derived(findingDupes ? duplicateGroups(app.state.payees, usage).filter((g) => !hidden.includes(g[0]!.id)) : []);
+  const nameOf = (id: string) => app.state.payees.find((p) => p.id === id)?.name ?? '';
+  /** The group's ticked members, the one it merges into always among them. */
+  function tickedOf(g: typeof groups[number]): string[] {
+    const target = into[g[0]!.id] ?? g[0]!.id;
+    return g.filter((p) => p.id === target || !unticked.includes(p.id)).map((p) => p.id);
+  }
+  async function mergeGroup(g: typeof groups[number]) {
+    const target = into[g[0]!.id] ?? g[0]!.id;
+    const ids = tickedOf(g);
+    if (ids.length < 2) return;
+    await app.mergePayees(ids, target);
+    undoToast(`Merged ${ids.length - 1} ${ids.length === 2 ? 'payee' : 'payees'} into ${nameOf(target)}`);
+  }
+
   async function merge() {
     const n = picked.length;
     await app.mergePayees(picked, mergeInto);
@@ -52,7 +78,37 @@
       </label>
       <button data-testid="merge" class="primary" onclick={() => void merge()}>Merge {picked.length}</button>
     {/if}
+    <button data-testid="pay-dupes" onclick={() => (findingDupes = !findingDupes)}>{findingDupes ? 'Close duplicates' : 'Find duplicates'}</button>
   </header>
+  {#if findingDupes}
+    <section class="dupes" data-testid="dupes">
+      <p class="dim">Payees whose names look like one place: store numbers, order codes, the same words. Every one starts ticked; untick any that are not the same, pick the name to keep, and merge. Rows move to it and the other names become its aliases, in one undo step.</p>
+      {#each groups.slice(0, showGroups) as g (g[0]!.id)}
+        {@const lead = g[0]!.id}
+        {@const target = into[lead] ?? lead}
+        {@const ticked = tickedOf(g)}
+        <div class="group" data-testid={`dupe-group-${lead}`}>
+          {#each g as p (p.id)}
+            <label><input type="checkbox" data-testid={`dupe-pick-${p.id}`} checked={ticked.includes(p.id)} disabled={p.id === target}
+              onchange={(e) => (unticked = e.currentTarget.checked ? unticked.filter((x) => x !== p.id) : [...unticked, p.id])} />
+              {p.name} <span class="dim">({usage.get(p.id)?.count ?? 0})</span></label>
+          {/each}
+          <span class="actions">
+            <label class="dim">Keep
+              <select data-testid={`dupe-into-${lead}`} value={target} onchange={(e) => (into = { ...into, [lead]: e.currentTarget.value })}>
+                {#each g as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+              </select>
+            </label>
+            <button class="primary" data-testid={`dupe-merge-${lead}`} disabled={ticked.length < 2} onclick={() => void mergeGroup(g)}>Merge {ticked.length - 1} into {nameOf(target)}</button>
+            <button data-testid={`dupe-hide-${lead}`} title="Not the same; leave them be for this visit" onclick={() => (hidden = [...hidden, lead])}>Hide</button>
+          </span>
+        </div>
+      {:else}
+        <p class="dim" data-testid="dupes-none">No likely duplicates left.</p>
+      {/each}
+      {#if groups.length > showGroups}<button data-testid="dupes-more" onclick={() => (showGroups += SHOW_STEP)}>Show more ({groups.length - showGroups} left)</button>{/if}
+    </section>
+  {/if}
   <table>
     <thead><tr><th></th><th>Payee</th><th class="money">Transactions</th><th>Last used</th><th>Also known as</th></tr></thead>
     <tbody>
@@ -94,4 +150,8 @@
   td.date { font-family: var(--font-mono); font-size: 0.9rem; }
   .name { border: none; padding: 0; text-align: left; }
   .name:hover { color: var(--blue); }
+  .dupes { margin-bottom: 20px; }
+  .group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .group label { display: inline-flex; align-items: center; gap: 4px; }
+  .actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 </style>

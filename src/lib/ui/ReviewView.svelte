@@ -9,6 +9,7 @@
   import type { SheetFlag } from '../domain/sheetLink';
   import CategoryPicker from './CategoryPicker.svelte';
   import TransactionEditor from './TransactionEditor.svelte';
+  import SimilarPayees from './SimilarPayees.svelte';
   import { draftFromTransaction, type TxDraft } from '../domain/transactions';
   import type { Transaction } from '../domain/types';
   import { needsCategory } from '../domain/ledger';
@@ -153,15 +154,19 @@
       undoToast('Confirmed');
     } catch (e) { error = (e as Error).message; }
   }
+  /** The row whose payee was just set, offering payees like it to merge in. */
+  let similarFor = $state<string | null>(null);
   /** Saved on Enter or when the field loses focus; a new payee also changes the category pre-filled from its history. */
   async function edit(id: string, change: { payeeName?: string; memo?: string }) {
     error = '';
+    if (change.payeeName !== undefined) similarFor = null;
     try {
       const before = payeeName(app.state.transactions.find((t) => t.id === id)?.payeeId);
       const { moved } = await app.editPayeeAndMemo(id, change);
       const after = payeeName(app.state.transactions.find((t) => t.id === id)?.payeeId);
       undoToast(moved ? `Merged ${before} into ${after} (${moved} ${moved === 1 ? 'row' : 'rows'})`
         : change.memo === undefined ? 'Changed payee' : 'Changed memo');
+      if (change.payeeName !== undefined) similarFor = id;
     } catch (e) { error = (e as Error).message; }
   }
   /** Escape puts the stored value back and leaves the field, so nothing is saved. */
@@ -320,6 +325,9 @@
               {/if}
             </td>
           </tr>
+          {#if similarFor === t.id && t.payeeId}
+            <tr class="similarrow" data-testid="rv-similar"><td colspan="7"><SimilarPayees payeeId={t.payeeId} onDismiss={() => (similarFor = null)} /></td></tr>
+          {/if}
           {#if editing === t.id}
             <tr class="editrow"><td colspan="7">
               <TransactionEditor draft={editorDraft(t)} txId={t.id} payeeName={payeeName(t.payeeId)}

@@ -1,6 +1,8 @@
 <!-- Inline editor for one transaction: date, payee, amounts, a target or split lines, cleared (spec §6 Ledger). -->
 <script lang="ts">
   import { sums } from './sums';
+  import SimilarPayees from './SimilarPayees.svelte';
+  import { normalisePayeeKey } from '../domain/payees';
   import { app } from '../state/app.svelte';
   import { formatCents, formatMoney, parseCents } from '../domain/money';
   import type { LineTarget, TxDraft } from '../domain/transactions';
@@ -52,6 +54,8 @@
   let d = $state<TxDraft>({ ...$state.snapshot(initial), lines: $state.snapshot(initial).lines.map((l) => ({ ...l })) });
   // svelte-ignore state_referenced_locally
   let payee = $state(initialPayee);
+  /** The existing payee just typed, when it differs from the one the row came with: payees like it are offered for merging. */
+  const similarId = $derived(normalisePayeeKey(payee) !== normalisePayeeKey(initialPayee) ? app.payeeNamed(payee)?.id : undefined);
   // svelte-ignore state_referenced_locally
   let outflow = $state(initial.outflow ? formatCents(initial.outflow) : '');
   // svelte-ignore state_referenced_locally
@@ -353,6 +357,7 @@
     <label class="check"><input type="checkbox" data-testid="ed-cleared" checked={d.cleared === 'cleared'}
       onchange={(e) => (d.cleared = e.currentTarget.checked ? 'cleared' : 'uncleared')} /> Cleared</label>
   </div>
+  {#if similarId}<div data-testid="ed-similar"><SimilarPayees payeeId={similarId} /></div>{/if}
   {#if !d.split}
     <div class="target">
       <label>Category <CategoryPicker testid="ed-target" value={d.target} accountId={d.accountId} onChange={(t) => (d.target = t)} /></label>

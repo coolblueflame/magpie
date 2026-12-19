@@ -662,6 +662,12 @@ export class AppStore {
     return { changed, oldPayees: fold.oldIds.length, alsoMoves: fold.alsoMoves };
   }
 
+  /** The living payee a typed name or alias stands for; case and spacing do not matter. */
+  payeeNamed(name: string): Payee | undefined {
+    const key = normalisePayeeKey(name);
+    return key ? this.payeeByKey(key) : undefined;
+  }
+
   /** The living payee whose name or alias has this key. */
   private payeeByKey(key: string): Payee | undefined {
     return this.state.payees.find((p) => normalisePayeeKey(p.name) === key || p.aliases.includes(key));

@@ -32,6 +32,8 @@ private GitHub repository you own.
   them. The category pre-fills from the payee's last transaction, and a statement descriptor
   that matches no payee yet offers its likely twin ("Same as Grocer?"), recording the alias
   when you accept.
+- Setting a payee (in Review or the editor) lists payees that look like the same place, to
+  merge in with a tick; the Payees screen's "Find duplicates" groups them for a cleanup sitting.
 
 **Imports** (bank data from files only, never a live bank connection)
 - OFX/QFX statements. Rows already imported are skipped by the bank's own id; rows you
