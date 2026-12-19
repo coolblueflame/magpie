@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { fetchUsdCad, rateOn } from './bankOfCanada';
+import { fetchUsdCad } from './bankOfCanada';
 
 const answer = (status: number, body: unknown): typeof fetch =>
   (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
@@ -28,10 +28,4 @@ describe('bankOfCanada', () => {
     await expect(fetchUsdCad('2026-11-02', '2026-11-03', answer(200, { nothing: 1 }))).rejects.toThrow('The Bank of Canada sent an answer Magpie could not read.');
   });
 
-  test('rateOn takes the date\'s rate, or the latest before it (a weekend takes Friday\'s); none before is null', () => {
-    const rates = new Map([['2026-11-05', 1.3989], ['2026-11-06', 1.4113], ['2026-11-09', 1.4]]);
-    expect(rateOn(rates, '2026-11-06')).toBe(1.4113);
-    expect(rateOn(rates, '2026-11-08')).toBe(1.4113);
-    expect(rateOn(rates, '2026-11-04')).toBeNull();
-  });
 });

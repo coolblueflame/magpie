@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { addMonths, compareMonths, dayLabel, maxMonth, minMonth, monthKeyOf, monthLabel, monthOf, monthsBetween, todayKey } from './month';
+import { addDays, addMonths, compareMonths, dayLabel, maxMonth, minMonth, monthKeyOf, monthLabel, monthOf, monthsBetween, todayKey } from './month';
 
 describe('month keys', () => {
   test('monthOf takes the first seven characters of an ISO date', () => {
@@ -28,5 +28,14 @@ describe('month keys', () => {
     expect(dayLabel('2032-02-29')).toBe('Feb 29, 2032');
     expect(monthKeyOf(new Date(2026, 8, 4, 23, 59))).toBe('2026-09');
     expect(todayKey(new Date(2026, 8, 4, 23, 59))).toBe('2026-09-04');
+  });
+});
+
+describe('addDays', () => {
+  test('crosses months, years and leap days', () => {
+    expect(addDays('2026-11-03', -10)).toBe('2026-10-24');
+    expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+    expect(addDays('2028-02-28', 1)).toBe('2028-02-29');
+    expect(addDays('1899-12-30', 46328)).toBe('2026-11-02');
   });
 });

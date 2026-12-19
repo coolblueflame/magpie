@@ -2,7 +2,8 @@
  * USD/CAD daily rates from the Bank of Canada's Valet API. The request carries a date range
  * only: no key, no account, nothing about the owner. Valet declares no authentication and
  * answers with `Access-Control-Allow-Origin: *`, so a static page can call it directly. Its
- * terms ask that the Bank be credited as the source. Rates exist for business days only.
+ * terms ask that the Bank be credited as the source. Rates exist for business days
+ * only; `rateOn` (domain/investImport.ts) finds a date's.
  */
 import type { IsoDate } from '../domain/types';
 
@@ -31,13 +32,3 @@ export async function fetchUsdCad(start: IsoDate, end: IsoDate, fetchImpl: typeo
   return rates;
 }
 
-/**
- * The rate for `date`: that day's, or the latest published before it (a weekend or holiday
- * takes the last business day's).
- * @returns null when no rate in `rates` is on or before `date`.
- */
-export function rateOn(rates: Map<IsoDate, number>, date: IsoDate): number | null {
-  let best: IsoDate | null = null;
-  for (const d of rates.keys()) if (d <= date && (best === null || d > best)) best = d;
-  return best === null ? null : rates.get(best)!;
-}
