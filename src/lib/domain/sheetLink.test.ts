@@ -275,6 +275,21 @@ describe('planSheetLink: rows the sheet owns', () => {
     expect(edit(p, 'claims', 'k2')).toMatchObject({ patch: { percent: 50 } });
     expect(edit(p, 'sheetRows', 'sh_b')).toEqual({ table: 'sheetRows', id: 'sh_b', patch: { seen: hashOf(after) } });
   });
+  test('a re-derived or re-read row keeps its tax, scaled to the new amount', () => {
+    const before = cells('Dec 3, 2026', '$40.00', '$60.00', '35', 'Hardware', '', 'sh_b');
+    const after = cells('Dec 3, 2026', '$40.00', '$60.00', '50', 'Hardware', '', 'sh_b');
+    const t = tx({ id: 't5', amount: -4000, shared: { accountId: 'partner', percent: 35, total: 10000 }, lines: [{ amount: -6500, memo: '', categoryId: 'c1', tax: { gst: 325, pst: 390 } }, { transferAccountId: 'partner', amount: 2500, memo: '' }] });
+    const p = planSheetLink(input({
+      tabs: [tab('2026', [after])], transactions: [t], claims: [claim({ id: 'k2', total: 10000, paid: 4000, status: 'applied', transactionId: 't5' })],
+      links: [{ ...st, id: 'sh_b', year: '2026', owner: 'sheet', claimId: 'k2', transactionId: 't5', seen: hashOf(before) }],
+    }));
+    expect(((edit(p, 'transactions', 't5') as { patch: Partial<Transaction> }).patch).lines![0]!.tax).toEqual({ gst: 250, pst: 300 });
+    const pb = cells('Dec 5, 2026', '$0.00', '$60.00', '35', 'Pet Store', 'Pets', 'sh_p');
+    const pa = cells('Dec 6, 2026', '$0.00', '$80.00', '35', 'Pet Store', 'Pets', 'sh_p');
+    const old = tx({ id: 't8', accountId: 'partner', date: '2026-12-05', amount: -3900, status: 'ok', shared: undefined, lines: [{ amount: -3900, memo: '', categoryId: 'c9', tax: { gst: 195, pst: 0 } }] });
+    const q = planSheetLink(input({ tabs: [tab('2026', [pa])], transactions: [old], links: [{ ...st, id: 'sh_p', year: '2026', owner: 'sheet', transactionId: 't8', seen: hashOf(pb) }] }));
+    expect(((edit(q, 'transactions', 't8') as { patch: Partial<Transaction> }).patch).lines![0]!.tax).toEqual({ gst: 260, pst: 0 });
+  });
   test('both-paid row un-shared in Magpie flags stillInSheet', () => {
     const row = cells('Dec 3, 2026', '$40.00', '$60.00', '35', 'Hardware', '', 'sh_b');
     const p = planSheetLink(input({

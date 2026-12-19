@@ -106,6 +106,15 @@ describe('planSheet and planClaims', () => {
     expect(patch.status).toBe('ok');
     expect(r.edits[1]).toMatchObject({ table: 'claims', patch: { status: 'applied', transactionId: 'seed_t13' } });
   });
+  test('planClaims keeps the row\'s tax on the user\'s share, scaled', () => {
+    const plan = planSheet(rows, 'acc_partner', state, 1000, ids);
+    const taxed = s.transactions.map((t) => (t.id === 'seed_t13' ? { ...t, lines: [{ ...t.lines[0]!, tax: { gst: 600, pst: 0 } }] } : t));
+    const r = planClaims(plan.claims, taxed, accountsById, 'acc_partner', (id) => s.payees.find((p) => p.id === id)?.name ?? '');
+    const patch = (r.edits[0] as { patch: Partial<Transaction> }).patch;
+    // 600 on 12345, moved to the share of 8024: 390.
+    expect(patch.lines![0]!.tax).toEqual({ gst: 390, pst: 0 });
+    expect(patch.lines![1]!.tax).toBeUndefined();
+  });
 });
 
 describe('a CSV export of the linked sheet', () => {

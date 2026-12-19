@@ -53,7 +53,7 @@ export function transferTwin(tx: Transaction, transactions: Transaction[], accou
  */
 export function joinAsTransfer(keep: Transaction, twin: Transaction, accountsById: Map<string, Account>): [{ id: string; patch: Partial<Transaction> }, { id: string; patch: Partial<Transaction> }] {
   const own = keep.lines[0]!;
-  const line: Line = { amount: own.amount, memo: own.memo, transferAccountId: twin.accountId, farCleared: twin.cleared };
+  const line: Line = { amount: own.amount, memo: own.memo, transferAccountId: twin.accountId, farCleared: twin.cleared, ...(own.tax ? { tax: { ...own.tax } } : {}) };
   if (twin.externalId) line.farExternalId = twin.externalId;
   const wants = needsCategory(line, accountsById.get(keep.accountId)!, accountsById.get(twin.accountId));
   const categoryId = wants ? own.categoryId ?? twin.lines[0]!.categoryId : undefined;

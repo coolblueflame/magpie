@@ -15,6 +15,7 @@ import { isSheetHeader, money, parseDate, planClaims, type SheetColumns, type Sh
 import { sharedLines, shareSplit } from './shares';
 import type { Account, Cents, IsoDate, MonthKey, Payee, ShareClaim, SheetRowLink, Transaction } from './types';
 import { fnv1a } from './ynab';
+import { carryTax } from './tax';
 
 /** One dated row of a year tab, in the user's terms (mine, theirs, the partner's percent). */
 export interface LinkedSheetRow extends Omit<SheetRow, 'key'> {
@@ -440,7 +441,7 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
       edits.push({ table: 'claims', id: claim.id, patch: { date: row.date, total, paid: row.mine, percent: row.percent, description: row.where, ...(row.what ? { categoryHint: row.what } : {}) } });
       if (claim.status === 'applied' && tx) {
         edits.push({ table: 'transactions', id: tx.id, patch: {
-          lines: sharedLines(tx.amount, total, row.percent, categoryOf(tx), personAccountId),
+          lines: carryTax(tx.lines, sharedLines(tx.amount, total, row.percent, categoryOf(tx), personAccountId)),
           shared: { accountId: personAccountId, percent: row.percent, total }, status: 'new',
         } });
       }
@@ -485,7 +486,7 @@ export function planSheetLink(input: SheetLinkInput): SheetLinkPlan {
     }
     const amount = -shareSplit(receipt.total, receipt.percent).mine;
     const categoryId = categoryOf(tx);
-    edits.push({ table: 'transactions', id: tx.id, patch: { date: row.date, amount, lines: [{ amount, memo: '', ...(categoryId ? { categoryId } : {}) }], status: 'new', receipt } });
+    edits.push({ table: 'transactions', id: tx.id, patch: { date: row.date, amount, lines: carryTax(tx.lines, [{ amount, memo: '', ...(categoryId ? { categoryId } : {}) }]), status: 'new', receipt } });
     edits.push({ table: 'sheetRows', id: link.id, patch: { seen: row.hash } });
   }
 

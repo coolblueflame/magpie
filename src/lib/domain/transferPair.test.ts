@@ -62,6 +62,10 @@ describe('joinAsTransfer', () => {
     expect(keep).toEqual({ id: 'c1', patch: { status: 'ok', lines: [{ amount: 25000, memo: '', transferAccountId: 'chq', farExternalId: 'fitid:CHQ1', farCleared: 'uncleared' }] } });
     expect(gone).toEqual({ id: 'q1', patch: { deleted: true } });
   });
+  test('the kept row keeps its tax', () => {
+    const [keep] = joinAsTransfer(cardSide({ lines: [{ amount: 25000, memo: '', tax: { gst: 10, pst: 0 } }] }), chqSide(), accountsById);
+    expect(keep.patch.lines![0]!.tax).toEqual({ gst: 10, pst: 0 });
+  });
   test('a twin with no bank id leaves the far side without one', () => {
     const [keep] = joinAsTransfer(cardSide(), chqSide({ externalId: undefined }), accountsById);
     expect(keep.patch.lines![0]).toEqual({ amount: 25000, memo: '', transferAccountId: 'chq', farCleared: 'uncleared' });

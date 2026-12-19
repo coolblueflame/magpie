@@ -1234,6 +1234,26 @@ describe('AppStore: shared sheet link', () => {
       expect(linkOf(s, sheet.id)!.pushed).toBe('sheethash');
       expect(undoStack.entries).toHaveLength(1);
     });
+    test('the sheet\'s percent and numbers keep a row\'s tax, scaled to the new share', async () => {
+      const { s, tx } = await flagged('changedInSheet');
+      const own = () => s.state.transactions.find((x) => x.id === tx.id)!.lines.find((l) => !l.transferAccountId)!;
+      const lines = s.transactionsSnap.find((x) => x.id === tx.id)!.lines.map((l) => ({ ...l }));
+      const share = own().amount;
+      lines[lines.findIndex((l) => !l.transferAccountId)]!.tax = { gst: Math.abs(share), pst: 0 };
+      await s.applyEdits([{ table: 'transactions', id: tx.id, patch: { lines } as Partial<Row> }], 'setup');
+      await s.useSheetPercent(`mg_${tx.id}`);
+      // All of the line was tax, so after the re-split all of the new share still is.
+      expect(own().tax).toEqual({ gst: Math.abs(own().amount), pst: 0 });
+
+      const { s: s2, partner } = await sheetStore(false);
+      const t = await s2.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 1884, receipt: { total: 2899, percent: 35 }, tax: { gst: 94, pst: 0 } }, 'Grocer');
+      await s2.applyEdits([{ table: 'sheetRows', id: `mg_${t.id}`, create: { year: '2026', owner: 'magpie', transactionId: t.id, personAccountId: partner.id, pushed: 'old', wrote: 'meant' } as Omit<Row, keyof Row> }], 'setup');
+      const sheet = { row: 3, id: `mg_${t.id}`, year: '2026', carryOver: false, date: '2026-12-06', mine: 0, theirs: 4000, percent: 50, where: 'Grocer', what: '', hash: 'sheethash', shown: [] as string[] };
+      s2.sheetFlags = [{ kind: 'changedInSheet', rowId: sheet.id, transactionId: t.id, sheet, magpie: [] }];
+      await s2.useSheetReceipt(sheet.id);
+      // 94 on 1884, moved to 2000: 100.
+      expect(s2.state.transactions.find((x) => x.id === t.id)!.lines[0]!.tax).toEqual({ gst: 100, pst: 0 });
+    });
     test('writeBackVanished clears pushed so the next cycle writes the row again', async () => {
       const { s, tx } = await flagged('vanished');
       await s.writeBackVanished(`mg_${tx.id}`);
@@ -1397,6 +1417,60 @@ const $snap = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 // Type-only use so the import is not flagged unused when a test above changes.
 export type _SheetRowLink = SheetRowLink;
+
+describe('AppStore: tax survives every rebuild', () => {
+  async function seeded(): Promise<AppStore> {
+    const s = await fresh();
+    await s.loadSeed();
+    undoStack.clear();
+    return s;
+  }
+  const line = (s: AppStore, id: string, i = 0) => s.state.transactions.find((t) => t.id === id)!.lines[i]!;
+  async function taxOn(s: AppStore, id: string, tax: { gst: number; pst: number }) {
+    const t = s.transactionsSnap.find((x) => x.id === id)!;
+    await s.applyEdits([{ table: 'transactions', id, patch: { lines: [{ ...t.lines[0]!, tax }, ...t.lines.slice(1)] } as Partial<Row> }], 'setup');
+  }
+
+  test('confirming a new row keeps its tax', async () => {
+    const s = await seeded();
+    await taxOn(s, 'seed_t14', { gst: 200, pst: 240 });
+    await s.confirmTransaction('seed_t14', { type: 'category', categoryId: 'cat_fun' });
+    expect(line(s, 'seed_t14')).toMatchObject({ categoryId: 'cat_fun', tax: { gst: 200, pst: 240 } });
+  });
+  test('changing many rows\' category keeps each row\'s tax', async () => {
+    const s = await seeded();
+    const rent = s.state.transactions.filter((t) => t.payeeId === 'pay_landlord').map((t) => t.id);
+    await taxOn(s, rent[0]!, { gst: 100, pst: 0 });
+    await s.retargetAll(rent, { type: 'category', categoryId: 'cat_fun' });
+    expect(line(s, rent[0]!)).toMatchObject({ categoryId: 'cat_fun', tax: { gst: 100, pst: 0 } });
+  });
+  test('saving a shared row stores your share of the receipt\'s tax; un-sharing scales it back', async () => {
+    const s = await seeded();
+    const person = await s.addAccount('Roomie', 'person', true);
+    const t = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-09-03'), outflow: 10000, target: { type: 'category', categoryId: 'cat_groc' }, tax: { gst: 500, pst: 700 } }, 'Shop', { accountId: person.id, percent: 40 });
+    expect(line(s, t.id)).toMatchObject({ amount: -6000, tax: { gst: 300, pst: 420 } });
+    expect(line(s, t.id, 1).tax).toBeUndefined();
+    await s.unshareTransaction(t.id);
+    expect(line(s, t.id)).toMatchObject({ amount: -10000, tax: { gst: 500, pst: 700 } });
+  });
+  test('applying a claim keeps the row\'s tax, scaled to your share', async () => {
+    const s = await seeded();
+    const person = await s.addAccount('Roomie', 'person', true);
+    await taxOn(s, 'seed_t13', { gst: 600, pst: 0 });
+    await s.commitEdits([{ table: 'claims', id: 'k1', create: { date: '2026-09-03', total: 20000, paid: 12345, percent: 50, description: 'Grocer', status: 'open' } }], 'claim');
+    await s.applyClaim('k1', 'seed_t13', person.id);
+    // 600 on 12345, moved to the share of 10000: 486.
+    expect(line(s, 'seed_t13')).toMatchObject({ amount: -10000, tax: { gst: 486, pst: 0 } });
+  });
+  test('merging a receipt keeps the row\'s tax, and a typed tax replaces it', async () => {
+    const s = await seeded();
+    const t = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500, target: { type: 'category', categoryId: 'cat_groc' }, tax: { gst: 25, pst: 30 } }, 'Shop');
+    await s.mergeReceipt(t.id, { ...emptyDraft('acc_chq', '2026-12-01'), memo: 'kept', outflow: 500 }, '', null);
+    expect(line(s, t.id).tax).toEqual({ gst: 25, pst: 30 });
+    await s.mergeReceipt(t.id, { ...emptyDraft('acc_chq', '2026-12-01'), outflow: 500, target: { type: 'category', categoryId: 'cat_fun' }, tax: { gst: 20, pst: 0 } }, '', null);
+    expect(line(s, t.id)).toMatchObject({ categoryId: 'cat_fun', tax: { gst: 20, pst: 0 } });
+  });
+});
 
 describe('AppStore: photos', () => {
   /** The store's repo, private to it, read here to check what reached the disk. */

@@ -25,6 +25,7 @@ import { photosFollow, photosMove, type KeptPhoto } from '../domain/photos';
 import { photoPath } from '../sync/photos';
 import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
+import { carryTax } from '../domain/tax';
 import { nanoid } from 'nanoid';
 import { monthKeyOf } from '../domain/month';
 import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, EarmarkMove, IsoDate, LoanTerms, MonthKey, Payee, Photo, Row, Settings, ShareClaim, SheetRowLink, Transaction } from '../domain/types';
@@ -281,7 +282,7 @@ export class AppStore {
     if (!tx.shared) throw new Error('That transaction is no longer shared.');
     const total = tx.shared.total ?? -tx.amount;
     const categoryId = tx.lines.find((l) => !l.transferAccountId)?.categoryId;
-    const lines = sharedLines(tx.amount, total, f.sheet.percent, categoryId, tx.shared.accountId);
+    const lines = carryTax(tx.lines, sharedLines(tx.amount, total, f.sheet.percent, categoryId, tx.shared.accountId));
     await this.commitEdits([
       { table: 'transactions', id: tx.id, patch: { lines, shared: { ...$state.snapshot(tx.shared), percent: f.sheet.percent, total } } as Partial<Row> },
       { table: 'sheetRows', id: rowId, patch: { pushed: f.sheet.hash } as Partial<Row> },
@@ -300,7 +301,7 @@ export class AppStore {
     const amount = -shareSplit(receipt.total, receipt.percent).mine;
     const categoryId = tx.lines.find((l) => !l.transferAccountId)?.categoryId;
     await this.commitEdits([
-      { table: 'transactions', id: tx.id, patch: { date: f.sheet.date, amount, receipt, lines: [{ amount, memo: '', ...(categoryId ? { categoryId } : {}) }] } as Partial<Row> },
+      { table: 'transactions', id: tx.id, patch: { date: f.sheet.date, amount, receipt, lines: carryTax(tx.lines, [{ amount, memo: '', ...(categoryId ? { categoryId } : {}) }]) } as Partial<Row> },
       { table: 'sheetRows', id: rowId, patch: { pushed: f.sheet.hash } as Partial<Row> },
     ], "use the sheet's numbers");
   }
@@ -324,7 +325,7 @@ export class AppStore {
     const tx = this.transaction(txId);
     const categoryId = tx.lines.find((l) => !l.transferAccountId)?.categoryId;
     await this.commitEdits([{ table: 'transactions', id: txId, patch: {
-      shared: undefined, lines: [{ amount: tx.amount, memo: '', ...(categoryId ? { categoryId } : {}) }], status: categoryId ? 'ok' : 'new',
+      shared: undefined, lines: carryTax(tx.lines, [{ amount: tx.amount, memo: '', ...(categoryId ? { categoryId } : {}) }]), status: categoryId ? 'ok' : 'new',
     } as Partial<Row> }], 'un-share transaction');
   }
 
@@ -711,7 +712,8 @@ export class AppStore {
       const total = claim?.total ?? existing?.shared?.total ?? -fields.amount;
       // A both-paid claim's percent is the sheet's to set; one the user paid alone takes the percent chosen here.
       if (claim && claim.paid !== claim.total) shared = { ...shared, percent: claim.percent };
-      const lines = sharedLines(fields.amount, total, shared.percent, categoryId, shared.accountId);
+      // A tax typed on the whole amount (the receipt's) moves to the user's share, scaled.
+      const lines = carryTax(fields.lines, sharedLines(fields.amount, total, shared.percent, categoryId, shared.accountId));
       const own = accountsById.get(fields.accountId)!;
       const missing = lines.some((l) => !l.categoryId && needsCategory(l, own, l.transferAccountId ? accountsById.get(l.transferAccountId) : undefined));
       fields = { ...fields, lines, status: missing ? 'new' : 'ok', shared: { ...shared, total } };
@@ -795,6 +797,8 @@ export class AppStore {
       ...base, ...lines,
       memo: draft.memo.trim() ? draft.memo.trim() : base.memo,
       outflow: amount < 0 ? -amount : 0, inflow: amount > 0 ? amount : 0,
+      // A tax typed in quick add replaces the row's; none typed keeps it.
+      ...(draft.tax ? { tax: draft.tax } : {}),
     };
     const typedPayee = payeeName.trim() ? payeeName : undefined;
     // The receipt is kept whenever the row ends up as the user's share of it.
@@ -989,7 +993,7 @@ export class AppStore {
     if (claim.status !== 'open') throw new Error('That claim is no longer open.');
     if (tx.shared || this.state.claims.some((c) => c.transactionId === tx.id && c.status === 'applied')) throw new Error('That transaction is already shared.');
     const categoryId = tx.lines.find((l) => !l.transferAccountId)?.categoryId;
-    const lines = sharedLines(tx.amount, claim.total, claim.percent, categoryId, personAccountId);
+    const lines = carryTax(tx.lines, sharedLines(tx.amount, claim.total, claim.percent, categoryId, personAccountId));
     await this.commitEdits([
       { table: 'transactions', id: tx.id, patch: { lines, shared: { accountId: personAccountId, percent: claim.percent, total: claim.total }, status: categoryId ? 'ok' : 'new' } as Partial<Row> },
       { table: 'claims', id: claim.id, patch: { status: 'applied', transactionId: tx.id } as Partial<Row> },
@@ -1110,7 +1114,7 @@ export class AppStore {
     };
     const fields = fieldsFromDraft(draft, this.accountsById());
     if (fields.status !== 'ok') throw new Error('Pick a category first.');
-    return { lines: fields.lines, status: 'ok' };
+    return { lines: carryTax(tx.lines, fields.lines), status: 'ok' };
   }
 
   async confirmTransaction(id: string, target?: LineTarget): Promise<void> {
@@ -1178,7 +1182,7 @@ export class AppStore {
         accountId: tx.accountId, date: tx.date, memo: tx.memo, cleared: tx.cleared,
         outflow: tx.amount < 0 ? -tx.amount : 0, inflow: tx.amount > 0 ? tx.amount : 0, split: false, target, lines: [],
       }, accounts);
-      const lines = fields.lines.map((l) => ({ ...l, memo: tx.lines[0]!.memo }));
+      const lines = carryTax(tx.lines, fields.lines.map((l) => ({ ...l, memo: tx.lines[0]!.memo })));
       edits.push({ table: 'transactions', id, patch: { lines, status: fields.status } as Partial<Row> });
     }
     if (edits.length) await this.commitEdits(edits, `change ${edits.length} transactions`);
