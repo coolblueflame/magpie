@@ -238,6 +238,36 @@ test('a row editor closes on a click outside it, and stays open with a prompt wh
   await expect(page.getByTestId('ed-unsaved')).toHaveCount(0);
 });
 
+test('bulk payee merges like Review and says what else moves', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-accounts').click();
+  await page.getByTestId('acct-acc_card').click();
+  await page.getByTestId('sel-seed_t13').check();
+  await page.getByTestId('sel-seed_t15').check();
+  await expect(page.getByTestId('bulk-payee-apply')).toBeDisabled();
+  // The rows' own payee changes nothing, so there is nothing else to move.
+  await page.getByTestId('bulk-payee').fill('Grocer');
+  await expect(page.getByTestId('bulk-payee-note')).toHaveCount(0);
+  await page.getByTestId('bulk-payee').fill('Arcade');
+  // The seed's Grocer has two more rows: one on this card, one in Chequing.
+  await expect(page.getByTestId('bulk-payee-note')).toHaveText('Also moves 2 other rows from this payee');
+  await expect(page.getByTestId('bulk-payee-apply')).toHaveText('Set payee of 2 rows');
+  await page.getByTestId('bulk-payee-apply').click();
+  await expect(page.getByTestId('undo-toast')).toContainText('Set the payee of 2 rows, and moved 2 others');
+  await expect(page.getByTestId('row-seed_t13')).toContainText('Arcade');
+  await expect(page.getByTestId('row-seed_t15')).toContainText('Arcade');
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+  // A row of the old payee in another account moves too, and one undo puts everything back.
+  await page.getByTestId('nav-accounts').click();
+  await page.getByTestId('acct-acc_chq').click();
+  await expect(page.getByTestId('row-seed_t3')).toContainText('Arcade');
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('row-seed_t3')).toContainText('Grocer');
+  await page.getByTestId('nav-accounts').click();
+  await page.getByTestId('acct-acc_card').click();
+  await expect(page.getByTestId('row-seed_t13')).toContainText('Grocer');
+});
+
 test('ledger rows can be selected to change category, mark cleared or delete together', async ({ page }) => {
   await resetWithSeed(page);
   await page.getByTestId('nav-accounts').click();

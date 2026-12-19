@@ -74,3 +74,22 @@ export function payeeUsage(transactions: Transaction[]): Map<string, { count: nu
   }
   return out;
 }
+
+/**
+ * What setting one payee on several rows folds in: the ticked rows' payees other than the one
+ * typed, each once, and how many rows not ticked move with them (a merge moves every row).
+ *
+ * @param intoId The payee typed, or undefined when it is new and has no rows yet.
+ * @returns The payees to merge, each once, and the count of other rows they carry.
+ */
+export function payeeFold(transactions: Transaction[], txIds: string[], intoId: string | undefined): { oldIds: string[]; alsoMoves: number } {
+  const ticked = new Set(txIds);
+  const oldIds: string[] = [];
+  for (const tx of transactions) {
+    if (!ticked.has(tx.id) || tx.deleted || !tx.payeeId || tx.payeeId === intoId || oldIds.includes(tx.payeeId)) continue;
+    oldIds.push(tx.payeeId);
+  }
+  const old = new Set(oldIds);
+  const alsoMoves = transactions.filter((t) => !t.deleted && !ticked.has(t.id) && t.payeeId && old.has(t.payeeId)).length;
+  return { oldIds, alsoMoves };
+}

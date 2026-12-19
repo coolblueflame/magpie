@@ -130,6 +130,7 @@
   let bulkTarget = $state<LineTarget>({ type: 'none' });
   let deleteArmed = $state(false);
   let bulkError = $state('');
+  let bulkPayee = $state('');
   const shown = $derived(rows.slice(0, limit));
   const picked = $derived(rows.filter((r) => selected[r.id]));
   /** Each transaction once: a ledger row and the transaction it belongs to are not always one to one. */
@@ -138,7 +139,14 @@
   const retargetable = $derived(picked.filter((r) => !r.far && app.state.transactions.find((t) => t.id === r.txId)?.lines.length === 1));
   const allShown = $derived(shown.length > 0 && shown.every((r) => selected[r.id]));
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  function clearSelection() { selected = {}; bulkTarget = { type: 'none' }; deleteArmed = false; bulkError = ''; }
+  function clearSelection() { selected = {}; bulkTarget = { type: 'none' }; bulkPayee = ''; deleteArmed = false; bulkError = ''; }
+  // Each ticked row's old payee is merged into the typed one, as Review's payee edit does, so the
+  // bar says how many other rows go with them before anything runs.
+  const payeePreview = $derived(app.payeeAllPreview(pickedTx, bulkPayee));
+  const bulkSetPayee = () => bulk(async () => {
+    const { changed, moved } = await app.setPayeeAll(pickedTx, bulkPayee);
+    return `Set the payee of ${plural(changed, 'row', 'rows')}${moved ? `, and moved ${moved} ${moved === 1 ? 'other' : 'others'}` : ''}`;
+  });
   function selectAll(on: boolean) { selected = on ? Object.fromEntries(shown.map((r) => [r.id, true])) : {}; deleteArmed = false; }
   async function bulk(run: () => Promise<string>) {
     bulkError = '';
@@ -238,6 +246,14 @@
         <button data-testid="bulk-apply" disabled={bulkTarget.type === 'none' || !retargetable.length} onclick={() => void bulkRetarget()}>
           Change category of {plural(retargetable.length, 'row', 'rows')}
         </button>
+        <input data-testid="bulk-payee" list="payee-list-bulk" placeholder="Payee" aria-label="Payee" bind:value={bulkPayee} />
+        <datalist id="payee-list-bulk">{#each app.state.payees as p (p.id)}<option value={p.name}></option>{/each}</datalist>
+        <button data-testid="bulk-payee-apply" disabled={!payeePreview.changed} onclick={() => void bulkSetPayee()}>
+          Set payee of {plural(payeePreview.changed || pickedTx.length, 'row', 'rows')}
+        </button>
+        {#if payeePreview.alsoMoves}
+          <span class="dim" data-testid="bulk-payee-note">Also moves {plural(payeePreview.alsoMoves, 'other row', 'other rows')} from {payeePreview.oldPayees === 1 ? 'this payee' : 'these payees'}</span>
+        {/if}
         <button data-testid="bulk-cleared" onclick={() => void bulkCleared('cleared')}>Mark cleared</button>
         <button data-testid="bulk-uncleared" onclick={() => void bulkCleared('uncleared')}>Mark uncleared</button>
         <button data-testid="bulk-delete" class="danger" class:armed={deleteArmed} onclick={bulkDelete} onblur={() => (deleteArmed = false)}>

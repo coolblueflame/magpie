@@ -9,7 +9,7 @@ import { fillPatches, type AssignmentPatch } from '../domain/goals';
 import { movePatches, type MoveEnd } from '../domain/moves';
 import { formatMoney } from '../domain/money';
 import { shareSplit } from '../domain/shares';
-import { autoPayeeId, normalisePayeeKey, payeeLastCategory } from '../domain/payees';
+import { autoPayeeId, normalisePayeeKey, payeeFold, payeeLastCategory } from '../domain/payees';
 import { rememberKeys } from '../domain/receiptPayee';
 import { needsCategory } from '../domain/ledger';
 import { draftFromTransaction, emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
@@ -645,6 +645,20 @@ export class AppStore {
     return payee ? payeeLastCategory(payee.id, this.state.transactions, this.accountsById()) : undefined;
   }
 
+  /**
+   * What setPayeeAll would do, for the bulk bar to say before it runs.
+   * @returns The ticked rows that would change, the payees merged away, and the other rows they take along.
+   */
+  payeeAllPreview(txIds: string[], payeeName: string): { changed: number; oldPayees: number; alsoMoves: number } {
+    const key = normalisePayeeKey(payeeName);
+    if (!key) return { changed: 0, oldPayees: 0, alsoMoves: 0 };
+    const intoId = this.payeeByKey(key)?.id;
+    const ids = [...new Set(txIds)];
+    const changed = this.state.transactions.filter((t) => !t.deleted && ids.includes(t.id) && t.payeeId !== intoId).length;
+    const fold = payeeFold(this.state.transactions, ids, intoId);
+    return { changed, oldPayees: fold.oldIds.length, alsoMoves: fold.alsoMoves };
+  }
+
   /** The living payee whose name or alias has this key. */
   private payeeByKey(key: string): Payee | undefined {
     return this.state.payees.find((p) => normalisePayeeKey(p.name) === key || p.aliases.includes(key));
@@ -1184,18 +1198,8 @@ export class AppStore {
       await this.commitEdits([...(payee?.edits ?? []), { table: 'transactions', id, patch: patch as Partial<Row> }], 'edit payee and memo');
       return { moved: 0 };
     }
-    // A payee made here is folded into its create, so the merge's alias patch has a row to land on.
-    const created = payee.edits[0];
-    const survivor: Pick<Payee, 'id' | 'aliases' | 'receiptLines'> = created
-      ? { id: payee.id, aliases: [] }
-      : this.state.payees.find((p) => p.id === payee.id)!;
-    const merged = this.mergeEdits([old], survivor);
-    const moved = merged.filter((e) => e.table === 'transactions').length;
-    const survivorPatch = merged.find((e) => e.table === 'payees' && e.id === payee.id)!;
-    const edits: Edit[] = merged.filter((e) => e !== survivorPatch);
-    edits.unshift(created && 'create' in created
-      ? { ...created, create: { ...created.create, ...(survivorPatch as { patch: object }).patch } } as Edit
-      : survivorPatch);
+    const edits = this.foldInto({ id: payee.id, edits: payee.edits }, [old]);
+    const moved = edits.filter((e) => e.table === 'transactions').length;
     if (Object.keys(memo).length) edits.push({ table: 'transactions', id, patch: memo as Partial<Row> });
     await this.commitEdits(edits, 'edit payee and memo');
     return { moved };
@@ -1244,6 +1248,52 @@ export class AppStore {
     const survivor = this.state.payees.find((p) => p.id === into);
     if (!survivor || !others.length) throw new Error('pick at least two payees');
     return this.commitEdits(this.mergeEdits(this.state.payees.filter((p) => others.includes(p.id)), survivor), `merge ${ids.length} payees`);
+  }
+
+  /**
+   * The writes that put `payee` (as `ensurePayee` gave it) in place of `old` everywhere. A payee
+   * made here is folded into its create, so the merge's alias patch has a row to land on.
+   */
+  private foldInto(payee: { id: string; edits: Edit[] }, old: Payee[]): Edit[] {
+    const created = payee.edits[0];
+    const survivor: Pick<Payee, 'id' | 'aliases' | 'receiptLines'> = created
+      ? { id: payee.id, aliases: [] }
+      : this.state.payees.find((p) => p.id === payee.id)!;
+    const merged = this.mergeEdits(old, survivor);
+    const survivorPatch = merged.find((e) => e.table === 'payees' && e.id === payee.id)!;
+    const edits: Edit[] = merged.filter((e) => e !== survivorPatch);
+    edits.unshift(created && 'create' in created
+      ? { ...created, create: { ...created.create, ...(survivorPatch as { patch: object }).patch } } as Edit
+      : survivorPatch);
+    return edits;
+  }
+
+  /**
+   * Set one payee on several rows, as Review's payee edit does for one: each row's old payee is
+   * merged into it (all its rows move, its name becomes an alias). A row with no payee just takes
+   * it; a row already on it is left alone. One undo entry.
+   * @param payeeName Found by name or alias, created when new.
+   * @returns How many ticked rows changed, and how many other rows moved with their payee.
+   * @throws Error('Type a payee') for a blank name.
+   */
+  async setPayeeAll(txIds: string[], payeeName: string): Promise<{ changed: number; moved: number }> {
+    const payee = this.ensurePayee(payeeName);
+    if (!payee.id) throw new Error('Type a payee');
+    const live = new Map(this.state.transactions.filter((t) => !t.deleted).map((t) => [t.id, t]));
+    const ids = [...new Set(txIds)].filter((id) => live.has(id));
+    const toChange = ids.filter((id) => live.get(id)!.payeeId !== payee.id);
+    if (!toChange.length) return { changed: 0, moved: 0 };
+    const { oldIds } = payeeFold(this.transactionsSnap, toChange, payee.edits.length ? undefined : payee.id);
+    const old = this.state.payees.filter((p) => oldIds.includes(p.id) && !p.deleted);
+    const edits = old.length ? this.foldInto({ id: payee.id, edits: payee.edits }, old) : [...payee.edits];
+    const repointed = new Set(edits.filter((e) => e.table === 'transactions').map((e) => e.id));
+    for (const id of toChange) {
+      if (!repointed.has(id)) edits.push({ table: 'transactions', id, patch: { payeeId: payee.id } as Partial<Row> });
+    }
+    const ticked = new Set(toChange);
+    const moved = [...repointed].filter((id) => !ticked.has(id)).length;
+    await this.commitEdits(edits, `set the payee of ${toChange.length} ${toChange.length === 1 ? 'row' : 'rows'}`);
+    return { changed: toChange.length, moved };
   }
 
   /**

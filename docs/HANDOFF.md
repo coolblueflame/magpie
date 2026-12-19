@@ -87,12 +87,15 @@ This file records where the project stands and what is left, so work can resume 
    - `e2e/sync.spec.ts` covers a second browser pulling an edit.
    - Not yet tried on a second real machine.
 
+## Backlog work (2026-12-19)
+
+- **Payee on several rows** (plan `docs/superpowers/plans/2026-12-19-payee-on-several-rows.md`): the ledger's bulk bar has a Payee box and "Set payee of N rows". Each ticked row's old payee is merged into the typed one (all its rows move, its name becomes an alias), as Review's payee edit does; the bar says "Also moves N other rows from this payee" first. A row with no payee just takes it; a row already on it is left alone. One undo step. Store: `setPayeeAll` and `payeeAllPreview`; domain: `payeeFold`.
+
 ## To do
 
 1. **Version 1.0.0** once the owner says the current round of categorising and budgeting is done (now 0.9.0; the versioning rule is in `CLAUDE.md`).
 2. **Owner feedback from budgeting for real.** The owner finishes reviewing transactions and starts the budget tools from 2026-12-14, and will send feedback then. Ask for it before starting anything below.
 3. **Backlog, planned with the owner on 2026-12-18.** Each starts when the owner says go. In this order unless the owner says otherwise:
-   - **Payee on several rows:** a Payee box in the ledger's bulk bar. It works like Review's payee edit: each ticked row's old payee is merged into the new one (all its rows move, its name becomes an alias). The bar says so before confirming ("Also moves 12 other rows from these payees").
    - **Investment activity import:** the broker's activity export (xlsx; columns Transaction Date, Settlement Date, Action, Symbol, Description, Quantity, Price, Gross Amount, Commission, Net Amount, Currency, Account #, Activity Type, Account Type; no market value). Deposits, withdrawals, dividends, interest and fees import as rows with amounts; buys and sells import with no amount and a note ("Bought 10 XYZ at 52.10"). US-dollar rows are converted to CAD at the Bank of Canada's daily rate for their date, the US amount kept in the note (a new network destination: confirm against the Bank of Canada's own docs that its rates service is free and keyless, and that it sends only dates, before building; Settings and the README name it). Each import asks for the account's current value, typed by the owner, and books the difference as gain or loss, as a balance adjustment does. Adapter keyed by format, not institution.
    - **Charts:** several categories side by side as small charts on one screen; assigned versus spent over time, for a category or the whole budget. Texture fills are dropped while only the owner and the partner use Magpie.
    - **Receipt inbox (replaces the phone view):** on a phone, one screen to take or pick receipt photos, shrunk and uploaded to the data repo; on the computer, quick add reads an Inbox as it reads a folder. A kept photo is attached to its transaction; one not kept is removed from the inbox and the repo. Reuses Part B's photos, sync and converter. A general phone view is a someday idea.

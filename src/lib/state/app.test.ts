@@ -1504,6 +1504,58 @@ describe('AppStore: tax survives every rebuild', () => {
   });
 });
 
+describe('AppStore: payee on several rows', () => {
+  async function seeded(): Promise<AppStore> {
+    const s = await fresh();
+    await s.loadSeed();
+    undoStack.clear();
+    return s;
+  }
+  const payeeOf = (s: AppStore, id: string) => s.state.payees.find((p) => p.id === s.state.transactions.find((t) => t.id === id)!.payeeId)?.name;
+  const rowsOf = (s: AppStore, payeeId: string) => s.state.transactions.filter((t) => t.payeeId === payeeId).map((t) => t.id);
+
+  test('setPayeeAll merges each old payee into the typed one, once, as one undo step', async () => {
+    const s = await seeded();
+    const grocer = rowsOf(s, 'pay_grocer'), arcade = rowsOf(s, 'pay_arcade');
+    const result = await s.setPayeeAll([grocer[0]!, grocer[1]!, arcade[0]!], 'Power Co');
+    expect(result).toEqual({ changed: 3, moved: grocer.length + arcade.length - 3 });
+    for (const id of [...grocer, ...arcade]) expect(payeeOf(s, id)).toBe('Power Co');
+    expect(s.state.payees.some((p) => p.id === 'pay_grocer' || p.id === 'pay_arcade')).toBe(false);
+    expect(s.state.payees.find((p) => p.id === 'pay_power')!.aliases).toEqual(expect.arrayContaining(['grocer', 'arcade']));
+    expect(undoStack.entries.map((e) => e.label)).toEqual(['set the payee of 3 rows']);
+    await undoStack.undo();
+    for (const id of grocer) expect(payeeOf(s, id)).toBe('Grocer');
+    expect(payeeOf(s, arcade[0]!)).toBe('Arcade');
+    expect(s.state.payees.find((p) => p.id === 'pay_power')!.aliases).toEqual([]);
+  });
+  test('a new name is created and the old payees fold into it; a row with no payee just takes it', async () => {
+    const s = await seeded();
+    const none = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 100 }, '');
+    const arcade = rowsOf(s, 'pay_arcade');
+    await s.setPayeeAll([arcade[0]!, none.id], 'Games Hall');
+    expect(payeeOf(s, arcade[0]!)).toBe('Games Hall');
+    expect(payeeOf(s, none.id)).toBe('Games Hall');
+    expect(s.state.payees.find((p) => p.name === 'Games Hall')!.aliases).toEqual(['arcade']);
+  });
+  test('a row already on the typed payee stays, and its payee is not merged into itself', async () => {
+    const s = await seeded();
+    const grocer = rowsOf(s, 'pay_grocer');
+    expect(await s.setPayeeAll([grocer[0]!], 'grocer')).toEqual({ changed: 0, moved: 0 });
+    expect(s.state.payees.some((p) => p.id === 'pay_grocer')).toBe(true);
+  });
+  test('payeeAllPreview counts the rows that change, the payees merged away and what they take along', async () => {
+    const s = await seeded();
+    const grocer = rowsOf(s, 'pay_grocer'), arcade = rowsOf(s, 'pay_arcade');
+    expect(s.payeeAllPreview([grocer[0]!, arcade[0]!], 'Power Co')).toEqual({ changed: 2, oldPayees: 2, alsoMoves: grocer.length - 1 + arcade.length - 1 });
+    expect(s.payeeAllPreview([grocer[0]!], 'Grocer')).toEqual({ changed: 0, oldPayees: 0, alsoMoves: 0 });
+    expect(s.payeeAllPreview([grocer[0]!], ' ')).toEqual({ changed: 0, oldPayees: 0, alsoMoves: 0 });
+  });
+  test('a blank name is refused', async () => {
+    const s = await seeded();
+    await expect(s.setPayeeAll([rowsOf(s, 'pay_grocer')[0]!], '  ')).rejects.toThrow('Type a payee');
+  });
+});
+
 describe('AppStore: the expense report', () => {
   test('markReported stamps each transaction once and undo clears it', async () => {
     const s = await fresh();
