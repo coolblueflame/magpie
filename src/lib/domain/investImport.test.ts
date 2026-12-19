@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { activityAccounts, activityRows, candidatesFromActivity, isActivityHeader, rateOn, usdRange } from './investImport';
+import { activityAccounts, activityRows, candidatesFromActivity, isActivityHeader, NO_ACCOUNT, rateOn, usdRange } from './investImport';
 
 const HEADER = ['Transaction Date', 'Settlement Date', 'Action', 'Symbol', 'Description', 'Quantity', 'Price', 'Gross Amount', 'Commission', 'Net Amount', 'Currency', 'Account #', 'Activity Type', 'Account Type'];
 type Cells = Partial<Record<(typeof HEADER)[number], string>>;
@@ -80,5 +80,43 @@ describe('investImport', () => {
     expect(rateOn(rates, '2026-11-06')).toBe(1.4113);
     expect(rateOn(rates, '2026-11-08')).toBe(1.4113);
     expect(rateOn(rates, '2026-11-04')).toBeNull();
+  });
+
+  test('a row keeps its id when the broker adds or moves columns, or stores a date or number differently', () => {
+    const one = candidatesFromActivity(file({ 'Transaction Date': '2026-11-02', Action: 'DEP', 'Net Amount': '500', Currency: 'CAD', Description: 'IN' }), { batchId: 'b' })[0]!.externalId;
+    const moved = [['Currency', 'Net Amount', 'Extra', 'Action', 'Transaction Date', 'Description'], ['CAD', '500.00', 'new', 'DEP', '46328', 'IN']];
+    expect(candidatesFromActivity(moved, { batchId: 'b' })[0]!.externalId).toBe(one);
+  });
+
+  test('YYYYMMDD and ISO dates with a time read as dates, not as day counts; a 1904 workbook counts from 1904', () => {
+    const at = (d: string, date1904 = false) => candidatesFromActivity(file({ 'Transaction Date': d, Action: 'DEP', 'Net Amount': '1', Currency: 'CAD' }), { batchId: 'b', date1904 })[0]!.date;
+    expect(at('20261102')).toBe('2026-11-02');
+    expect(at('2026-11-02T00:00:00')).toBe('2026-11-02');
+    expect(at('44866', true)).toBe('2026-11-02');
+    expect(() => at('9999999')).toThrow('Row 3: cannot read the date "9999999".');
+  });
+
+  test('rows with no Account # in a file with one are their own choice, never dropped', () => {
+    const f = file(
+      { 'Transaction Date': '2026-11-02', Action: 'DEP', 'Net Amount': '1', Currency: 'CAD', 'Account #': '111' },
+      { 'Transaction Date': '2026-11-03', Action: 'DEP', 'Net Amount': '2', Currency: 'CAD' },
+    );
+    expect(activityAccounts(f)).toEqual(['111', NO_ACCOUNT]);
+    expect(candidatesFromActivity(f, { batchId: 'b', accountNo: NO_ACCOUNT }).map((x) => x.amount)).toEqual([200]);
+    expect(activityAccounts(file({ 'Transaction Date': '2026-11-03', Action: 'DEP', 'Net Amount': '2' }))).toEqual([]);
+  });
+
+  test('a fractional quantity prints without float noise', () => {
+    const c = candidatesFromActivity(file({ 'Transaction Date': '2026-11-04', Action: 'Buy', Symbol: 'XYZ', Quantity: String(0.1 + 0.2), Price: '10', 'Net Amount': '-3', Currency: 'CAD', 'Activity Type': 'Trades' }), { batchId: 'b' });
+    expect(c[0]!.memo).toBe('Bought 0.3 XYZ at 10.00');
+  });
+
+  test('a total or note row (no date, no action) is not activity and is passed over', () => {
+    const c = candidatesFromActivity(file(
+      { 'Transaction Date': '2026-11-02', Action: 'DEP', 'Net Amount': '5', Currency: 'CAD' },
+      { 'Transaction Date': 'Total', 'Net Amount': '5' },
+    ), { batchId: 'b' });
+    expect(c.map((x) => x.amount)).toEqual([500]);
+    expect(() => candidatesFromActivity(file({ 'Transaction Date': 'Total', Action: 'DEP', 'Net Amount': '5' }), { batchId: 'b' })).toThrow('Row 3: cannot read the date "Total".');
   });
 });

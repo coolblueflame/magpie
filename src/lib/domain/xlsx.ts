@@ -27,9 +27,24 @@ function directory(b: Uint8Array): Map<string, ZipEntry> | null {
   for (let n = 0; n < count; n++) {
     if (p + 46 > b.length || u32(b, p) !== 0x02014b50) return null;
     const nameLen = u16(b, p + 28);
+    const extraLen = u16(b, p + 30);
     const name = dec.decode(b.subarray(p + 46, p + 46 + nameLen));
-    out.set(name, { method: u16(b, p + 10), size: u32(b, p + 20), offset: u32(b, p + 42) });
-    p += 46 + nameLen + u16(b, p + 30) + u16(b, p + 32);
+    let size = u32(b, p + 20);
+    let offset = u32(b, p + 42);
+    // Zip64: a field of all ones means the real value is in the zip64 extra field, which holds,
+    // in this order and only for the fields so marked, the original size, the compressed size
+    // and the local header's offset, each 8 bytes (files here are far below 4 GB, so the low 4).
+    if (size === 0xffffffff || offset === 0xffffffff || u32(b, p + 24) === 0xffffffff) {
+      for (let e = p + 46 + nameLen; e + 4 <= p + 46 + nameLen + extraLen; e += 4 + u16(b, e + 2)) {
+        if (u16(b, e) !== 0x0001) continue;
+        let at = e + 4;
+        if (u32(b, p + 24) === 0xffffffff) at += 8;
+        if (size === 0xffffffff) { size = u32(b, at); at += 8; }
+        if (offset === 0xffffffff) offset = u32(b, at);
+      }
+    }
+    out.set(name, { method: u16(b, p + 10), size, offset });
+    p += 46 + nameLen + extraLen + u16(b, p + 32);
   }
   return out;
 }
@@ -42,6 +57,16 @@ async function entryText(b: Uint8Array, e: ZipEntry): Promise<string> {
   if (e.method !== 8) throw new Error(ERROR);
   const stream = new Blob([data as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   return dec.decode(await new Response(stream).arrayBuffer());
+}
+
+/** True for anything that starts as a zip does, readable or not. */
+export function looksLikeZip(bytes: Uint8Array): boolean {
+  return bytes.length >= 4 && u32(bytes, 0) === 0x04034b50;
+}
+
+/** True for an Excel 97-2003 (.xls) file, which Magpie does not read. */
+export function isOldExcel(bytes: Uint8Array): boolean {
+  return [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1].every((v, i) => bytes[i] === v);
 }
 
 /** True for a zip that holds a workbook. */
@@ -60,8 +85,14 @@ function decodeXml(s: string): string {
 /** The text of every <t> in a run of string XML, phonetic guides left out. */
 function textOf(xml: string): string {
   const plain = xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '');
-  return [...plain.matchAll(/<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g)].map((m) => decodeXml(m[1] ?? '')).join('');
+  return [...plain.matchAll(/<t\b[^>]*?(?:\/>|>([\s\S]*?)<\/t>)/g)].map((m) => unescapeX(decodeXml(m[1] ?? ''))).join('');
 }
+
+/** Spreadsheet programs write characters XML can't carry as `_xHHHH_`. */
+const unescapeX = (s: string) => s.replace(/_x([0-9a-f]{4})_/gi, (_, h: string) => String.fromCharCode(parseInt(h, 16)));
+
+/** Drops element prefixes (`<x:row>` → `<row>`), which some writers put on every element. */
+const unprefix = (xml: string) => xml.replace(/<(\/?)[A-Za-z_][\w.-]*:(?=[A-Za-z_])/g, '<$1');
 
 const attr = (attrs: string, name: string) => new RegExp(`\\b${name}="([^"]*)"`).exec(attrs)?.[1];
 
@@ -74,12 +105,11 @@ function column(ref: string): number {
 }
 
 /** The first sheet's path inside the zip: the workbook's first sheet through its relationship. */
-async function firstSheet(b: Uint8Array, files: Map<string, ZipEntry>): Promise<string> {
-  const book = await entryText(b, files.get('xl/workbook.xml')!);
+async function firstSheet(b: Uint8Array, files: Map<string, ZipEntry>, book: string): Promise<string> {
   const rid = /<sheet\b[^>]*?\br:id="([^"]+)"/.exec(book)?.[1];
   const rels = files.get('xl/_rels/workbook.xml.rels');
   if (rid && rels) {
-    const xml = await entryText(b, rels);
+    const xml = unprefix(await entryText(b, rels));
     const rel = [...xml.matchAll(/<Relationship\b([^>]*)>?/g)].find((m) => attr(m[1]!, 'Id') === rid);
     const target = rel ? attr(rel[1]!, 'Target') : undefined;
     if (target) return target.startsWith('/') ? target.slice(1) : `xl/${target}`;
@@ -94,14 +124,25 @@ async function firstSheet(b: Uint8Array, files: Map<string, ZipEntry>): Promise<
  * @throws Error('That spreadsheet could not be read.') for a damaged or unexpected file.
  */
 export async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
+  return (await readXlsxBook(bytes)).rows;
+}
+
+/**
+ * `readXlsx`, and whether the workbook counts days from 1904 (old Mac files) rather than 1900.
+ * @throws Error('That spreadsheet could not be read.') for a damaged or unexpected file.
+ */
+export async function readXlsxBook(bytes: Uint8Array): Promise<{ rows: string[][]; date1904: boolean }> {
   try {
     const files = directory(bytes);
     if (!files?.has('xl/workbook.xml')) throw new Error(ERROR);
-    const sheetEntry = files.get(await firstSheet(bytes, files));
+    const book = unprefix(await entryText(bytes, files.get('xl/workbook.xml')!));
+    const date1904 = /<workbookPr\b[^>]*\bdate1904="(1|true)"/.test(book);
+    const sheetEntry = files.get(await firstSheet(bytes, files, book));
     if (!sheetEntry) throw new Error(ERROR);
     const sharedEntry = files.get('xl/sharedStrings.xml');
-    const shared = sharedEntry ? [...(await entryText(bytes, sharedEntry)).matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => textOf(m[1]!)) : [];
-    const sheet = await entryText(bytes, sheetEntry);
+    // A string with nothing in it may be written <si/>; it still holds its place in the list.
+    const shared = sharedEntry ? [...unprefix(await entryText(bytes, sharedEntry)).matchAll(/<si\b[^>]*?(?:\/>|>([\s\S]*?)<\/si>)/g)].map((m) => textOf(m[1] ?? '')) : [];
+    const sheet = unprefix(await entryText(bytes, sheetEntry));
     const rows: string[][] = [];
     for (const r of sheet.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
       const row: string[] = [];
@@ -117,7 +158,7 @@ export async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
         let text: string;
         if (type === 's') text = shared[Number(v)] ?? '';
         else if (type === 'inlineStr') text = textOf(/<is>([\s\S]*?)<\/is>/.exec(inner)?.[1] ?? '');
-        else text = v === undefined ? '' : decodeXml(v);
+        else text = v === undefined ? '' : unescapeX(decodeXml(v));
         while (row.length < at) row.push('');
         row[at] = text;
       }
@@ -126,7 +167,7 @@ export async function readXlsx(bytes: Uint8Array): Promise<string[][]> {
     // A row the sheet lists but leaves empty is no row at all; the rest are padded to one width.
     const kept = rows.filter((row) => row.some((c) => c !== ''));
     const width = Math.max(0, ...kept.map((row) => row.length));
-    return kept.map((row) => [...row, ...Array<string>(width - row.length).fill('')]);
+    return { rows: kept.map((row) => [...row, ...Array<string>(width - row.length).fill('')]), date1904 };
   } catch {
     throw new Error(ERROR);
   }

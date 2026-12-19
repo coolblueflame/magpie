@@ -10,7 +10,7 @@
   import { foldEdits, planImport, type ImportCandidate, type ImportPlan } from '../domain/importPlan';
   import { decodeOfx, isOfx, parseOfx, type OfxStatement } from '../domain/ofx';
   import { untrack } from 'svelte';
-  import { isXlsx, readXlsx } from '../domain/xlsx';
+  import { isOldExcel, looksLikeZip, readXlsxBook } from '../domain/xlsx';
   import { activityAccounts, activityRows, candidatesFromActivity, usdRange } from '../domain/investImport';
   import { fetchUsdCad } from '../prices/bankOfCanada';
   import { parseCents } from '../domain/money';
@@ -33,7 +33,7 @@
     | { name: string; kind: 'ofx'; statement: OfxStatement }
     | { name: string; kind: 'csv'; header: string[]; rows: Record<string, string>[] }
     | { name: string; kind: 'sheet'; rows: string[][]; header: string[] }
-    | { name: string; kind: 'activity'; rows: string[][]; accounts: string[] }
+    | { name: string; kind: 'activity'; rows: string[][]; accounts: string[]; date1904: boolean }
     | { name: string; kind: 'unknown'; reason: string };
   let queue = $state.raw<Entry[]>([]);
   let accountId = $state('');
@@ -51,10 +51,12 @@
     const entries: Entry[] = [];
     for (const f of files) {
       const bytes = await f.arrayBuffer();
-      if (isXlsx(new Uint8Array(bytes))) {
+      if (isOldExcel(new Uint8Array(bytes))) { entries.push({ name: f.name, kind: 'unknown', reason: 'That is an Excel 97-2003 file; save it as .xlsx and choose it again.' }); continue; }
+      // Anything that starts as a zip is read as a workbook, so a damaged one says so instead of going to the CSV mapper.
+      if (looksLikeZip(new Uint8Array(bytes))) {
         try {
-          const rows = await readXlsx(new Uint8Array(bytes));
-          if (activityRows(rows)) entries.push({ name: f.name, kind: 'activity', rows, accounts: activityAccounts(rows) });
+          const { rows, date1904 } = await readXlsxBook(new Uint8Array(bytes));
+          if (activityRows(rows)) entries.push({ name: f.name, kind: 'activity', rows, accounts: activityAccounts(rows), date1904 });
           else entries.push({ name: f.name, kind: 'unknown', reason: 'That spreadsheet is not an activity export Magpie can read.' });
         } catch (e) { entries.push({ name: f.name, kind: 'unknown', reason: (e as Error).message }); }
         continue;
@@ -98,18 +100,23 @@
     const known = accountForNo(no);
     if (known) accountId = known;
   }
-  /** Rates for the file and Account # in `ratesKey`; an error blocks the file rather than guessing a rate. */
+  /** Rates fetched for `ratesKey`; an error blocks the file rather than guessing a rate. */
   let rates = $state.raw<{ key: string; map?: Map<string, number>; error?: string } | null>(null);
+  /** Bumped by Retry, so a failed fetch is asked again. */
+  let ratesAttempt = $state(0);
   const needsRates = $derived.by(() => {
     const c = current;
     if (c?.kind !== 'activity' || (c.accounts.length > 1 && !accountNo)) return null;
-    try { return usdRange(c.rows, accountNo || undefined); } catch { return null; }
+    try { return usdRange(c.rows, accountNo || undefined, c.date1904); } catch { return null; }
   });
+  /** Which file, account and dates the rates in use must have been fetched for. */
+  const ratesKey = $derived(needsRates && current ? `${current.name}|${accountNo}|${needsRates.start}|${needsRates.end}|${ratesAttempt}` : '');
+  /** Rates for the shown file only: another file's are never used, even for a moment. */
+  const ratesNow = $derived(rates && rates.key === ratesKey ? rates : null);
   $effect(() => {
     const range = needsRates;
-    const c = current;
-    if (!range || c?.kind !== 'activity') return;
-    const key = `${c.name}|${accountNo}|${range.start}|${range.end}`;
+    const key = ratesKey;
+    if (!range || !key) return;
     if (untrack(() => rates?.key) === key) return;
     rates = { key };
     fetchUsdCad(range.start, range.end).then(
@@ -119,10 +126,11 @@
   });
   // The value the owner reads off the broker's site; the difference is booked as gain or loss.
   let valueText = $state('');
-  const valueCheck = $derived.by(() => {
-    if (current?.kind !== 'activity' || projected === null) return null;
+  /** Empty books nothing; text Magpie can't read stops the import rather than booking nothing silently. */
+  const valueCheck = $derived.by((): { delta: number } | { error: string } | null => {
+    if (current?.kind !== 'activity' || projected === null || !valueText.trim()) return null;
     const value = parseCents(valueText);
-    return value === null ? null : { delta: value - projected };
+    return value === null ? { error: 'Magpie cannot read that amount; type it as 12345.67.' } : { delta: value - projected };
   });
 
   // CSV profiles: an unknown header walks the mapping form once.
@@ -165,8 +173,8 @@
       if (c?.kind === 'csv' && profileDraft) return { list: candidatesFromCsv(c.rows, profileDraft, `csv-${c.name}`), error: '' };
       if (c?.kind === 'activity') {
         if (c.accounts.length > 1 && !accountNo) return { list: [], error: '' };
-        if (needsRates && !rates?.map) return { list: [], error: rates?.error ?? '' };
-        return { list: candidatesFromActivity(c.rows, { accountNo: accountNo || undefined, rates: rates?.map, batchId: `xlsx-${c.name}` }), error: '' };
+        if (needsRates && !ratesNow?.map) return { list: [], error: ratesNow?.error ?? '' };
+        return { list: candidatesFromActivity(c.rows, { accountNo: accountNo || undefined, rates: ratesNow?.map, batchId: `xlsx-${c.name}`, date1904: c.date1904 }), error: '' };
       }
     } catch (e) { return { list: [], error: (e as Error).message }; }
     return { list: [], error: '' };
@@ -233,11 +241,20 @@
         applied = cp.applied.length;
       }
       const squared = adjust && fileCheck?.loan && fileCheck.delta !== 0 ? fileCheck
-        : valueCheck && valueCheck.delta !== 0 ? { delta: valueCheck.delta, date: todayKey() } : null;
+        : valueCheck && 'delta' in valueCheck && valueCheck.delta !== 0 ? { delta: valueCheck.delta, date: todayKey() } : null;
       adjust = false;
       await app.applyEdits(squared ? [...edits, ...app.adjustmentEdits(accountId, squared.delta, squared.date)] : edits, `import ${n} rows`);
       if (c.kind === 'ofx' && c.statement.accountRef) await app.rememberAccountRef(accountId, c.statement.accountRef);
       if (c.kind === 'activity' && accountNo) await app.rememberAccountRef(accountId, accountNo);
+      // A file of several accounts stays for the ones not imported yet.
+      const left = c.kind === 'activity' ? c.accounts.filter((a) => a !== accountNo) : [];
+      if (c.kind === 'activity' && c.accounts.length > 1 && left.length) {
+        undoToast(plan.summary);
+        plan = null;
+        queue = [{ ...c, accounts: left }, ...queue.slice(1)];
+        pickAccount();
+        return;
+      }
       undoToast(applied ? `${plan.summary}; ${applied} shared claims applied` : plan.summary);
       plan = null;
       next();
@@ -406,8 +423,10 @@
               {#each current.accounts as no (no)}<option value={no}>{no}</option>{/each}
             </select></label></p>
         {/if}
-        {#if current.kind === 'activity' && needsRates && !rates?.map && !rates?.error}<p class="dim" data-testid="inv-rates-loading">Getting US dollar rates from the Bank of Canada…</p>{/if}
+        {#if current.kind === 'activity' && needsRates && !ratesNow?.map && !ratesNow?.error}<p class="dim" data-testid="inv-rates-loading">Getting US dollar rates from the Bank of Canada…</p>{/if}
         {#if candidates.error}<p class="error" data-testid="candidates-error">{candidates.error}</p>{/if}
+        {#if current.kind === 'activity' && ratesNow?.error}<p><button data-testid="inv-rates-retry" onclick={() => ratesAttempt++}>Retry</button></p>{/if}
+        {#if !plan}<p><button data-testid="skip-file" onclick={next}>Skip this file</button></p>{/if}
         {#if candidates.list.length}
           <p>
             <label>Into account
@@ -433,13 +452,15 @@
             {#if current.kind === 'activity'}
               <p class="adjust">
                 <label>Current value of the account <input data-testid="inv-value" inputmode="decimal" placeholder="from the broker's site" bind:value={valueText} /></label>
-                {#if valueCheck}
+                {#if valueCheck && 'error' in valueCheck}
+                  <span data-testid="inv-value-error" class="error">{valueCheck.error}</span>
+                {:else if valueCheck}
                   <span data-testid="inv-adjust-note" class="dim">
                     {#if valueCheck.delta === 0}Matches; nothing to book.{:else}Books a {valueCheck.delta > 0 ? 'gain' : 'loss'} of {formatMoney(Math.abs(valueCheck.delta))} dated today, as a balance adjustment.{/if}
                   </span>
                 {/if}
               </p>
-              {#if rates?.map}<p class="dim small" data-testid="inv-rates-credit">US dollar rows converted at daily rates from the Bank of Canada.</p>{/if}
+              {#if ratesNow?.map}<p class="dim small" data-testid="inv-rates-credit">US dollar rows converted at daily rates from the Bank of Canada.</p>{/if}
             {/if}
             <table>
               <thead><tr><th>Date</th><th>Description</th><th class="money">Amount</th><th>Result</th></tr></thead>
@@ -452,7 +473,7 @@
                 {/each}
               </tbody>
             </table>
-            <p><button data-testid="commit-import" class="primary" disabled={busy} onclick={() => void commitPlan()}>Import</button> <button data-testid="skip-file" onclick={next}>Skip this file</button></p>
+            <p><button data-testid="commit-import" class="primary" disabled={busy || (!!valueCheck && 'error' in valueCheck)} onclick={() => void commitPlan()}>Import</button> <button data-testid="skip-file" onclick={next}>Skip this file</button></p>
           {/if}
         {/if}
       {/if}

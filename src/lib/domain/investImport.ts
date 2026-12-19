@@ -27,7 +27,10 @@ export function isActivityHeader(header: string[]): boolean {
   return REQUIRED.every((c) => names.has(COLUMNS[c]));
 }
 
-interface ActivityRow { line: number; cells: Record<Column, string>; key: string }
+interface ActivityRow { line: number; cells: Record<Column, string> }
+
+/** The choice standing for rows with no Account # in a file whose other rows have one. */
+export const NO_ACCOUNT = '(no Account #)';
 
 /**
  * The data rows under the header, each with its 1-based line in the sheet.
@@ -41,15 +44,20 @@ export function activityRows(rows: string[][]): ActivityRow[] | null {
   return rows.slice(at + 1).flatMap((r, i) => {
     if (r.every((c) => !c.trim())) return [];
     const cells = Object.fromEntries((Object.keys(COLUMNS) as Column[]).map((c) => [c, col[c] < 0 ? '' : (r[col[c]] ?? '').trim()])) as Record<Column, string>;
-    // Every column but the account's type, which a broker may rename without the row changing.
-    const key = r.filter((_, j) => j !== col.accountType).map((c) => c.trim()).join('|');
-    return [{ line: at + i + 2, cells, key }];
+    // A total or a note under the table has no action and no date; it is not activity.
+    if (!cells.action && !/\d/.test(cells.date)) return [];
+    return [{ line: at + i + 2, cells }];
   });
 }
 
-/** Each Account # the file holds, in file order. */
+/**
+ * Each Account # the file holds, in file order, with NO_ACCOUNT for rows that have none when
+ * others do. A file with no Account # at all lists nothing: all its rows are one account.
+ */
 export function activityAccounts(rows: string[][]): string[] {
-  return [...new Set((activityRows(rows) ?? []).map((r) => r.cells.account).filter(Boolean))];
+  const all = (activityRows(rows) ?? []).map((r) => r.cells.account);
+  if (!all.some(Boolean)) return [];
+  return [...new Set(all.map((a) => a || NO_ACCOUNT))];
 }
 
 const isUsd = (r: ActivityRow) => /^usd$/i.test(r.cells.currency);
@@ -68,11 +76,14 @@ function isTrade(r: ActivityRow): boolean {
   return !!r.cells.symbol && !!qty && /^(buy|sell|bought|sold)/i.test(r.cells.action);
 }
 
-function rowDate(r: ActivityRow, textFormat: string | null): IsoDate {
+/** A stored day count from a plausible year (about 1955 to 2119), not a YYYYMMDD date. */
+const isSerial = (s: string) => /^\d+(\.\d+)?$/.test(s) && Number(s) >= 20000 && Number(s) < 80000;
+
+function rowDate(r: ActivityRow, textFormat: string | null, date1904: boolean): IsoDate {
   const s = r.cells.date;
-  // Spreadsheet programs store a date as days since 1899-12-30.
-  if (/^\d+(\.\d+)?$/.test(s) && Number(s) > 20000) return addDays('1899-12-30', Math.floor(Number(s)));
-  const iso = /^(\d{4}-\d{2}-\d{2})\b/.exec(s)?.[1];
+  // Spreadsheet programs store a date as days since 1899-12-30, or since 1904-01-01 in old Mac workbooks.
+  if (isSerial(s)) return addDays(date1904 ? '1904-01-01' : '1899-12-30', Math.floor(Number(s)));
+  const iso = /^(\d{4}-\d{2}-\d{2})(?:$|[T\s])/.exec(s)?.[1];
   const date = iso ?? (textFormat ? parseDateWith(textFormat, s.split(/\s+\d{1,2}:\d{2}/)[0]!) : null);
   if (!date) throw new Error(`Row ${r.line}: cannot read the date "${s}".`);
   return date;
@@ -97,12 +108,13 @@ function tradeNote(r: ActivityRow): string {
   const qty = number(r.cells.quantity) ?? 0;
   const sold = /^(sell|sold)/i.test(r.cells.action) || (!/^(buy|bought)/i.test(r.cells.action) && qty < 0);
   const price = number(r.cells.price);
-  const what = `${sold ? 'Sold' : 'Bought'} ${Math.abs(qty)} ${r.cells.symbol || r.cells.description}`.trim();
+  // Rounded to 8 places so binary float noise (0.30000000000000004) never reaches the note.
+  const what = `${sold ? 'Sold' : 'Bought'} ${Number(Math.abs(qty).toFixed(8))} ${r.cells.symbol || r.cells.description}`.trim();
   return price === null ? what : `${what} at ${isUsd(r) ? 'US$' : ''}${money(price)}`;
 }
 
 function dateFormatOf(rows: ActivityRow[]): string | null {
-  const texts = rows.map((r) => r.cells.date).filter((s) => s && !/^\d+(\.\d+)?$/.test(s) && !/^\d{4}-\d{2}-\d{2}/.test(s));
+  const texts = rows.map((r) => r.cells.date).filter((s) => s && !isSerial(s) && !/^\d{4}-\d{2}-\d{2}/.test(s));
   return detectDateFormat(texts.map((s) => s.split(/\s+\d{1,2}:\d{2}/)[0]!));
 }
 
@@ -120,7 +132,7 @@ export function rateOn(rates: Map<IsoDate, number>, date: IsoDate): number | nul
 function forAccount(rows: string[][], accountNo?: string): ActivityRow[] {
   const all = activityRows(rows);
   if (!all) throw new Error('That spreadsheet is not an activity export Magpie can read.');
-  return accountNo ? all.filter((r) => r.cells.account === accountNo) : all;
+  return accountNo ? all.filter((r) => (r.cells.account || NO_ACCOUNT) === accountNo) : all;
 }
 
 /**
@@ -128,10 +140,10 @@ function forAccount(rows: string[][], accountNo?: string): ActivityRow[] {
  * a weekend or holiday finds the business day before) to the last.
  * @returns null when no row needs a rate, so a CAD-only file makes no request.
  */
-export function usdRange(rows: string[][], accountNo?: string): { start: IsoDate; end: IsoDate } | null {
+export function usdRange(rows: string[][], accountNo?: string, date1904 = false): { start: IsoDate; end: IsoDate } | null {
   const list = forAccount(rows, accountNo);
   const format = dateFormatOf(list);
-  const dates = list.filter((r) => isUsd(r) && !isTrade(r) && cents(r) !== 0).map((r) => rowDate(r, format)).sort();
+  const dates = list.filter((r) => isUsd(r) && !isTrade(r) && cents(r) !== 0).map((r) => rowDate(r, format, date1904)).sort();
   return dates.length ? { start: addDays(dates[0]!, -10), end: dates[dates.length - 1]! } : null;
 }
 
@@ -139,16 +151,21 @@ export function usdRange(rows: string[][], accountNo?: string): { start: IsoDate
  * Import candidates for one account's rows.
  * @param opts.accountNo Only rows with this Account #; every row when absent.
  * @param opts.rates USD/CAD rates by date, for US-dollar cash rows.
+ * @param opts.date1904 The workbook counts days from 1904 (readXlsxBook says).
  * @throws Error naming the sheet row, for an unreadable date or amount, or a US-dollar cash
  *   row with no rate on or before its date.
  */
-export function candidatesFromActivity(rows: string[][], opts: { accountNo?: string; rates?: Map<IsoDate, number>; batchId: string }): ImportCandidate[] {
+export function candidatesFromActivity(rows: string[][], opts: { accountNo?: string; rates?: Map<IsoDate, number>; batchId: string; date1904?: boolean }): ImportCandidate[] {
   const list = forAccount(rows, opts.accountNo);
   const format = dateFormatOf(list);
   const seen = new Map<string, number>();
   return list.map((r) => {
-    const date = rowDate(r, format);
-    const base = fnv1a(r.key);
+    const date = rowDate(r, format, !!opts.date1904);
+    // Built from the named columns, read into one form, so the same row keeps its id when a
+    // broker adds or moves columns or stores a date or number differently.
+    const num = (v: string) => { const n = number(v); return n === null ? v : String(Number(n.toFixed(8))); };
+    const c = r.cells;
+    const base = fnv1a([date, c.action, c.symbol, c.description, num(c.quantity), num(c.price), cents(r), c.currency.toUpperCase(), c.account].join('|'));
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     let amount: Cents = 0;

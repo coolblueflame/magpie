@@ -76,12 +76,47 @@ test('a file with only Canadian-dollar rows asks the Bank of Canada nothing; a f
   await page.getByTestId('imp-account').selectOption({ label: 'Brokerage' });
   await expect(page.getByTestId('imp-summary')).toContainText('1 new');
   expect(asked).toBe(0);
+  // After one account is imported the file stays for the other, now the only one, so it is taken without asking.
+  await page.getByTestId('commit-import').click();
+  await expect(page.getByTestId('inv-account-no')).toHaveCount(0);
+  await page.getByTestId('imp-account').selectOption({ label: 'Brokerage' });
+  await expect(page.getByTestId('imp-summary')).toContainText('1 in file: 0 already imported, 0 matched, 1 new');
+  expect(asked).toBe(0);
 });
 
-test('when the Bank of Canada cannot be reached, a file with US-dollar rows cannot be imported', async ({ page }) => {
-  await page.route(VALET, (route) => route.abort());
+test('when the Bank of Canada cannot be reached the file waits: Retry asks again, Skip moves on', async ({ page }) => {
+  let reachable = false;
+  await page.route(VALET, (route) => reachable
+    ? route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ observations: [{ d: '2026-11-06', FXUSDCAD: { v: '1.4113' } }] }) })
+    : route.abort());
   await reset(page);
   await choose(page, ROWS);
   await expect(page.getByTestId('candidates-error')).toHaveText('Could not reach the Bank of Canada.');
   await expect(page.getByTestId('commit-import')).toHaveCount(0);
+  await expect(page.getByTestId('skip-file')).toBeVisible();
+  reachable = true;
+  await page.getByTestId('inv-rates-retry').click();
+  await page.getByTestId('imp-account').selectOption({ label: 'Brokerage' });
+  await expect(page.getByTestId('imp-summary')).toContainText('3 new');
+  await page.getByTestId('skip-file').click();
+  await expect(page.getByTestId('imp-summary')).toHaveCount(0);
+});
+
+test('a current value Magpie cannot read stops the import and says so', async ({ page }) => {
+  await page.route(VALET, (route) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ observations: [{ d: '2026-11-06', FXUSDCAD: { v: '1.4113' } }] }) }));
+  await reset(page);
+  await choose(page, ROWS);
+  await page.getByTestId('imp-account').selectOption({ label: 'Brokerage' });
+  await page.getByTestId('inv-value').fill('12 345,67');
+  await expect(page.getByTestId('inv-value-error')).toHaveText('Magpie cannot read that amount; type it as 12345.67.');
+  await expect(page.getByTestId('commit-import')).toBeDisabled();
+  await page.getByTestId('inv-value').fill('');
+  await expect(page.getByTestId('commit-import')).toBeEnabled();
+});
+
+test('an old Excel file is named as such instead of offered as a CSV', async ({ page }) => {
+  await reset(page);
+  await page.getByTestId('file-any').setInputFiles({ name: 'old.xls', mimeType: 'application/vnd.ms-excel', buffer: Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0, 0, 0]) });
+  await expect(page.locator('.import')).toContainText('an Excel 97-2003 file; save it as .xlsx');
+  await expect(page.getByTestId('start-mapping')).toHaveCount(0);
 });

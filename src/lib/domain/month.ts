@@ -42,13 +42,13 @@ export function dayLabel(date: IsoDate): string {
   return `${NAMES[Number(date.slice(5, 7)) - 1]} ${Number(date.slice(8, 10))}, ${date.slice(0, 4)}`;
 }
 
-/** Today's ISO date in local time; toISOString would give the UTC day, which is tomorrow every evening in the Americas. */
 /** The date `n` days after `date` (before it for a negative `n`), on the calendar, no time zone involved. */
 export function addDays(date: IsoDate, n: number): IsoDate {
   const t = new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)) + n));
   return t.toISOString().slice(0, 10);
 }
 
+/** Today's ISO date in local time; toISOString would give the UTC day, which is tomorrow every evening in the Americas. */
 export function todayKey(d: Date = new Date()): IsoDate {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

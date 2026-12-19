@@ -16,8 +16,9 @@ async function deflateRaw(data: Uint8Array): Promise<Uint8Array> {
 /**
  * A zip of the given text entries. The CRC is left 0: the reader does not check it.
  * @param deflate Compress each entry (method 8) instead of storing it (method 0).
+ * @param zip64 Write the central directory's sizes as 0xFFFFFFFF with the real ones in a zip64 extra field.
  */
-export async function zipBytes(entries: Record<string, string>, deflate = false): Promise<Uint8Array> {
+export async function zipBytes(entries: Record<string, string>, deflate = false, zip64 = false): Promise<Uint8Array> {
   const local: number[] = [];
   const central: number[] = [];
   let count = 0;
@@ -29,9 +30,11 @@ export async function zipBytes(entries: Record<string, string>, deflate = false)
     const method = deflate ? 8 : 0;
     local.push(...u32(0x04034b50), ...u16(20), ...u16(0), ...u16(method), ...u16(0), ...u16(0), ...u32(0),
       ...u32(data.length), ...u32(raw.length), ...u16(nameBytes.length), ...u16(0), ...nameBytes, ...data);
-    central.push(...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0), ...u16(method), ...u16(0), ...u16(0), ...u32(0),
-      ...u32(data.length), ...u32(raw.length), ...u16(nameBytes.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0),
-      ...u32(offset), ...nameBytes);
+    const extra = zip64 ? [...u16(0x0001), ...u16(16), ...u32(raw.length), ...u32(0), ...u32(data.length), ...u32(0)] : [];
+    const size = (n: number) => (zip64 ? u32(0xffffffff) : u32(n));
+    central.push(...u32(0x02014b50), ...u16(45), ...u16(45), ...u16(0), ...u16(method), ...u16(0), ...u16(0), ...u32(0),
+      ...size(data.length), ...size(raw.length), ...u16(nameBytes.length), ...u16(extra.length), ...u16(0), ...u16(0), ...u16(0), ...u32(0),
+      ...u32(offset), ...nameBytes, ...extra);
     count++;
   }
   const end = [...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(count), ...u16(count), ...u32(central.length), ...u32(local.length), ...u16(0)];
