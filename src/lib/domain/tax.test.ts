@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { sharedLines } from './shares';
-import { carryTax, subtotalOf, taxProblem } from './tax';
+import { carryTax, shareReceiptTax, subtotalOf, taxProblem } from './tax';
 import type { Line } from './types';
 
 describe('carryTax', () => {
@@ -42,6 +42,20 @@ describe('carryTax', () => {
   test('changes nothing when no line before had tax', () => {
     const after: Line[] = [{ amount: -1000, memo: '', categoryId: 'c' }];
     expect(carryTax([{ amount: -1000, memo: '', categoryId: 'c' }], after)).toEqual(after);
+  });
+});
+
+describe('shareReceiptTax', () => {
+  test('a lone line\'s tax is the receipt\'s: the share takes it over the receipt\'s total, not what the row paid', () => {
+    const before: Line[] = [{ amount: -4000, memo: '', categoryId: 'c', tax: { gst: 500, pst: 0 } }];
+    const after: Line[] = [{ amount: -6500, memo: '', categoryId: 'c' }, { amount: 2500, memo: '', transferAccountId: 'p' }];
+    expect(shareReceiptTax(before, after, 10000)[0]!.tax).toEqual({ gst: 325, pst: 0 });
+    expect(shareReceiptTax(before, after, 10000)[1]!.tax).toBeUndefined();
+  });
+  test('a row already split carries its lines\' tax as carryTax does', () => {
+    const before: Line[] = [{ amount: -6000, memo: '', categoryId: 'c', tax: { gst: 300, pst: 0 } }, { amount: -4000, memo: '', transferAccountId: 'p' }];
+    const after: Line[] = [{ amount: -5000, memo: '', categoryId: 'c' }, { amount: -5000, memo: '', transferAccountId: 'p' }];
+    expect(shareReceiptTax(before, after, 10000)).toEqual(carryTax(before, after));
   });
 });
 

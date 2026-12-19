@@ -169,8 +169,20 @@
   const taxTyped = $derived([gstText, pstText, ...lineGst, ...linePst].some((t) => t.trim() !== ''));
   // Open while the row has tax or a chosen category keeps receipt photos; what is typed never hides.
   const taxShown = $derived(taxOpen || taxTyped || keepByCategory);
-  /** The boxes hold the whole receipt's tax while a share is being chosen or a person paid. */
-  const taxIsReceipts = $derived(!d.split && (!!sharedChoice || paidByPerson));
+  /**
+   * One-line boxes hold the whole receipt's tax while the row is a share of a receipt (a share
+   * chosen, or a receipt total a person paid); otherwise, and per line when split, the line's own.
+   * Every switch between the two converts what is in the boxes, so their number keeps its meaning.
+   */
+  const receiptMode = () => !!sharedChoice || (paidByPerson && !!typedReceipt);
+  const taxIsReceipts = $derived(!d.split && receiptMode());
+  /** The receipt's whole total, and the part of it this row's one line holds, in cents. */
+  const receiptWhole = () => (paidByPerson && typedReceipt ? typedReceipt.total : storedTx?.shared?.total ?? Math.abs(total));
+  const yourPart = () => (paidByPerson && typedReceipt ? shareSplit(typedReceipt.total, typedReceipt.percent).mine : Math.abs(total));
+  function rescale(text: string, k: number): string {
+    const c = parseCents(text);
+    return c === null || !Number.isFinite(k) ? text : formatCents(Math.round(c * k));
+  }
 
   function taxFrom(gst: string, pst: string): Tax | undefined {
     if (!gst.trim() && !pst.trim()) return undefined;
@@ -190,9 +202,10 @@
       }) };
     }
     let t = taxFrom(gstText, pstText);
-    // A purchase a person paid keeps your share of the receipt's tax, as the outflow is your share of its total.
-    if (t && paidByPerson && typedReceipt && total !== 0) {
-      const k = Math.abs(total) / typedReceipt.total;
+    // A purchase a person paid keeps your share of the receipt's tax, as the row is your share of its
+    // total. A shared row's receipt tax is scaled by the store, which knows the share's lines.
+    if (t && paidByPerson && typedReceipt) {
+      const k = yourPart() / typedReceipt.total;
       t = { gst: Math.round(t.gst * k), pst: Math.round(t.pst * k) };
     }
     return t ? { ...rest, tax: t } : rest;
@@ -222,17 +235,21 @@
       d.split = true;
       d.lines = [{ target: d.target, amount: total, memo: '' }, { target: { type: 'none' }, amount: 0, memo: '' }];
       lineText = [formatCents(Math.abs(total)), ''];
-      // The first line starts as the whole row, so the row's tax goes with it.
-      lineGst = [gstText, ''];
-      linePst = [pstText, ''];
+      // The first line starts as the whole row, so the row's tax goes with it, as that line's own.
+      const k = receiptMode() ? yourPart() / receiptWhole() : 1;
+      lineGst = [rescale(gstText, k), ''];
+      linePst = [rescale(pstText, k), ''];
       gstText = pstText = '';
     } else {
+      const first = Math.abs(d.lines[0]?.amount ?? 0);
       d.split = false;
       d.target = d.lines[0]?.target ?? { type: 'none' };
       d.lines = [];
       lineText = [];
-      gstText = lineGst[0] ?? '';
-      pstText = linePst[0] ?? '';
+      // Back on one line of a share, the boxes speak for the whole receipt again.
+      const k = receiptMode() && first ? receiptWhole() / first : 1;
+      gstText = rescale(lineGst[0] ?? '', k);
+      pstText = rescale(linePst[0] ?? '', k);
       lineGst = [];
       linePst = [];
     }

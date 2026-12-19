@@ -30,8 +30,8 @@
       : chosen.length ? ''
         : pickedSet.size || month ? `No spending to export in ${month ? monthLabel(month) : 'the ticked rows'}` : 'Tick the rows to export');
 
-  /** Found before building, shown until "Export anyway" or "Cancel". */
-  let pending = $state<{ problems: Problem[]; lines: ReportLine[]; bytes: Map<string, Uint8Array> } | null>(null);
+  /** Problems found before building, shown until "Export anyway" or "Cancel". */
+  let pending = $state<{ problems: Problem[] } | null>(null);
   let busy = $state(false);
   let error = $state('');
 
@@ -49,31 +49,47 @@
     });
   }
 
+  /** The rows as they are now, every photo's bytes, and what is worth a look. */
+  async function gather() {
+    const lines = linesOf(chosen);
+    // Every photo's bytes before building, so a photo this device can't get is named first.
+    const bytes = new Map<string, Uint8Array>();
+    const missing = new Set<string>();
+    for (const id of lines.flatMap((l) => l.photoIds)) {
+      const got = await app.photoData(id);
+      if (got.ok) bytes.set(id, got.data); else missing.add(id);
+    }
+    return { lines, bytes, problems: reportProblems(lines, missing) };
+  }
+  const problemKey = (p: Problem) => `${p.key}|${p.kind}`;
+
   async function start() {
     if (busy || blocked) return;
     busy = true;
     error = '';
     try {
-      const lines = linesOf(chosen);
-      // Every photo's bytes now, so a photo this device can't get is named before anything is built.
-      const bytes = new Map<string, Uint8Array>();
-      const missing = new Set<string>();
-      for (const id of lines.flatMap((l) => l.photoIds)) {
-        const got = await app.photoData(id);
-        if (got.ok) bytes.set(id, got.data); else missing.add(id);
-      }
-      const problems = reportProblems(lines, missing);
-      if (problems.length) pending = { problems, lines, bytes };
+      const { lines, bytes, problems } = await gather();
+      if (problems.length) pending = { problems };
       else await build(lines, bytes);
     } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
 
+  /**
+   * Rows can be edited while the list is open, so the export is gathered again: fixed problems
+   * drop out, and a problem not yet shown is listed instead of exported past.
+   */
   async function anyway() {
     if (!pending || busy) return;
-    const { lines, bytes } = pending;
-    pending = null;
+    const seen = new Set(pending.problems.map(problemKey));
     busy = true;
-    try { await build(lines, bytes); } catch (e) { error = (e as Error).message; } finally { busy = false; }
+    error = '';
+    try {
+      if (blocked) { pending = null; return; }
+      const { lines, bytes, problems } = await gather();
+      if (problems.some((p) => !seen.has(problemKey(p)))) { pending = { problems }; return; }
+      pending = null;
+      await build(lines, bytes);
+    } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
 
   async function build(lines: ReportLine[], bytes: Map<string, Uint8Array>) {

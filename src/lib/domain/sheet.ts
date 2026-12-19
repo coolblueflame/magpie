@@ -11,7 +11,7 @@ import { matchTransactions } from './matcher';
 import { parseCents } from './money';
 import { parseDateWith } from './csvImport';
 import { sharedLines, shareSplit } from './shares';
-import { carryTax } from './tax';
+import { shareReceiptTax } from './tax';
 import type { Account, Cents, IsoDate, ShareClaim, Transaction } from './types';
 import { fnv1a } from './ynab';
 
@@ -172,7 +172,7 @@ export function planClaims(openClaims: ShareClaim[], transactions: Transaction[]
     const tx = txById.get(p.incomingId)!;
     const claim = claimsById.get(p.existingId)!;
     const categoryId = tx.lines[0]!.categoryId;
-    const lines = carryTax(tx.lines, sharedLines(tx.amount, claim.total, claim.percent, categoryId, personAccountId));
+    const lines = shareReceiptTax(tx.lines, sharedLines(tx.amount, claim.total, claim.percent, categoryId, personAccountId), claim.total);
     const needsCategory = lines.some((l) => !l.transferAccountId && !l.categoryId);
     edits.push({ table: 'transactions', id: tx.id, patch: { lines, shared: { accountId: personAccountId, percent: claim.percent, total: claim.total }, status: needsCategory ? 'new' : 'ok' } });
     edits.push({ table: 'claims', id: claim.id, patch: { status: 'applied', transactionId: tx.id } });

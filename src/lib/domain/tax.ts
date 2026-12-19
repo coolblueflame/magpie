@@ -55,3 +55,17 @@ export function carryTax(before: Line[], after: Line[]): Line[] {
   }
   return out;
 }
+
+/**
+ * `carryTax` for a row becoming a share of a receipt. A row of one line carries the tax printed on
+ * the whole receipt, and the user may have paid only part of it (a sheet row both paid toward), so
+ * the user's line takes that tax scaled by its amount over the receipt's total, not over what the
+ * row paid. A row already split carries its lines' own tax, as `carryTax` does.
+ *
+ * @param receiptTotal The receipt's whole total in cents, positive.
+ */
+export function shareReceiptTax(before: Line[], after: Line[], receiptTotal: Cents): Line[] {
+  const only = before.length === 1 ? before[0]! : undefined;
+  if (!only?.tax || !receiptTotal) return carryTax(before, after);
+  return carryTax([{ ...only, amount: (only.amount < 0 ? -1 : 1) * Math.abs(receiptTotal) }], after);
+}

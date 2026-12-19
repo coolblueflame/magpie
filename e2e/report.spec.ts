@@ -176,6 +176,27 @@ test('export downloads a zip with the PDF and numbered photos, then marks the ro
   await expect(page.getByTestId(`cv-reported-${b!.key}`)).toContainText('Reported ');
 });
 
+test('a row fixed while the problem list is open is exported as it is now', async ({ page }) => {
+  await resetWithSeed(page);
+  const jpeg = await receiptJpeg(page);
+  await setReport(page);
+  const [a, b] = await groceries(page);
+  await photoAndTax(page, a!.key, jpeg);
+  await page.getByTestId(`cv-pick-${a!.key}`).check();
+  await page.getByTestId(`cv-pick-${b!.key}`).check();
+  await page.getByTestId('cv-export').click();
+  await expect(page.getByTestId('cv-export-problems')).toContainText('No tax entered: ');
+  // The list stays open while the second row gets its tax.
+  await page.getByTestId(`cv-row-${b!.key}`).locator('td.date').click();
+  await page.getByTestId('ed-tax').click();
+  await page.getByTestId('ed-gst').fill('7.77');
+  await page.getByTestId('ed-save').click();
+  await expect(page.getByTestId('ed-save')).toHaveCount(0);
+  const { zip } = await download(page, () => page.getByTestId('cv-export-anyway').click());
+  const pdf = [...zip.entries()].find(([k]) => k.endsWith('.pdf'))![1].toString('latin1');
+  expect(pdf).toContain('(7.77) Tj');
+});
+
 test('nothing to fix exports straight away', async ({ page }) => {
   await resetWithSeed(page);
   const jpeg = await receiptJpeg(page);

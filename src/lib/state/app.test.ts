@@ -1321,6 +1321,25 @@ describe('AppStore: shared sheet link', () => {
     expect(after.amount).toBe(-4500);
   });
 
+  test('sharing a row a both-paid sheet claim matches keeps your share of the receipt\'s tax', async () => {
+    const { s, tx, partner } = await sheetStore();
+    await s.applyEdits([{ table: 'claims', id: 'kb', create: { date: '2026-12-03', total: 10000, paid: 2899, percent: 35, description: 'Grocer', status: 'open' } as Omit<Row, keyof Row> }], 'setup');
+    const draft = { ...draftFromTransaction(s.transactionsSnap.find((t) => t.id === tx.id)!), tax: { gst: 500, pst: 0 } };
+    await s.updateTransaction(tx.id, draft, undefined, { accountId: partner.id, percent: 35 });
+    const own = s.state.transactions.find((t) => t.id === tx.id)!.lines.find((l) => !l.transferAccountId)!;
+    // Your 65% of the 100.00 receipt: 65.00 and 3.25 of its 5.00 GST.
+    expect(own).toMatchObject({ amount: -6500, tax: { gst: 325, pst: 0 } });
+  });
+
+  test('merging a receipt onto a partner\'s sheet row scales the row\'s tax to the new share', async () => {
+    const { s, partner } = await sheetStore(false);
+    const ptx = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 3900, tax: { gst: 195, pst: 0 } }, 'Pet Store');
+    await s.applyEdits([{ table: 'sheetRows', id: 'sh_p', create: { year: '2026', owner: 'sheet', transactionId: ptx.id, seen: 'h' } as Omit<Row, keyof Row> }], 'setup');
+    await s.mergeReceipt(ptx.id, emptyDraft(partner.id, '2026-12-05'), '', { total: 8000, percent: 25 });
+    // 195 on 3900, moved to the share of 6000: 300.
+    expect(s.state.transactions.find((x) => x.id === ptx.id)!.lines[0]).toMatchObject({ amount: -6000, tax: { gst: 300, pst: 0 } });
+  });
+
   test('mergeReceipt onto a partner row: the amount is the share of the total, and a different typed amount is refused', async () => {
     const { s, partner } = await sheetStore(false);
     const ptx = await s.addTransaction({ ...emptyDraft(partner.id, '2026-12-05'), outflow: 3900 }, 'Pet Store');
@@ -1459,8 +1478,21 @@ describe('AppStore: tax survives every rebuild', () => {
     await taxOn(s, 'seed_t13', { gst: 600, pst: 0 });
     await s.commitEdits([{ table: 'claims', id: 'k1', create: { date: '2026-09-03', total: 20000, paid: 12345, percent: 50, description: 'Grocer', status: 'open' } }], 'claim');
     await s.applyClaim('k1', 'seed_t13', person.id);
-    // 600 on 12345, moved to the share of 10000: 486.
-    expect(line(s, 'seed_t13')).toMatchObject({ amount: -10000, tax: { gst: 486, pst: 0 } });
+    // The row's tax is the receipt's: 600 on the 20000 both paid, your share 10000 of it: 300.
+    expect(line(s, 'seed_t13')).toMatchObject({ amount: -10000, tax: { gst: 300, pst: 0 } });
+  });
+  test('a tax typed onto a shared row in quick add goes on your line, scaled from the receipt; a row split across categories refuses it', async () => {
+    const s = await seeded();
+    const person = await s.addAccount('Roomie', 'person', true);
+    const t = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-01'), outflow: 10000, target: { type: 'category', categoryId: 'cat_groc' } }, 'Shop', { accountId: person.id, percent: 40 });
+    await s.mergeReceipt(t.id, { ...emptyDraft('acc_chq', '2026-12-01'), tax: { gst: 500, pst: 0 } }, '', null);
+    expect(line(s, t.id)).toMatchObject({ amount: -6000, tax: { gst: 300, pst: 0 } });
+    const split = await s.addTransaction({ ...emptyDraft('acc_chq', '2026-12-02'), outflow: 3000, split: true, lines: [
+      { target: { type: 'category', categoryId: 'cat_groc' }, amount: -1000, memo: '' },
+      { target: { type: 'category', categoryId: 'cat_fun' }, amount: -2000, memo: '' },
+    ] }, 'Shop');
+    await expect(s.mergeReceipt(split.id, { ...emptyDraft('acc_chq', '2026-12-02'), tax: { gst: 100, pst: 0 } }, '', null))
+      .rejects.toThrow('This row is split across categories. Open it to put the tax on its lines.');
   });
   test('merging a receipt keeps the row\'s tax, and a typed tax replaces it', async () => {
     const s = await seeded();

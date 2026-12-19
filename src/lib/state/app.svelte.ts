@@ -25,7 +25,7 @@ import { photosFollow, photosMove, type KeptPhoto } from '../domain/photos';
 import { photoPath } from '../sync/photos';
 import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
-import { carryTax } from '../domain/tax';
+import { carryTax, shareReceiptTax } from '../domain/tax';
 import { REPORT_DEFAULTS } from '../domain/expenseReport';
 import { nanoid } from 'nanoid';
 import { monthKeyOf } from '../domain/month';
@@ -713,8 +713,8 @@ export class AppStore {
       const total = claim?.total ?? existing?.shared?.total ?? -fields.amount;
       // A both-paid claim's percent is the sheet's to set; one the user paid alone takes the percent chosen here.
       if (claim && claim.paid !== claim.total) shared = { ...shared, percent: claim.percent };
-      // A tax typed on the whole amount (the receipt's) moves to the user's share, scaled.
-      const lines = carryTax(fields.lines, sharedLines(fields.amount, total, shared.percent, categoryId, shared.accountId));
+      // A tax typed on the whole amount (the receipt's) moves to the user's share of the receipt.
+      const lines = shareReceiptTax(fields.lines, sharedLines(fields.amount, total, shared.percent, categoryId, shared.accountId), total);
       const own = accountsById.get(fields.accountId)!;
       const missing = lines.some((l) => !l.categoryId && needsCategory(l, own, l.transferAccountId ? accountsById.get(l.transferAccountId) : undefined));
       fields = { ...fields, lines, status: missing ? 'new' : 'ok', shared: { ...shared, total } };
@@ -794,11 +794,14 @@ export class AppStore {
       : base.split && amount !== existing.amount
         ? { split: false, target: first ? { type: 'category', categoryId: first } : { type: 'none' }, lines: [] }
         : { split: base.split, target: base.target, lines: base.lines };
+    // The row's own tax is carried onto the rebuilt lines below, scaled with them; a tax typed in
+    // quick add replaces it.
+    const { tax: _rowTax, ...untaxed } = base;
     const merged: TxDraft = {
-      ...base, ...lines,
+      ...untaxed, ...lines,
+      lines: typedLines ? lines.lines : lines.lines.map(({ tax: _lineTax, ...l }) => l),
       memo: draft.memo.trim() ? draft.memo.trim() : base.memo,
       outflow: amount < 0 ? -amount : 0, inflow: amount > 0 ? amount : 0,
-      // A tax typed in quick add replaces the row's; none typed keeps it.
       ...(draft.tax ? { tax: draft.tax } : {}),
     };
     const typedPayee = payeeName.trim() ? payeeName : undefined;
@@ -811,6 +814,17 @@ export class AppStore {
       ? await this.sheetShareEdits(id, this.draftBase(merged), this.draftPayeeName(merged, typedPayee), shared, existing)
       : { edits: [] as Edit[], claim: undefined };
     const { fields, edits } = this.resolveDraft(merged, typedPayee, shared, existing, sheet.claim);
+    const typedTax = !!draft.tax || (typedLines && draft.lines.some((l) => l.tax));
+    if (draft.tax && merged.split) {
+      // A one-line tax typed onto a row that stays split: the receipt's, for the user's one line.
+      if (fields.lines.filter((l) => !l.transferAccountId).length !== 1) throw new Error('This row is split across categories. Open it to put the tax on its lines.');
+      const whole = existing.shared?.total ?? Math.abs(fields.amount);
+      fields.lines = shareReceiptTax([{ amount: fields.amount, memo: '', tax: draft.tax }], fields.lines.map(({ tax: _t, ...l }) => l), whole);
+    } else if (!typedTax) {
+      fields.lines = fields.shared && !existing.shared
+        ? shareReceiptTax(existing.lines, fields.lines, fields.shared.total ?? Math.abs(fields.amount))
+        : carryTax(existing.lines, fields.lines);
+    }
     edits.push(...this.receiptLineEdits(fields.payeeId, edits, receiptLines));
     edits.push({ table: 'transactions', id, patch: fields as Partial<Row> }, ...sheet.edits);
     // `seen` rides along unchanged so that undo, after the sheet took the write, puts back the
@@ -994,7 +1008,7 @@ export class AppStore {
     if (claim.status !== 'open') throw new Error('That claim is no longer open.');
     if (tx.shared || this.state.claims.some((c) => c.transactionId === tx.id && c.status === 'applied')) throw new Error('That transaction is already shared.');
     const categoryId = tx.lines.find((l) => !l.transferAccountId)?.categoryId;
-    const lines = carryTax(tx.lines, sharedLines(tx.amount, claim.total, claim.percent, categoryId, personAccountId));
+    const lines = shareReceiptTax(tx.lines, sharedLines(tx.amount, claim.total, claim.percent, categoryId, personAccountId), claim.total);
     await this.commitEdits([
       { table: 'transactions', id: tx.id, patch: { lines, shared: { accountId: personAccountId, percent: claim.percent, total: claim.total }, status: categoryId ? 'ok' : 'new' } as Partial<Row> },
       { table: 'claims', id: claim.id, patch: { status: 'applied', transactionId: tx.id } as Partial<Row> },

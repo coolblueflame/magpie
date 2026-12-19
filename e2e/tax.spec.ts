@@ -125,3 +125,57 @@ test('a purchase a person paid keeps your share of the receipt\'s tax and shows 
   // Stored as your 3.00 of it; the box shows the receipt's again.
   await expect(page.getByTestId('ed-gst')).toHaveValue('5.00');
 });
+
+async function addRoomie(page: Page) {
+  await page.goto('./#/accounts');
+  await page.getByTestId('add-account').click();
+  await page.getByTestId('new-account-name').fill('Roomie');
+  await page.getByTestId('new-account-kind').selectOption('person');
+  await page.getByTestId('new-account-save').click();
+  await expect(page.locator('tr', { hasText: 'Roomie' })).toContainText('person');
+}
+
+test('unsplitting a shared row shows the receipt\'s tax and keeps your share of it', async ({ page }) => {
+  await resetWithSeed(page);
+  await addRoomie(page);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-account').selectOption('acc_card');
+  await page.getByTestId('ed-payee').fill('Example Shop');
+  await pick(page.getByTestId('ed-target'), 'cat:cat_groc');
+  await page.getByTestId('ed-outflow').fill('100.00');
+  await page.getByTestId('ed-shared-person').selectOption({ label: 'Roomie' });
+  await page.getByTestId('ed-shared-percent').fill('40');
+  await page.getByTestId('ed-tax').click();
+  await page.getByTestId('ed-gst').fill('5.00');
+  await page.getByTestId('ed-outflow').press('Enter');
+  await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(1);
+  await openGroceriesRow(page);
+  await expect(page.getByTestId('ed-line-0-gst')).toHaveValue('3.00');
+  await page.getByTestId('ed-split').click();
+  await expect(page.getByTestId('ed-gst')).toHaveValue('5.00');
+  await expect(page.getByTestId('ed-tax-share')).toBeVisible();
+  await page.getByTestId('ed-save').click();
+  await expect(page.getByTestId('ed-save')).toHaveCount(0);
+  await openGroceriesRow(page);
+  await expect(page.getByTestId('ed-line-0-gst')).toHaveValue('3.00');
+});
+
+test('a purchase a person paid: splitting turns the receipt\'s tax into the line\'s, and with no receipt total the boxes are the row\'s own', async ({ page }) => {
+  await resetWithSeed(page);
+  await addRoomie(page);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-account').selectOption({ label: 'Roomie' });
+  await pick(page.getByTestId('ed-target'), 'cat:cat_groc');
+  await page.getByTestId('ed-receipt-total').fill('100.00');
+  await page.getByTestId('ed-receipt-percent').fill('40');
+  await page.getByTestId('ed-tax').click();
+  await page.getByTestId('ed-gst').fill('5.00');
+  await expect(page.getByTestId('ed-tax-share')).toBeVisible();
+  await page.getByTestId('ed-receipt-total').fill('');
+  await expect(page.getByTestId('ed-tax-share')).toHaveCount(0);
+  await page.getByTestId('ed-receipt-total').fill('100.00');
+  await expect(page.getByTestId('ed-tax-share')).toBeVisible();
+  await page.getByTestId('ed-split').click();
+  // Your 60.00 of the 100.00 receipt carries 3.00 of its 5.00.
+  await expect(page.getByTestId('ed-line-0-gst')).toHaveValue('3.00');
+});
