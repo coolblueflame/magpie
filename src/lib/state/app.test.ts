@@ -1584,6 +1584,45 @@ describe('AppStore: photos', () => {
   const groceries = (date: string, outflow = 500) =>
     ({ ...emptyDraft('acc_chq', date), outflow, target: { type: 'category' as const, categoryId: 'cat_groc' } });
 
+  test('the inbox: photos added in one undo step, oldest first, data on the device, no transaction\'s photos', async () => {
+    const s = await seeded();
+    await s.addInboxPhotos([kept(1), kept(2)]);
+    const inbox = s.inboxPhotos;
+    expect(inbox.map((p) => [p.kind, p.transactionId, p.width])).toEqual([['inbox', undefined, 1201], ['inbox', undefined, 1202]]);
+    expect([...(await repoOf(s).getPhotoData(inbox[1]!.id))!]).toEqual([0xff, 0xd8, 2, 2, 2]);
+    expect(undoStack.entries.map((e) => e.label)).toEqual(['add 2 photos to the inbox']);
+    await undoStack.undo();
+    expect(s.inboxPhotos).toEqual([]);
+  });
+
+  test('an inbox photo leaves the inbox attached to a row or deleted, outside the undo stack, and comes back', async () => {
+    const s = await seeded();
+    const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
+    await s.addInboxPhotos([kept(1), kept(2)]);
+    undoStack.clear();
+    const [a, b] = s.inboxPhotos;
+    await s.inboxDone(a!.id, tx.id);
+    await s.inboxDone(b!.id);
+    expect(undoStack.entries).toEqual([]);
+    expect(s.inboxPhotos).toEqual([]);
+    expect(s.photosOf(tx.id).map((p) => [p.id, p.kind])).toEqual([[a!.id, 'receipt']]);
+    expect(s.state.photos.some((p) => p.id === b!.id && !p.deleted)).toBe(false);
+    await s.inboxBack(a!.id);
+    await s.inboxBack(b!.id);
+    expect(s.photosOf(tx.id)).toEqual([]);
+    expect(s.inboxPhotos.map((p) => p.id)).toEqual([a!.id, b!.id]);
+  });
+
+  test('removing an inbox photo is undoable', async () => {
+    const s = await seeded();
+    await s.addInboxPhotos([kept(1)]);
+    undoStack.clear();
+    await s.removeInboxPhoto(s.inboxPhotos[0]!.id);
+    expect(s.inboxPhotos).toEqual([]);
+    expect(await undoStack.undo()).toBe('remove a photo from the inbox');
+    expect(s.inboxPhotos).toHaveLength(1);
+  });
+
   test('attaching two photos keeps their data and rows; one undo removes both rows', async () => {
     const s = await seeded();
     const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');

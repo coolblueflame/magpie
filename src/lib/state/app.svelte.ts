@@ -1074,6 +1074,45 @@ export class AppStore {
     await this.commitEdits(await this.photoCreates(transactionId, kept), kept.length === 1 ? 'attach a photo' : `attach ${kept.length} photos`);
   }
 
+  /** Photos waiting in the receipt inbox, oldest first. */
+  get inboxPhotos(): Photo[] {
+    return this.state.photos.filter((p) => p.kind === 'inbox' && !p.deleted).sort((a, b) => (a.addedAt ?? 0) - (b.addedAt ?? 0));
+  }
+
+  /** Put photos in the receipt inbox, in one undo entry. Their data is stored first, as a kept photo's is. */
+  async addInboxPhotos(kept: KeptPhoto[]): Promise<void> {
+    if (!kept.length) return;
+    const edits: Edit[] = [];
+    const now = Date.now();
+    for (const [i, k] of kept.entries()) {
+      const id = nanoid();
+      await this.repo.putPhotoData(id, k.data);
+      const photo: Omit<Photo, keyof Row> = { kind: 'inbox', width: k.width, height: k.height, bytes: k.data.length, addedAt: now + i };
+      edits.push({ table: 'photos', id, create: photo });
+    }
+    await this.commitEdits(edits, `add ${kept.length} ${kept.length === 1 ? 'photo' : 'photos'} to the inbox`);
+  }
+
+  /** Take a photo out of the receipt inbox, as one undo entry. */
+  removeInboxPhoto(id: string): Promise<void> {
+    return this.patchRow<Photo>('photos', id, { deleted: true }, 'remove a photo from the inbox');
+  }
+
+  /**
+   * An inbox photo is finished: attached to `transactionId` as a receipt, or deleted without one.
+   * Not an undo step: quick add folds it into the entry of the row the photo became, with
+   * `inboxBack` as its undo, as it does for a folder photo marked done.
+   */
+  async inboxDone(id: string, transactionId?: string): Promise<void> {
+    const patch: Partial<Photo> = transactionId ? { kind: 'receipt', transactionId, addedAt: Date.now() } : { deleted: true };
+    await this.writeBatch([{ table: 'photos', id, patch: patch as Partial<Row> }]);
+  }
+
+  /** Undoes `inboxDone`: the photo is back in the inbox, attached to nothing. */
+  async inboxBack(id: string): Promise<void> {
+    await this.writeBatch([{ table: 'photos', id, patch: { kind: 'inbox', transactionId: undefined, deleted: false } as Partial<Row> }]);
+  }
+
   /**
    * Keep `kept` as the expense report's signature, or remove it with null. The previous signature
    * is tombstoned. Like every setting, this is not an undo step: undoing the photo alone would

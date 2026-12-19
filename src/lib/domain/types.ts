@@ -196,7 +196,8 @@ export interface Transaction extends Row {
  */
 export interface Photo extends Row {
   transactionId?: string;
-  kind: 'receipt' | 'signature';
+  /** `inbox`: taken into the receipt inbox, waiting for quick add; it has no transaction. */
+  kind: 'receipt' | 'signature' | 'inbox';
   width: number;
   height: number;
   /** The JPEG's size in bytes. */
