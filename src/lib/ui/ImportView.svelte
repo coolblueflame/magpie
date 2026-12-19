@@ -9,6 +9,11 @@
   import { candidatesFromCsv, DATE_FORMATS, detectDateFormat, headerSignature } from '../domain/csvImport';
   import { foldEdits, planImport, type ImportCandidate, type ImportPlan } from '../domain/importPlan';
   import { decodeOfx, isOfx, parseOfx, type OfxStatement } from '../domain/ofx';
+  import { untrack } from 'svelte';
+  import { isXlsx, readXlsx } from '../domain/xlsx';
+  import { activityAccounts, activityRows, candidatesFromActivity, usdRange } from '../domain/investImport';
+  import { fetchUsdCad } from '../prices/bankOfCanada';
+  import { parseCents } from '../domain/money';
   import { isSheetHeader, parseSheet, planClaims, planSheet, type SheetPlan } from '../domain/sheet';
   import { accountBalances } from '../domain/ledger';
   import { formatMoney } from '../domain/money';
@@ -28,6 +33,7 @@
     | { name: string; kind: 'ofx'; statement: OfxStatement }
     | { name: string; kind: 'csv'; header: string[]; rows: Record<string, string>[] }
     | { name: string; kind: 'sheet'; rows: string[][]; header: string[] }
+    | { name: string; kind: 'activity'; rows: string[][]; accounts: string[] }
     | { name: string; kind: 'unknown'; reason: string };
   let queue = $state.raw<Entry[]>([]);
   let accountId = $state('');
@@ -45,6 +51,14 @@
     const entries: Entry[] = [];
     for (const f of files) {
       const bytes = await f.arrayBuffer();
+      if (isXlsx(new Uint8Array(bytes))) {
+        try {
+          const rows = await readXlsx(new Uint8Array(bytes));
+          if (activityRows(rows)) entries.push({ name: f.name, kind: 'activity', rows, accounts: activityAccounts(rows) });
+          else entries.push({ name: f.name, kind: 'unknown', reason: 'That spreadsheet is not an activity export Magpie can read.' });
+        } catch (e) { entries.push({ name: f.name, kind: 'unknown', reason: (e as Error).message }); }
+        continue;
+      }
       const asText = new TextDecoder('utf-8').decode(bytes);
       if (isOfx(asText)) { entries.push({ name: f.name, kind: 'ofx', statement: parseOfx(decodeOfx(bytes)) }); continue; }
       const header = asText.split(/\r?\n/, 1)[0] ?? '';
@@ -64,13 +78,52 @@
     const c = queue[0];
     if (!c) return;
     const requested = app.state.accounts.some((a) => a.id === requestedAccount && !a.closed) ? requestedAccount : '';
-    if (requested && (c.kind === 'ofx' || c.kind === 'csv')) accountId = requested;
+    // An activity file of several accounts waits for its Account # to be chosen.
+    accountNo = c.kind === 'activity' && c.accounts.length === 1 ? c.accounts[0]! : '';
+    if (requested && (c.kind === 'ofx' || c.kind === 'csv' || c.kind === 'activity')) accountId = requested;
+    else if (c.kind === 'activity') accountId = accountForNo(accountNo);
     else if (c.kind === 'ofx' && c.statement.accountRef) accountId = app.state.accounts.find((a) => a.externalRef === c.statement.accountRef)?.id ?? '';
     else if (c.kind === 'csv') accountId = profileFor(c)?.accountId ?? '';
     else accountId = '';
     mapping = null;
   }
   function next() { queue = queue.slice(1); pickAccount(); }
+
+  // A broker's activity export: which Account # to import, and USD/CAD rates for its US-dollar cash rows.
+  let accountNo = $state('');
+  /** The Magpie account an Account # was imported into before, remembered as its externalRef. */
+  const accountForNo = (no: string) => (no ? app.state.accounts.find((a) => !a.closed && a.externalRef === no)?.id ?? '' : '');
+  function chooseAccountNo(no: string) {
+    accountNo = no;
+    const known = accountForNo(no);
+    if (known) accountId = known;
+  }
+  /** Rates for the file and Account # in `ratesKey`; an error blocks the file rather than guessing a rate. */
+  let rates = $state.raw<{ key: string; map?: Map<string, number>; error?: string } | null>(null);
+  const needsRates = $derived.by(() => {
+    const c = current;
+    if (c?.kind !== 'activity' || (c.accounts.length > 1 && !accountNo)) return null;
+    try { return usdRange(c.rows, accountNo || undefined); } catch { return null; }
+  });
+  $effect(() => {
+    const range = needsRates;
+    const c = current;
+    if (!range || c?.kind !== 'activity') return;
+    const key = `${c.name}|${accountNo}|${range.start}|${range.end}`;
+    if (untrack(() => rates?.key) === key) return;
+    rates = { key };
+    fetchUsdCad(range.start, range.end).then(
+      (map) => { if (rates?.key === key) rates = { key, map }; },
+      (e: Error) => { if (rates?.key === key) rates = { key, error: e.message }; },
+    );
+  });
+  // The value the owner reads off the broker's site; the difference is booked as gain or loss.
+  let valueText = $state('');
+  const valueCheck = $derived.by(() => {
+    if (current?.kind !== 'activity' || projected === null) return null;
+    const value = parseCents(valueText);
+    return value === null ? null : { delta: value - projected };
+  });
 
   // CSV profiles: an unknown header walks the mapping form once.
   const profileFor = (c: Entry & { kind: 'csv' }) => app.state.profiles.find((p) => p.headerSignature === headerSignature(c.header));
@@ -110,6 +163,11 @@
         return { list: into ? splitLoanInterest(list, into) : list, error: '' };
       }
       if (c?.kind === 'csv' && profileDraft) return { list: candidatesFromCsv(c.rows, profileDraft, `csv-${c.name}`), error: '' };
+      if (c?.kind === 'activity') {
+        if (c.accounts.length > 1 && !accountNo) return { list: [], error: '' };
+        if (needsRates && !rates?.map) return { list: [], error: rates?.error ?? '' };
+        return { list: candidatesFromActivity(c.rows, { accountNo: accountNo || undefined, rates: rates?.map, batchId: `xlsx-${c.name}` }), error: '' };
+      }
     } catch (e) { return { list: [], error: (e as Error).message }; }
     return { list: [], error: '' };
   });
@@ -141,7 +199,7 @@
   });
   let adjust = $state(false);
   // A tick belongs to one file into one account.
-  $effect(() => { void current; void accountId; adjust = false; });
+  $effect(() => { void current; void accountId; adjust = false; valueText = ''; });
   const resolution = (c: ImportCandidate) => plan?.skipped.includes(c) ? 'skip' : plan?.matched.some((m) => m.candidate === c) ? 'match' : 'new';
 
   async function commitPlan() {
@@ -174,10 +232,12 @@
         edits = foldEdits([...plan.edits, ...cp.edits]);
         applied = cp.applied.length;
       }
-      const squared = adjust && fileCheck?.loan && fileCheck.delta !== 0 ? fileCheck : null;
+      const squared = adjust && fileCheck?.loan && fileCheck.delta !== 0 ? fileCheck
+        : valueCheck && valueCheck.delta !== 0 ? { delta: valueCheck.delta, date: todayKey() } : null;
       adjust = false;
       await app.applyEdits(squared ? [...edits, ...app.adjustmentEdits(accountId, squared.delta, squared.date)] : edits, `import ${n} rows`);
       if (c.kind === 'ofx' && c.statement.accountRef) await app.rememberAccountRef(accountId, c.statement.accountRef);
+      if (c.kind === 'activity' && accountNo) await app.rememberAccountRef(accountId, accountNo);
       undoToast(applied ? `${plan.summary}; ${applied} shared claims applied` : plan.summary);
       plan = null;
       next();
@@ -339,6 +399,14 @@
             {/if}
           </div>
         {/if}
+        {#if current.kind === 'activity' && current.accounts.length > 1}
+          <p><label>Account # in the file
+            <select data-testid="inv-account-no" value={accountNo} onchange={(e) => chooseAccountNo(e.currentTarget.value)}>
+              <option value="">Choose…</option>
+              {#each current.accounts as no (no)}<option value={no}>{no}</option>{/each}
+            </select></label></p>
+        {/if}
+        {#if current.kind === 'activity' && needsRates && !rates?.map && !rates?.error}<p class="dim" data-testid="inv-rates-loading">Getting US dollar rates from the Bank of Canada…</p>{/if}
         {#if candidates.error}<p class="error" data-testid="candidates-error">{candidates.error}</p>{/if}
         {#if candidates.list.length}
           <p>
@@ -361,6 +429,17 @@
                 <label class="adjust" data-testid="imp-adjust-label"><input type="checkbox" data-testid="imp-adjust" bind:checked={adjust} />
                   Also write an adjustment of {formatMoney(fileCheck.delta)} dated {fileCheck.date} so {fileCheck.name} matches the file</label>
               {/if}
+            {/if}
+            {#if current.kind === 'activity'}
+              <p class="adjust">
+                <label>Current value of the account <input data-testid="inv-value" inputmode="decimal" placeholder="from the broker's site" bind:value={valueText} /></label>
+                {#if valueCheck}
+                  <span data-testid="inv-adjust-note" class="dim">
+                    {#if valueCheck.delta === 0}Matches; nothing to book.{:else}Books a {valueCheck.delta > 0 ? 'gain' : 'loss'} of {formatMoney(Math.abs(valueCheck.delta))} dated today, as a balance adjustment.{/if}
+                  </span>
+                {/if}
+              </p>
+              {#if rates?.map}<p class="dim small" data-testid="inv-rates-credit">US dollar rows converted at daily rates from the Bank of Canada.</p>{/if}
             {/if}
             <table>
               <thead><tr><th>Date</th><th>Description</th><th class="money">Amount</th><th>Result</th></tr></thead>

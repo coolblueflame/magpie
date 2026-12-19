@@ -1,0 +1,87 @@
+import { expect, test, type Page } from '@playwright/test';
+import { xlsxBytes } from '../src/lib/domain/xlsxFixture';
+
+const HEADER = ['Transaction Date', 'Settlement Date', 'Action', 'Symbol', 'Description', 'Quantity', 'Price', 'Gross Amount', 'Commission', 'Net Amount', 'Currency', 'Account #', 'Activity Type', 'Account Type'];
+// Synthetic rows: a deposit, a US-dollar dividend on a Sunday, a buy; dates as stored day counts.
+const ROWS: (string | number)[][] = [
+  ['Activity export'],
+  HEADER,
+  [46328, 46330, 'DEP', '', 'CONTRIBUTION', 0, 0, 500, 0, 500, 'CAD', '000-TEST', 'Deposits', 'Example'],
+  [46334, 46334, 'DIV', 'ABC', 'ABC INC DIVIDEND', 0, 0, 12.34, 0, 12.34, 'USD', '000-TEST', 'Dividends', 'Example'],
+  [46335, 46337, 'Buy', 'XYZ', 'XYZ CORP', 10, 52.1, -521, 0, -521, 'CAD', '000-TEST', 'Trades', 'Example'],
+];
+const VALET = 'https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json**';
+
+async function reset(page: Page) {
+  await page.goto('./');
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    localStorage.setItem('magpie:seed', '1');
+    const req = indexedDB.deleteDatabase('magpie');
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  }));
+  await page.goto('./#/import');
+  await page.reload();
+  await page.getByTestId('file-any').waitFor();
+}
+
+async function choose(page: Page, rows: (string | number)[][]) {
+  const buffer = Buffer.from(await xlsxBytes(rows));
+  await page.getByTestId('file-any').setInputFiles({ name: 'activity.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer });
+}
+
+test('a broker activity export imports into an investment account, US dollars converted, squared to the typed value', async ({ page }) => {
+  const asked: string[] = [];
+  await page.route(VALET, async (route) => {
+    asked.push(route.request().url());
+    await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' },
+      body: JSON.stringify({ observations: [{ d: '2026-11-06', FXUSDCAD: { v: '1.4113' } }] }) });
+  });
+  await reset(page);
+  await choose(page, ROWS);
+  await page.getByTestId('imp-account').selectOption({ label: 'Brokerage' });
+  await expect(page.getByTestId('imp-summary')).toContainText('3 new');
+  // The dividend is dated Sunday 2026-11-08 and takes Friday's rate.
+  expect(asked).toEqual(['https://www.bankofcanada.ca/valet/observations/FXUSDCAD/json?start_date=2026-10-29&end_date=2026-11-08']);
+  await expect(page.getByTestId('inv-rates-credit')).toContainText('Bank of Canada');
+  const table = page.locator('table').first();
+  await expect(table).toContainText('US$12.34 at 1.4113');
+  await expect(table).toContainText('$17.42');
+  await expect(table).toContainText('Bought 10 XYZ at 52.10');
+  await page.getByTestId('inv-value').fill('12,345.67');
+  await expect(page.getByTestId('inv-adjust-note')).toContainText(/Books a (gain|loss) of \$/);
+  await page.getByTestId('commit-import').click();
+  await expect(page.getByTestId('undo-toast')).toBeVisible();
+
+  await page.goto('./#/accounts');
+  await expect(page.getByTestId('acct-acc_inv')).toContainText('$12,345.67');
+  await page.goto('./#/settings');
+  await expect(page.getByTestId('invest-privacy')).toContainText('www.bankofcanada.ca');
+
+  // The same file again creates nothing, and the account is picked from the remembered Account #.
+  await page.goto('./#/import');
+  await choose(page, ROWS);
+  await expect(page.getByTestId('imp-account')).toHaveValue('acc_inv');
+  await expect(page.getByTestId('imp-summary')).toContainText('3 already imported');
+});
+
+test('a file with only Canadian-dollar rows asks the Bank of Canada nothing; a file of two accounts asks which', async ({ page }) => {
+  let asked = 0;
+  await page.route(VALET, (route) => { asked++; return route.abort(); });
+  await reset(page);
+  const two = [...ROWS.slice(0, 3), ['2026-11-03', '', 'DEP', '', 'CONTRIBUTION', '', '', '', '', 7, 'CAD', '000-OTHER', 'Deposits', 'Example']];
+  await choose(page, two);
+  await expect(page.getByTestId('inv-account-no')).toBeVisible();
+  await expect(page.getByTestId('imp-summary')).toHaveCount(0);
+  await page.getByTestId('inv-account-no').selectOption('000-OTHER');
+  await page.getByTestId('imp-account').selectOption({ label: 'Brokerage' });
+  await expect(page.getByTestId('imp-summary')).toContainText('1 new');
+  expect(asked).toBe(0);
+});
+
+test('when the Bank of Canada cannot be reached, a file with US-dollar rows cannot be imported', async ({ page }) => {
+  await page.route(VALET, (route) => route.abort());
+  await reset(page);
+  await choose(page, ROWS);
+  await expect(page.getByTestId('candidates-error')).toHaveText('Could not reach the Bank of Canada.');
+  await expect(page.getByTestId('commit-import')).toHaveCount(0);
+});

@@ -157,6 +157,10 @@
     Once an account holds a coin, price updates ask api.coingecko.com for CAD prices. The request carries coin ids only
     (such as bitcoin), with no key, account or amounts.
   </p>
+  <p class="dim small" data-testid="invest-privacy">
+    Importing a broker's activity file with US dollar rows asks www.bankofcanada.ca for USD/CAD rates. The request
+    carries a date range only, with no key, account or amounts.
+  </p>
 
   <h3>Shared sheet</h3>
   {#if app.sheetConnected}

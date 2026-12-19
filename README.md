@@ -57,6 +57,9 @@ private GitHub repository you own.
   projection at the standard payment, a lump-sum what-if, and a balance chart.
 - Balance adjustments for investment accounts, with an optional reporting-only category so
   gains show in reports without touching the budget.
+- A broker's activity export (xlsx) imports into an investment account: deposits, dividends,
+  interest and fees as rows, buys and sells as notes, US dollars converted at the Bank of
+  Canada's daily rate, and the account squared to the value you type.
 - Charts: net worth, income and spending by month, one category's spending against its
   average and goal, investment income. Every chart has a table view.
 - Sync through the GitHub Contents API to a private repository, with the repository's
@@ -74,6 +77,8 @@ api.github.com; GitHub can read a private repository; git history keeps
 everything ever synced, including deleted rows and removed photos; the token is stored unencrypted on the
 device and never synced or exported. Keep the data repository private. Once an account
 holds a coin, price updates ask api.coingecko.com for CAD prices, sending coin ids only.
+Importing a broker's activity file with US dollar rows asks www.bankofcanada.ca for USD/CAD
+rates, sending a date range only.
 
 With the shared sheet linked, Magpie also talks to script.google.com, which runs the script
 attached to your sheet, and to script.googleusercontent.com, where Google sends back its answers. Anyone with the script's web address and its secret can read and

@@ -110,7 +110,8 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   API (coin ids only, no key) and write one adjustment row per account per day
   (`docs/superpowers/specs/2026-12-12-crypto-prices-design.md`). Prices are not bank sync and
   need no file.
-- Network destinations: api.github.com (sync), api.coingecko.com (prices), and, with the sheet
+- Network destinations: api.github.com (sync), api.coingecko.com (prices), www.bankofcanada.ca
+  (USD/CAD rates for a broker activity file with US dollar rows; dates only), and, with the sheet
   linked, script.google.com and script.googleusercontent.com (Google answers from the second).
   Settings and the README name each one; a new destination updates both.
 - Nothing personal in the public repo: institution names, card products, merchants, the
