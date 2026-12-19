@@ -238,6 +238,17 @@ describe('SyncEngine: photos', () => {
     expect(order.indexOf('receipts/ph2.jpg')).toBeGreaterThan(secondPush);
   });
 
+  test('edits arriving every cycle still let each cycle upload one photo', async () => {
+    const here = new Map(['ph1', 'ph2'].map((id) => [id, new Uint8Array([1])] as [string, Uint8Array]));
+    const client = new FakeClient();
+    const h = harness(withPhotos(photo('ph1'), photo('ph2')), client, here);
+    // A sync is asked for during every JSON push, as steady editing on a slow repo would.
+    const putFile = client.putFile.bind(client);
+    client.putFile = async (path, json, sha) => { void h.engine.syncNow(); return putFile(path, json, sha); };
+    await h.engine.syncNow();
+    expect(client.photos.bytes.size).toBeGreaterThanOrEqual(1);
+  });
+
   test('a conflict on an upload leaves the sync idle, and the next cycle uploads it', async () => {
     const h = harness(withPhotos(photo('ph1')), new FakeClient(), new Map([['ph1', new Uint8Array([1])]]));
     h.client.photos.conflictOnce.add('receipts/ph1.jpg');

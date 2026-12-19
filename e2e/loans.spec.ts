@@ -260,3 +260,33 @@ test('set balance on a tracking account writes the difference with a remembered 
   await page.getByTestId('set-balance').click();
   await expect(page.getByTestId('sb-payee')).toHaveValue('The Ether');
 });
+
+test('set balance starts from today\'s balance, so saving it unchanged books nothing despite a future-dated row', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/account/acc_inv');
+  await page.getByTestId('ledger-working').waitFor();
+  // A $100 row dated in 2099.
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('magpie');
+    req.onsuccess = () => {
+      const tx = req.result.transaction('transactions', 'readwrite');
+      const store = tx.objectStore('transactions');
+      const all = store.getAll();
+      all.onsuccess = () => {
+        // The seed's brokerage has only a transfer in; any own row is copied and moved there.
+        const base = (all.result as { lines: { amount: number }[] }[]).find((t) => t.lines.length === 1)!;
+        store.put({ ...base, id: 'future_row', accountId: 'acc_inv', externalId: undefined, date: '2099-01-01', amount: 10000, lines: [{ amount: 10000, memo: '' }] });
+      };
+      tx.oncomplete = () => { req.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+  await page.reload();
+  await expect(page.getByTestId('ledger-working')).toHaveText('$600.00');
+  const rows = await page.locator('[data-testid^="row-"]').count();
+  await page.getByTestId('set-balance').click();
+  await expect(page.getByTestId('sb-amount')).toHaveValue('500.00');
+  await page.getByTestId('sb-save').click();
+  await expect(page.getByTestId('ledger-working')).toHaveText('$600.00');
+  await expect(page.locator('[data-testid^="row-"]')).toHaveCount(rows);
+});

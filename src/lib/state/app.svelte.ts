@@ -127,12 +127,7 @@ export class AppStore {
     const engine = new SyncEngine({
       client,
       loadLocal: () => repo.loadSnapshot(),
-      saveLocal: async (snap) => {
-        await repo.replaceAll(snap);
-        if (this.repo !== repo) return;
-        await this.hydrate();
-        void this.sweepOrphanPhotos();
-      },
+      saveLocal: async (snap) => { await repo.replaceAll(snap); if (this.repo === repo) await this.hydrate(); },
       loadCache: async () => (await repo.getDevice<FileCache>('fileCache')) ?? null,
       saveCache: (cache) => repo.setDevice('fileCache', cache),
       photoData: { ids: () => repo.photoDataIds(), read: (id) => repo.getPhotoData(id) },
@@ -765,11 +760,16 @@ export class AppStore {
    * @param photos Photos to keep with the new row, in the same undo entry.
    */
   async addTransaction(draft: TxDraft, payeeName?: string, shared?: { accountId: string; percent: number } | null, receiptLines?: string[], photos: KeptPhoto[] = []): Promise<Transaction> {
+    return this.addFromDraft(draft, 'manual', payeeName, shared, receiptLines, photos);
+  }
+
+  /** `addTransaction` with the batch the row is tagged with: 'adjustment' keeps it out of import matching. */
+  private async addFromDraft(draft: TxDraft, batchId: 'manual' | 'adjustment', payeeName?: string, shared?: { accountId: string; percent: number } | null, receiptLines?: string[], photos: KeptPhoto[] = []): Promise<Transaction> {
     const id = nanoid();
     const sheet = await this.sheetShareEdits(id, this.draftBase(draft), this.draftPayeeName(draft, payeeName), shared);
     const { fields, edits } = this.resolveDraft(draft, payeeName, shared, undefined, sheet.claim);
     edits.push(...this.receiptLineEdits(fields.payeeId, edits, receiptLines));
-    edits.push({ table: 'transactions', id, create: { ...fields, source: { kind: 'manual', batchId: 'manual' } } }, ...sheet.edits);
+    edits.push({ table: 'transactions', id, create: { ...fields, source: { kind: 'manual', batchId } } }, ...sheet.edits);
     edits.push(...await this.photoCreates(id, photos));
     await this.commitEdits(edits, 'add transaction');
     return this.transaction(id);
@@ -1170,20 +1170,6 @@ export class AppStore {
     await this.patchRows<Transaction>('transactions', ids.map((id) => ({ id, patch: { reportedOn: on } })), `mark ${ids.length} rows reported`);
   }
 
-  /**
-   * Deletes live photos whose transaction is a tombstone: a row deleted on one device while another
-   * attached a photo to it. A sweep after a pull, not a user action, so no undo entry. A transaction
-   * merely missing here (its file not pulled yet) keeps its photos.
-   */
-  async sweepOrphanPhotos(): Promise<void> {
-    const live = new Set(this.state.transactions.map((t) => t.id));
-    const unseen = [...new Set(this.state.photos.flatMap((p) => (p.transactionId && !live.has(p.transactionId) ? [p.transactionId] : [])))];
-    if (!unseen.length) return;
-    const gone = await this.repo.deletedIds('transactions', unseen);
-    const ops = photosFollow([...gone].map((id) => ({ table: 'transactions', id, patch: { deleted: true } })), this.state.photos);
-    if (ops.length) await this.writeBatch(ops);
-  }
-
   /** Remove one photo. Its data stays on this device, so undo can bring it back and sync it again. */
   removePhoto(id: string): Promise<void> {
     return this.patchRow<Photo>('photos', id, { deleted: true }, 'remove a photo');
@@ -1517,7 +1503,7 @@ export class AppStore {
       inflow: delta > 0 ? delta : 0, outflow: delta < 0 ? -delta : 0,
       target: categoryId ? { type: 'category', categoryId } : { type: 'none' },
     };
-    return this.addTransaction(draft, payeeName);
+    return this.addFromDraft(draft, 'adjustment', payeeName);
   }
 
   /** Loans with a repayment window that need attention on `today`: a year due within six months, or missed. */

@@ -18,7 +18,8 @@
   async function load(id: string) {
     shown[id] = 'loading';
     const r = await app.photoData(id);
-    if (gone) return;
+    // The screen closed, or the photo left the list while its picture was on the way.
+    if (gone || !photos.some((p) => p.id === id)) { delete shown[id]; return; }
     // Copied into a fresh ArrayBuffer: a Blob part must not be a view onto a shared buffer.
     shown[id] = r.ok ? { url: URL.createObjectURL(new Blob([new Uint8Array(r.data)], { type: 'image/jpeg' })) } : { missing: r.reason };
   }
@@ -36,12 +37,12 @@
       }
     });
   });
-  // A picture not here yet may have arrived with any sync since: each finished sync tries again.
+  // A picture not synced yet may have arrived with any sync since: each finished sync tries again,
+  // one at a time. One that could not be fetched waits for the screen to open again.
   $effect(() => {
     if (!app.lastSyncAt) return;
-    untrack(() => {
-      for (const [id, s] of Object.entries(shown)) if (typeof s === 'object' && 'missing' in s) void load(id);
-    });
+    const waiting = untrack(() => Object.entries(shown).filter(([, s]) => typeof s === 'object' && 'missing' in s && s.missing === 'not-synced').map(([id]) => id));
+    void (async () => { for (const id of waiting) await load(id); })();
   });
   onDestroy(() => { gone = true; for (const s of Object.values(shown)) { const u = urlOf(s); if (u) URL.revokeObjectURL(u); } });
 

@@ -62,14 +62,17 @@
       if (got.ok) bytes.set(id, got.data); else missing.add(id);
     }
     // A signature set in Settings but not on this device would leave the PDF unsigned without a word.
+    // One whose photo was removed is no signature at all, not a missing one.
     let signature: Signature | undefined;
+    let signatureMissing = false;
     const sigId = settings.signaturePhotoId;
-    if (sigId) {
-      const sigRow = app.state.photos.find((p) => p.id === sigId);
-      const got = sigRow ? await app.photoData(sigId) : null;
-      if (sigRow && got?.ok) signature = { jpeg: got.data, width: sigRow.width, height: sigRow.height };
+    const sigRow = sigId ? app.state.photos.find((p) => p.id === sigId) : undefined;
+    if (sigId && sigRow) {
+      const got = await app.photoData(sigId);
+      if (got.ok) signature = { jpeg: got.data, width: sigRow.width, height: sigRow.height };
+      else signatureMissing = true;
     }
-    return { lines, bytes, signature, problems: reportProblems(lines, missing, !!sigId && !signature) };
+    return { lines, bytes, signature, problems: reportProblems(lines, missing, signatureMissing) };
   }
   const problemKey = (p: Problem) => `${p.key}|${p.kind}`;
 

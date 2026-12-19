@@ -27,7 +27,8 @@
   let sbError = $state('');
   function startSetBalance() {
     const adj = app.adjustmentMemory(id);
-    sbAmount = formatCents(balance?.working ?? 0);
+    // Today's balance, the one Set balance squares: a future-dated row counts on its own day.
+    sbAmount = formatCents(accountBalances(app.accountsSnap, app.transactionsSnap, todayKey()).get(id)?.working ?? 0);
     sbPayee = adj.payeeName;
     sbTarget = adj.categoryId ? { type: 'category', categoryId: adj.categoryId } : { type: 'none' };
     sbError = '';

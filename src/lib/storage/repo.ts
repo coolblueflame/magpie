@@ -253,12 +253,6 @@ export class Repo {
     return new Set(rows.filter((r): r is Row => !!r).map((r) => r.id));
   }
 
-  /** Which of `ids` are tombstones on disk; a row never seen here is not among them. */
-  async deletedIds(table: TableName, ids: string[]): Promise<Set<string>> {
-    const rows = await this.table(table).bulkGet(ids);
-    return new Set(rows.filter((r): r is Row => !!r?.deleted).map((r) => r.id));
-  }
-
   /** Keep a photo's JPEG on this device. */
   async putPhotoData(id: string, data: Uint8Array): Promise<void> {
     await this.db.photoData.put({ id, data });
