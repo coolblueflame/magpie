@@ -33,12 +33,13 @@ const STOPWORDS = new Set([
   'saskatoon', 'toronto', 'regina', 'vancouver', 'calgary', 'montreal', 'edmonton', 'winnipeg', 'ottawa', 'halifax',
 ]);
 
-function tokens(s: string): Set<string> {
+/** A name's meaningful words: letters only, three or more, stopwords (places, "inc", "sq") left out. */
+export function nameTokens(s: string): Set<string> {
   return new Set((s.toLowerCase().match(/[a-z]+/g) ?? []).filter((w) => w.length > 2 && !STOPWORDS.has(w)));
 }
 
 /** Ratcliff/Obershelp ratio, as Python's difflib.SequenceMatcher.ratio() computes it. */
-function ratio(a: string, b: string): number {
+export function letterRatio(a: string, b: string): number {
   if (!a.length && !b.length) return 1;
   const matches = (x: string, y: string): number => {
     let best = 0, bi = 0, bj = 0;
@@ -57,11 +58,11 @@ function ratio(a: string, b: string): number {
 
 /** Payee-name similarity in [0, 1]: any shared meaningful token wins outright; otherwise a fuzzy compare of the first 14 letters, since bank descriptors truncate. */
 export function similarity(a: string, b: string): number {
-  const ta = tokens(a), tb = tokens(b);
+  const ta = nameTokens(a), tb = nameTokens(b);
   for (const t of ta) if (tb.has(t)) return 1;
   const na = a.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14);
   const nb = b.toLowerCase().replace(/[^a-z]/g, '').slice(0, 14);
-  return ratio(na, nb);
+  return letterRatio(na, nb);
 }
 
 export const dayNumber = (d: IsoDate) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86400000;

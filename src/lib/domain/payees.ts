@@ -1,4 +1,4 @@
-import { similarity } from './matcher';
+import { letterRatio, nameTokens, similarity } from './matcher';
 import type { Account, IsoDate, Payee, Transaction } from './types';
 
 /** The alias key for a raw descriptor or a payee name: trimmed, single-spaced, case-folded. */
@@ -92,4 +92,62 @@ export function payeeFold(transactions: Transaction[], txIds: string[], intoId: 
   const old = new Set(oldIds);
   const alsoMoves = transactions.filter((t) => !t.deleted && !ticked.has(t.id) && t.payeeId && old.has(t.payeeId)).length;
   return { oldIds, alsoMoves };
+}
+
+/** A name as `likePayees` compares it: its meaningful words, and its letters alone (digits and punctuation dropped). */
+type Likeness = { words: Set<string>; letters: string };
+const likeness = (name: string): Likeness => ({ words: nameTokens(name), letters: name.toLowerCase().replace(/[^a-z]/g, '') });
+
+function alike(a: Likeness, b: Likeness): boolean {
+  if (a.words.size && b.words.size) {
+    let shared = 0;
+    for (const w of a.words) if (b.words.has(w)) shared++;
+    if (shared / (a.words.size + b.words.size - shared) >= 0.6) return true;
+  }
+  // The four-letter gate is cheap and keeps the ratio, which is slow on long names, to likely pairs.
+  return a.letters.length >= 4 && a.letters.slice(0, 4) === b.letters.slice(0, 4) && letterRatio(a.letters, b.letters) >= 0.9;
+}
+
+/**
+ * Whether two payee names are likely one place: their meaningful words mostly agree (Jaccard 0.6
+ * or more), or they start alike and their letters, digits dropped, nearly match (store and order
+ * numbers). Whole names, not the matcher's 14-letter prefix, which joins e-transfers to different people.
+ */
+export function likePayees(a: string, b: string): boolean {
+  return alike(likeness(a), likeness(b));
+}
+
+/** Most used first, then by name. */
+function byUse(usage: Map<string, { count: number }>) {
+  return (a: Payee, b: Payee) => (usage.get(b.id)?.count ?? 0) - (usage.get(a.id)?.count ?? 0) || a.name.localeCompare(b.name);
+}
+
+/**
+ * The living payees likely the same place as `payee`, most used first.
+ * @param limit At most this many.
+ */
+export function similarPayees(payee: Payee, payees: Payee[], usage: Map<string, { count: number }>, limit = 10): Payee[] {
+  const me = likeness(payee.name);
+  return payees.filter((p) => !p.deleted && p.id !== payee.id && alike(me, likeness(p.name))).sort(byUse(usage)).slice(0, limit);
+}
+
+/**
+ * Likely duplicates among the living payees, for a cleanup sitting. Each group is a star: the
+ * most-used payee not yet grouped, with every ungrouped payee directly like it, then by use. Never
+ * transitive: chaining likeness joins unrelated places through middlemen.
+ * @returns Groups of two or more, biggest first.
+ */
+export function duplicateGroups(payees: Payee[], usage: Map<string, { count: number }>): Payee[][] {
+  const live = payees.filter((p) => !p.deleted).sort(byUse(usage));
+  const looks = new Map(live.map((p) => [p.id, likeness(p.name)]));
+  const taken = new Set<string>();
+  const groups: Payee[][] = [];
+  for (const seed of live) {
+    if (taken.has(seed.id)) continue;
+    const group = [seed, ...live.filter((p) => p !== seed && !taken.has(p.id) && alike(looks.get(seed.id)!, looks.get(p.id)!))];
+    if (group.length < 2) continue;
+    for (const p of group) taken.add(p.id);
+    groups.push(group);
+  }
+  return groups.sort((a, b) => b.length - a.length);
 }

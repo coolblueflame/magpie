@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { autoPayeeId, normalisePayeeKey, payeeFold, payeeLastCategories, payeeLastCategory, payeeUsage, suggestPayee } from './payees';
-import type { Transaction } from './types';
+import { autoPayeeId, duplicateGroups, likePayees, normalisePayeeKey, payeeFold, payeeLastCategories, payeeLastCategory, payeeUsage, similarPayees, suggestPayee } from './payees';
+import type { Payee, Transaction } from './types';
 import { seedData } from './seed';
 
 describe('payees', () => {
@@ -55,5 +55,38 @@ describe('payeeFold', () => {
   });
   test('a new payee (no id yet) takes every ticked payee', () => {
     expect(payeeFold(rows, ['a1', 'c1'], undefined)).toEqual({ oldIds: ['A', 'C'], alsoMoves: 3 });
+  });
+});
+
+describe('similar payees', () => {
+  const pay = (id: string, name: string, deleted = false): Payee => ({ id, name, aliases: [], note: '', updatedAt: 0, ...(deleted ? { deleted: true } : {}) } as Payee);
+  const uses = (counts: Record<string, number>) => new Map(Object.entries(counts).map(([id, count]) => [id, { count, last: '2026-12-01' }]));
+
+  test('store-number and order-code variants of one place are alike; different people and a shared generic word are not', () => {
+    expect(likePayees('Shoppers Drug Mart #0412', 'SHOPPERS DRUG MART 1187')).toBe(true);
+    expect(likePayees('MKTPL CA*2K4XY91Q0', 'MKTPL CA*7HQ22LM08')).toBe(true);
+    expect(likePayees('Corner Grocer', 'Corner Grocer Ltd')).toBe(true);
+    expect(likePayees('INTERAC E-TRF Alex Example', 'INTERAC E-TRF Jordan Sample')).toBe(false);
+    expect(likePayees('Corner Grocer', 'Corner Pizza')).toBe(false);
+    expect(likePayees('Corner Grocer', 'Corner Grocer')).toBe(true);
+  });
+
+  test('a payee\'s similar ones: alike, live, never itself, most used first, at most the limit', () => {
+    const me = pay('a', 'Shoppers Drug Mart #1');
+    const all = [me, pay('b', 'Shoppers Drug Mart #2'), pay('c', 'SHOPPERS DRUG MART 3'), pay('d', 'Shoppers Drug Mart #4', true), pay('e', 'Paper Shop')];
+    expect(similarPayees(me, all, uses({ b: 1, c: 5 })).map((p) => p.id)).toEqual(['c', 'b']);
+    expect(similarPayees(me, all, uses({}), 1)).toHaveLength(1);
+  });
+
+  test('duplicate groups are stars around the most used payee and never chain', () => {
+    // b is like a and c; a and c are not alike. b is the most used, so it gathers both (then by use, then name).
+    const a = pay('a', 'North Bakery Main');
+    const b = pay('b', 'North Bakery Main Street');
+    const c = pay('c', 'Bakery Main Street');
+    expect(likePayees(a.name, c.name)).toBe(false);
+    expect(duplicateGroups([a, b, c], uses({ b: 9 })).map((g) => g.map((p) => p.id))).toEqual([['b', 'c', 'a']]);
+    // With a the most used, a gathers b only; c is like nothing left, so it is in no group.
+    expect(duplicateGroups([a, b, c], uses({ a: 9 })).map((g) => g.map((p) => p.id))).toEqual([['a', 'b']]);
+    expect(duplicateGroups([a, pay('x', 'North Bakery Main', true)], uses({}))).toEqual([]);
   });
 });
