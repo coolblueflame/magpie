@@ -5,7 +5,7 @@
 import { accountBalances, lineEffect, needsCategory } from './ledger';
 import { addMonths, monthOf, monthsBetween } from './month';
 import { projectLoan } from './loans';
-import { RTA, type Account, type Cents, type IsoDate, type MonthKey, type Transaction } from './types';
+import { RTA, type Account, type Assignment, type Cents, type IsoDate, type MonthKey, type Transaction, type YnabHistory } from './types';
 
 export interface MonthPoint { month: MonthKey; value: Cents }
 
@@ -51,6 +51,43 @@ export function incomeSpendSeries(accounts: Account[], transactions: Transaction
 /** One category's spending per month as a positive magnitude (refunds net against it). */
 export function categorySpendSeries(activityByMonth: Map<MonthKey, Cents> | undefined, months: MonthKey[]): MonthPoint[] {
   return months.map((month) => ({ month, value: 0 - (activityByMonth?.get(month) ?? 0) }));
+}
+
+/**
+ * Assigned against spent per month, for some categories or the whole budget. Before the
+ * cutover a month's assigned is YNAB's, from history; from it on, the assignments. Spent is
+ * the month's net outflow (refunds netted), positive. Ready to Assign is never a category here.
+ * @param categoryIds The categories to sum; null for every category.
+ */
+export function assignedSpentSeries(
+  input: { assignments: Assignment[]; history: YnabHistory[]; activityByCategory: Map<string, Map<MonthKey, Cents>>; cutoverMonth?: MonthKey },
+  categoryIds: Set<string> | null, months: MonthKey[],
+): { assigned: MonthPoint[]; spent: MonthPoint[] } {
+  const counts = (id: string) => id !== RTA && (!categoryIds || categoryIds.has(id));
+  const assigned = new Map<MonthKey, Cents>();
+  const add = (month: MonthKey, v: Cents) => assigned.set(month, (assigned.get(month) ?? 0) + v);
+  const beforeCutover = (m: MonthKey) => !!input.cutoverMonth && m < input.cutoverMonth;
+  for (const h of input.history) if (!h.deleted && counts(h.categoryId) && beforeCutover(h.month)) add(h.month, h.assigned);
+  for (const a of input.assignments) if (!a.deleted && counts(a.categoryId) && !beforeCutover(a.month)) add(a.month, a.amount);
+  const spent = new Map<MonthKey, Cents>();
+  for (const [id, byMonth] of input.activityByCategory) {
+    if (!counts(id)) continue;
+    for (const [m, v] of byMonth) spent.set(m, (spent.get(m) ?? 0) - v);
+  }
+  return {
+    assigned: months.map((month) => ({ month, value: assigned.get(month) ?? 0 })),
+    spent: months.map((month) => ({ month, value: spent.get(month) ?? 0 })),
+  };
+}
+
+/**
+ * The `n` categories that spent most over `months` (net of refunds), most first; ties keep
+ * the order of `categoryIds`. A category that spent nothing is left out.
+ */
+export function topSpenders(activityByCategory: Map<string, Map<MonthKey, Cents>>, categoryIds: string[], months: MonthKey[], n: number): string[] {
+  const spentBy = (id: string) => months.reduce((s, m) => s - (activityByCategory.get(id)?.get(m) ?? 0), 0);
+  return categoryIds.map((id, i) => ({ id, i, spent: spentBy(id) })).filter((c) => c.spent > 0)
+    .sort((a, b) => b.spent - a.spent || a.i - b.i).slice(0, n).map((c) => c.id);
 }
 
 /** Balance adjustments in investment accounts (rows that are not transfers), per month and running. */

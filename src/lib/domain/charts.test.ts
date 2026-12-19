@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'vitest';
-import { categorySpendSeries, incomeSpendSeries, investmentIncomeSeries, lastMonths, loanSeries, netWorthSeries, niceTicks } from './charts';
+import { assignedSpentSeries, categorySpendSeries, incomeSpendSeries, investmentIncomeSeries, lastMonths, loanSeries, netWorthSeries, niceTicks, topSpenders } from './charts';
 import { computeBudget } from './budget';
 import { seedData } from './seed';
+import { RTA } from './types';
 
 describe('chart series on the seed', () => {
   const s = seedData('2026-09');
@@ -58,5 +59,39 @@ describe('chart series on the seed', () => {
     expect(fromToday.projected.map((p) => [p.month, p.value])).toEqual([
       ['2026-10', 60000], ['2026-11', 40000], ['2026-12', 20000], ['2027-01', 0],
     ]);
+  });
+});
+
+describe('assigned against spent, and the top spenders', () => {
+  const activity = new Map([
+    ['groc', new Map([['2026-08', -40000], ['2026-09', -45000]])],
+    ['fun', new Map([['2026-09', -20000], ['2026-08', 5000]])],
+    ['rent', new Map([['2026-08', -150000], ['2026-09', -150000]])],
+    ['none', new Map<string, number>()],
+  ]);
+  const asg = (categoryId: string, month: string, amount: number) => ({ id: `${categoryId}${month}`, updatedAt: 0, deleted: false, categoryId, month, amount });
+  const input = {
+    assignments: [asg('groc', '2026-09', 50000), asg('rent', '2026-09', 150000), { ...asg('fun', '2026-09', 999), deleted: true }],
+    history: [{ id: 'h', updatedAt: 0, deleted: false, categoryId: 'groc', month: '2026-08', assigned: 42000, activity: -40000, available: 2000 }],
+    activityByCategory: activity,
+    cutoverMonth: '2026-09',
+  };
+  test('one category: assigned from assignments, or YNAB history before the cutover; spent as a positive outflow', () => {
+    const r = assignedSpentSeries(input, new Set(['groc']), ['2026-08', '2026-09']);
+    expect(r.assigned.map((p) => p.value)).toEqual([42000, 50000]);
+    expect(r.spent.map((p) => p.value)).toEqual([40000, 45000]);
+  });
+  test('the whole budget sums every category; a refund nets against spending', () => {
+    const r = assignedSpentSeries(input, null, ['2026-08', '2026-09']);
+    expect(r.assigned.map((p) => p.value)).toEqual([42000, 200000]);
+    expect(r.spent.map((p) => p.value)).toEqual([40000 + 150000 - 5000, 45000 + 20000 + 150000]);
+  });
+  test('income into Ready to Assign is never spending or assigned', () => {
+    const withIncome = { ...input, activityByCategory: new Map([...activity, [RTA, new Map([['2026-09', 400000]])]]) };
+    expect(assignedSpentSeries(withIncome, null, ['2026-09']).spent[0]!.value).toBe(45000 + 20000 + 150000);
+  });
+  test('topSpenders orders by spending over the months and leaves out categories that spent nothing', () => {
+    expect(topSpenders(activity, ['none', 'fun', 'groc', 'rent'], ['2026-08', '2026-09'], 2)).toEqual(['rent', 'groc']);
+    expect(topSpenders(activity, ['none', 'fun', 'groc'], ['2026-09'], 6)).toEqual(['groc', 'fun']);
   });
 });

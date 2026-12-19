@@ -61,7 +61,8 @@ private GitHub repository you own.
   interest and fees as rows, buys and sells as notes, US dollars converted at the Bank of
   Canada's daily rate, and the account squared to the value you type.
 - Charts: net worth, income and spending by month, one category's spending against its
-  average and goal, investment income. Every chart has a table view.
+  average and goal, assigned against spent for a category or the whole budget, several
+  categories side by side on one scale, investment income. Every chart has a table view.
 - Sync through the GitHub Contents API to a private repository, with the repository's
   commit history as a point-in-time backup. A JSON export for when you would rather not.
 - Receipt photos kept with any transaction, converted in the browser to plain JPEGs (no

@@ -7,12 +7,13 @@
 
   export interface BarSeries { name: string; points: MonthPoint[]; slot: 1 | 2 | 3 }
   export interface RefLine { label: string; value: number }
-  let { series, title, testid, refs = [], height = 220 }: { series: BarSeries[]; title: string; testid: string; refs?: RefLine[]; height?: number } = $props();
+  /** `scaleMax`: the value the scale must reach, so charts shown side by side share one scale. */
+  let { series, title, testid, refs = [], height = 220, scaleMax }: { series: BarSeries[]; title: string; testid: string; refs?: RefLine[]; height?: number; scaleMax?: number } = $props();
 
   let width = $state(600);
   const pad = { top: 16, right: 16, bottom: 28, left: 56 };
   const months = $derived(series[0]?.points.map((p) => p.month) ?? []);
-  const max = $derived(Math.max(0, ...series.flatMap((s) => s.points.map((p) => p.value)), ...refs.map((r) => r.value)));
+  const max = $derived(Math.max(0, scaleMax ?? 0, ...series.flatMap((s) => s.points.map((p) => p.value)), ...refs.map((r) => r.value)));
   const ticks = $derived(niceTicks(max));
   const top = $derived(ticks[ticks.length - 1] || 1);
   const plotW = $derived(Math.max(10, width - pad.left - pad.right));
@@ -39,7 +40,8 @@
     hover = mi >= 0 && mi < months.length ? { mi } : null;
   }
   let table = $state(false);
-  const labelEvery = $derived(Math.max(1, Math.ceil(months.length / 8)));
+  // About one month label per 64px, so a narrow chart's labels never run into each other.
+  const labelEvery = $derived(Math.max(1, Math.ceil(months.length / Math.max(2, Math.min(8, Math.floor(plotW / 64))))));
   const short = (m: string) => monthLabel(m).replace(' 20', ' ’');
 </script>
 

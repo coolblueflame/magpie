@@ -2,7 +2,7 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
   import { computeBudget } from '../domain/budget';
-  import { categorySpendSeries, incomeSpendSeries, investmentIncomeSeries, lastMonths, netWorthSeries } from '../domain/charts';
+  import { assignedSpentSeries, categorySpendSeries, incomeSpendSeries, investmentIncomeSeries, lastMonths, netWorthSeries, topSpenders } from '../domain/charts';
   import { categoryStats } from '../domain/stats';
   import { monthsBetween, monthOf } from '../domain/month';
   import { visibleCategories } from '../domain/goals';
@@ -32,6 +32,24 @@
     ...(catStats?.trailing12Avg ? [{ label: '12-month average', value: -catStats.trailing12Avg }] : []),
     ...(category?.goal ? [{ label: 'Goal', value: category.goal }] : []),
   ]);
+
+  // Several categories side by side: the six that spent most over the range, until the user ticks others.
+  let picked = $state<string[] | null>(null);
+  const shownIds = $derived(picked ?? topSpenders(budget.activityByCategory, cats.map((c) => c.id), months, 6));
+  const multiples = $derived(cats.filter((c) => shownIds.includes(c.id)).map((c) => ({ c, points: categorySpendSeries(budget.activityByCategory.get(c.id), months) }))
+    .sort((a, b) => shownIds.indexOf(a.c.id) - shownIds.indexOf(b.c.id)));
+  // One scale for all of them, so heights compare across charts.
+  const multiplesMax = $derived(Math.max(0, ...multiples.flatMap((m) => m.points.map((p) => p.value))));
+  function toggleMultiple(id: string, on: boolean) {
+    const now = shownIds.filter((x) => x !== id);
+    picked = on ? [...now, id] : now;
+  }
+  // Assigned against spent: one category, or the whole budget ('').
+  let assignedId = $state('');
+  const assignedSeries = $derived(assignedSpentSeries(
+    { assignments: app.assignmentsSnap, history: app.historySnap, activityByCategory: budget.activityByCategory, cutoverMonth: app.state.settings.cutoverMonth },
+    assignedId ? new Set([assignedId]) : null, months));
+  const assignedName = $derived(assignedId ? app.state.categories.find((c) => c.id === assignedId)?.name ?? '' : 'Whole budget');
 </script>
 
 <section class="charts">
@@ -54,6 +72,39 @@
     {#if category}
       <BarChart testid="chart-category" title={`${category.name}: spending by month`} series={[{ name: 'Spent', points: catSeries, slot: 1 }]} refs={catRefs} />
     {/if}
+    <div class="catpick">
+      <label>Assigned and spent for <select data-testid="chart-assigned-pick" value={assignedId} onchange={(e) => (assignedId = e.currentTarget.value)}>
+        <option value="">Whole budget</option>
+        {#each groupsInOrder as g (g.id)}<optgroup label={g.name}>{#each catsOf(g.id) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}</optgroup>{/each}
+      </select></label>
+    </div>
+    <BarChart testid="chart-assigned" title={`${assignedName}: assigned and spent by month`} series={[{ name: 'Assigned', points: assignedSeries.assigned, slot: 1 }, { name: 'Spent', points: assignedSeries.spent, slot: 2 }]} />
+    <section class="multiples" data-testid="chart-multiples">
+      <div class="mhead">
+        <h3>Spending by category, side by side</h3>
+        <details data-testid="multiples-pick">
+          <summary>Choose categories</summary>
+          <div class="mlist">
+            {#each groupsInOrder as g (g.id)}
+              <div class="mgroup"><span class="dim">{g.name}</span>
+                {#each catsOf(g.id) as c (c.id)}
+                  <label><input type="checkbox" data-testid={`multiples-cat-${c.id}`} checked={shownIds.includes(c.id)} onchange={(e) => toggleMultiple(c.id, e.currentTarget.checked)} /> {c.name}</label>
+                {/each}
+              </div>
+            {/each}
+          </div>
+        </details>
+      </div>
+      {#if multiples.length}
+        <div class="mgrid">
+          {#each multiples as m (m.c.id)}
+            <BarChart testid={`chart-multi-${m.c.id}`} title={m.c.name} height={150} scaleMax={multiplesMax} series={[{ name: 'Spent', points: m.points, slot: 1 }]} />
+          {/each}
+        </div>
+      {:else}
+        <p class="dim">No category spent anything in this range. Choose categories to compare.</p>
+      {/if}
+    </section>
     {#if hasInvestments}
       <LineChart testid="chart-invest" title="Investment income, running total" series={[{ name: 'Running total', points: invest.cumulative, slot: 3 }]} />
     {/if}
@@ -67,6 +118,15 @@
   .range { display: flex; gap: 6px; }
   .range button.on { border-color: var(--blue); color: var(--blue); }
   .grid { display: grid; gap: 14px; }
+  .multiples { display: grid; gap: 10px; }
+  .mhead { display: flex; align-items: baseline; gap: 16px; }
+  .mhead h3 { margin: 0; font-size: 1rem; }
+  .mhead details { color: var(--dim); }
+  .mlist { display: flex; gap: 24px; flex-wrap: wrap; padding: 6px 0; }
+  .mgroup { display: grid; gap: 2px; }
+  .mgroup label { color: var(--text); }
+  .mgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+  .dim { color: var(--dim); }
   .catpick label { color: var(--dim); display: flex; gap: 8px; align-items: center; }
   select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
 </style>
