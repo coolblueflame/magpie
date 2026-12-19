@@ -1595,22 +1595,39 @@ describe('AppStore: photos', () => {
     expect(s.inboxPhotos).toEqual([]);
   });
 
-  test('an inbox photo leaves the inbox attached to a row or deleted, outside the undo stack, and comes back', async () => {
+  test('an inbox photo leaves the inbox attached to a row or deleted, outside the undo stack, and comes back as it was', async () => {
     const s = await seeded();
     const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
     await s.addInboxPhotos([kept(1), kept(2)]);
     undoStack.clear();
     const [a, b] = s.inboxPhotos;
-    await s.inboxDone(a!.id, tx.id);
-    await s.inboxDone(b!.id);
+    const added = [a!.addedAt, b!.addedAt];
+    // Attached a minute after it was taken, so a lasting attach time would show.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(added[1]! + 60_000);
+    const priorA = await s.inboxDone(a!.id, tx.id);
+    const priorB = await s.inboxDone(b!.id);
+    clock.mockRestore();
     expect(undoStack.entries).toEqual([]);
     expect(s.inboxPhotos).toEqual([]);
     expect(s.photosOf(tx.id).map((p) => [p.id, p.kind])).toEqual([[a!.id, 'receipt']]);
     expect(s.state.photos.some((p) => p.id === b!.id && !p.deleted)).toBe(false);
-    await s.inboxBack(a!.id);
-    await s.inboxBack(b!.id);
+    await s.inboxBack(a!.id, priorA!);
+    await s.inboxBack(b!.id, priorB!);
     expect(s.photosOf(tx.id)).toEqual([]);
-    expect(s.inboxPhotos.map((p) => p.id)).toEqual([a!.id, b!.id]);
+    // Back where they were in the inbox: the attach time does not stick.
+    expect(s.inboxPhotos.map((p) => [p.id, p.addedAt])).toEqual([[a!.id, added[0]], [b!.id, added[1]]]);
+  });
+
+  test('an inbox photo removed on another device is not attached, and undo does not bring it back', async () => {
+    const s = await seeded();
+    const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');
+    await s.addInboxPhotos([kept(1)]);
+    const id = s.inboxPhotos[0]!.id;
+    await s.removeInboxPhoto(id);
+    undoStack.clear();
+    expect(await s.inboxDone(id, tx.id)).toBeNull();
+    expect(s.photosOf(tx.id)).toEqual([]);
+    expect(s.inboxPhotos).toEqual([]);
   });
 
   test('removing an inbox photo is undoable', async () => {

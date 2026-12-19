@@ -71,6 +71,9 @@ function toBatchOp(e: Edit): BatchOp {
   return { table: e.table, id: e.id, patch: e.patch };
 }
 
+/** What an inbox photo's row held before `inboxDone` changed it. */
+export type InboxPrior = Pick<Photo, 'kind' | 'transactionId' | 'addedAt' | 'deleted'>;
+
 export class AppStore {
   state: AppState = $state({
     accounts: [], groups: [], categories: [], assignments: [], transactions: [], payees: [], claims: [], profiles: [], history: [], sheetRows: [], photos: [],
@@ -1102,15 +1105,21 @@ export class AppStore {
    * An inbox photo is finished: attached to `transactionId` as a receipt, or deleted without one.
    * Not an undo step: quick add folds it into the entry of the row the photo became, with
    * `inboxBack` as its undo, as it does for a folder photo marked done.
+   * @returns What the row held before, for `inboxBack`; null, and nothing written, when the photo
+   *   is no longer in the inbox (removed or finished on another device and synced here).
    */
-  async inboxDone(id: string, transactionId?: string): Promise<void> {
+  async inboxDone(id: string, transactionId?: string): Promise<InboxPrior | null> {
+    const row = this.state.photos.find((p) => p.id === id);
+    if (!row || row.deleted || row.kind !== 'inbox') return null;
+    const prior: InboxPrior = { kind: row.kind, transactionId: row.transactionId, addedAt: row.addedAt, deleted: row.deleted };
     const patch: Partial<Photo> = transactionId ? { kind: 'receipt', transactionId, addedAt: Date.now() } : { deleted: true };
     await this.writeBatch([{ table: 'photos', id, patch: patch as Partial<Row> }]);
+    return prior;
   }
 
-  /** Undoes `inboxDone`: the photo is back in the inbox, attached to nothing. */
-  async inboxBack(id: string): Promise<void> {
-    await this.writeBatch([{ table: 'photos', id, patch: { kind: 'inbox', transactionId: undefined, deleted: false } as Partial<Row> }]);
+  /** Undoes `inboxDone`: the photo is put back exactly as `prior` says, in the inbox where it was. */
+  async inboxBack(id: string, prior: InboxPrior): Promise<void> {
+    await this.writeBatch([{ table: 'photos', id, patch: { ...prior } as Partial<Row> }]);
   }
 
   /**

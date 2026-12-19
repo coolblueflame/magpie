@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { pick } from './picker';
 
@@ -249,7 +249,7 @@ test('quick add reads the inbox: a kept photo goes with its row, Not an expense 
   await expect(added.locator('[data-testid^="photo-thumb-"]')).toHaveCount(1);
 });
 
-test('an inbox photo whose picture is not on this computer yet is left out of the pass and counted', async ({ page, browser }, testInfo) => {
+test('an inbox photo whose picture cannot be fetched (no sync here) is left out and counted, without blaming the phone', async ({ page, browser }, testInfo) => {
   test.setTimeout(120_000);
   const folder = testInfo.outputPath('inbox');
   mkdirSync(folder, { recursive: true });
@@ -272,7 +272,79 @@ test('an inbox photo whose picture is not on this computer yet is left out of th
   }), newest);
   await page.getByTestId('nav-add').click();
   await page.getByTestId('qa-inbox').click();
-  await expect(page.getByTestId('qa-inbox-missing')).toHaveText('1 photo is not here yet; sync on the phone, then sync here.');
+  await expect(page.getByTestId('qa-inbox-unavailable')).toHaveText('1 photo could not be fetched; check the connection and that sync is on (Settings → Sync).');
+  await expect(page.getByTestId('qa-inbox-missing')).toHaveCount(0);
   await expect(page.getByTestId('qa-queue')).toContainText('Receipt 1 of 1');
   await expect(page.getByTestId('ed-outflow')).toHaveValue('42.10', { timeout: 60_000 });
+});
+
+/** The photo at `path` turned a quarter turn clockwise, as a phone pointed straight down can save it. */
+async function turnQuarter(browser: Browser, path: string) {
+  const page = await browser.newPage();
+  const png = readFileSync(path).toString('base64');
+  const turned = await page.evaluate(async (src) => {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.height;
+    c.height = img.width;
+    const ctx = c.getContext('2d')!;
+    ctx.translate(c.width, 0);
+    ctx.rotate(Math.PI / 2);
+    ctx.drawImage(img, 0, 0);
+    return c.toDataURL('image/png').split(',')[1]!;
+  }, `data:image/png;base64,${png}`);
+  writeFileSync(path, Buffer.from(turned, 'base64'));
+  await page.close();
+}
+
+/** The size of each live photo attached to a transaction, read from the stored picture. */
+function attachedSizes(page: Page) {
+  return page.evaluate(() => new Promise<{ width: number; height: number }[]>((resolve, reject) => {
+    const req = indexedDB.open('magpie');
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const tx = req.result.transaction(['photos', 'photoData']);
+      const rows = tx.objectStore('photos').getAll();
+      rows.onsuccess = () => {
+        const ids = (rows.result as { id: string; transactionId?: string; deleted?: boolean }[]).filter((p) => p.transactionId && !p.deleted).map((p) => p.id);
+        const data = tx.objectStore('photoData').getAll();
+        data.onsuccess = async () => {
+          const out = [];
+          for (const { id, data: bytes } of data.result as { id: string; data: Uint8Array }[]) {
+            if (!ids.includes(id)) continue;
+            const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+            out.push({ width: bmp.width, height: bmp.height });
+          }
+          req.result.close();
+          resolve(out);
+        };
+      };
+    };
+  }));
+}
+
+test('a sideways inbox photo the reader turns upright is kept upright', async ({ page, browser }, testInfo) => {
+  test.setTimeout(120_000);
+  const folder = testInfo.outputPath('inbox');
+  mkdirSync(folder, { recursive: true });
+  const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10).replaceAll('-', '/');
+  await receiptPhoto(browser, `${folder}/IMG_0001.png`, ['CORNER GROCER STORE NUMBER 12', `DATE/TIME: ${day} 14:05`, 'TOTAL $42.10']);
+  await turnQuarter(browser, `${folder}/IMG_0001.png`);
+  await resetWithSeed(page);
+  await page.goto('./#/inbox');
+  await page.getByTestId('inbox-choose').setInputFiles(`${folder}/IMG_0001.png`);
+  await expect(page.getByTestId('inbox-list').locator('li')).toHaveCount(1);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('qa-inbox').click();
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('42.10', { timeout: 60_000 });
+  await page.getByTestId('ed-payee').fill('Corner Grocer');
+  await page.getByTestId('qa-keep-photo').check();
+  await page.getByTestId('ed-save').click();
+  await expect(page.getByTestId('qa-added').locator('li')).toHaveCount(1);
+  await expect(page.getByTestId('nav-inbox-count')).toHaveCount(0);
+  const sizes = await attachedSizes(page);
+  expect(sizes).toHaveLength(1);
+  expect(sizes[0]!.width).toBeGreaterThan(sizes[0]!.height);
 });

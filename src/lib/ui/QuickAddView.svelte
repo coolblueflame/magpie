@@ -1,7 +1,7 @@
 <!-- Quick add: enter receipts one after another into any account. The account, date and share carry from one entry to the next, since receipts come in batches. -->
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { app } from '../state/app.svelte';
+  import { app, type InboxPrior } from '../state/app.svelte';
   import { undoToast } from './toast.svelte';
   import { formatCents, formatMoney } from '../domain/money';
   import { todayKey } from '../domain/month';
@@ -73,11 +73,12 @@
   let keepPhoto = $state(false);
   /**
    * The shown photo converted for keeping, when that is ticked; Save and Merge keep it, Already entered never does.
-   * An inbox photo is never converted again: `finishPhoto` attaches the stored one as it is.
+   * An inbox photo is converted again only when the reader turned it, so it is kept upright;
+   * otherwise `finishPhoto` attaches the stored one as it is.
    */
   async function keptPhotos() {
     const shown = current;
-    if (!keepPhoto || !shown || inboxIds.has(shown.file)) return [];
+    if (!keepPhoto || !shown || (inboxIds.has(shown.file) && !shown.result.quarters)) return [];
     const { convertPhoto } = await import('../receipts/keepPhoto');
     return [await convertPhoto(shown.file, shown.result.quarters)];
   }
@@ -85,7 +86,7 @@
   /** Throws to the editor, which shows why the merge was refused. */
   async function merge(tx: Transaction, draft: TxDraft, payee: string, receipt: { total: number; percent: number } | null, shared: Share | null) {
     const before = undoStack.latest?.id;
-    const keepInbox = keepPhoto;
+    const keepInbox = keepStored();
     remember({ ...draft, ...(receipt ? { receipt } : {}) }, payee);
     await app.mergeReceipt(tx.id, draft, payee, receipt, { receiptLines: learnKeys(), shared, photos: await keptPhotos() });
     keep(draft.accountId, draft.date);
@@ -127,7 +128,7 @@
     // The editor reports an untouched share as undefined, meaning "as handed in": the kept one.
     const nextShare = shared === undefined ? share : shared;
     const before = undoStack.latest?.id;
-    const keepInbox = keepPhoto;
+    const keepInbox = keepStored();
     remember(draft, payee);
     const tx = await app.addTransaction(draft, payee, nextShare, learnKeys(), await keptPhotos());
     keep(draft.accountId, draft.date);
@@ -178,36 +179,51 @@
     const input = e.currentTarget as HTMLInputElement;
     const files = Array.from(input.files ?? []);
     input.value = '';
+    inboxIds = new Map();
     await startPass(photoQueue(files, await app.receiptPhotosDone()));
   }
 
   /** Inbox photos in this pass, by the file made from each one's stored picture. */
-  const inboxIds = new Map<File, string>();
-  /** Inbox photos left out of the pass because their picture has not reached this device. */
-  let inboxMissing = $state(0);
+  let inboxIds = new Map<File, string>();
+  /** Inbox photos left out of the pass: their picture is not in the data repo yet, or could not be fetched. */
+  let inboxMissing = $state({ notSynced: 0, unavailable: 0 });
   const inboxCount = $derived(app.inboxPhotos.length);
+  /** The last kept inbox photo had been removed on another device, so the row was saved without it. */
+  let inboxGone = $state(false);
+  /** True while the inbox's pictures are fetched; a second click then would start a second pass. */
+  let gathering = $state(false);
+  /** Keep is ticked on an inbox photo the reader did not turn: the stored picture is attached as it is. */
+  const keepStored = () => keepPhoto && !!current && inboxIds.has(current.file) && !current.result.quarters;
 
   /** A pass over the inbox, oldest first, built from each photo's stored picture. */
   async function onInbox() {
-    const files: File[] = [];
-    let missing = 0;
-    inboxIds.clear();
-    for (const p of app.inboxPhotos) {
-      const r = await app.photoData(p.id);
-      if (!r.ok) { missing++; continue; }
-      const when = new Date(p.addedAt ?? 0).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-      const file = new File([new Uint8Array(r.data)], `Inbox photo, ${when}`, { type: 'image/jpeg', lastModified: p.addedAt });
-      inboxIds.set(file, p.id);
-      files.push(file);
+    if (gathering) return;
+    gathering = true;
+    try {
+      const files: File[] = [];
+      const ids = new Map<File, string>();
+      const missing = { notSynced: 0, unavailable: 0 };
+      for (const p of app.inboxPhotos) {
+        const r = await app.photoData(p.id);
+        if (!r.ok) { missing[r.reason === 'not-synced' ? 'notSynced' : 'unavailable']++; continue; }
+        const when = new Date(p.addedAt ?? 0).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const file = new File([new Uint8Array(r.data)], `Inbox photo, ${when}`, { type: 'image/jpeg', lastModified: p.addedAt });
+        ids.set(file, p.id);
+        files.push(file);
+      }
+      // Swapped in whole once built, so an earlier pass's files never lose their ids half way.
+      inboxIds = ids;
+      await startPass(files, missing);
+    } finally {
+      gathering = false;
     }
-    await startPass(files, missing);
   }
 
   /**
    * Starts working through `files`, letting go of the reads of any earlier pass.
-   * @param missing Inbox photos left out because their picture is not on this device yet.
+   * @param missing Inbox photos left out because their picture could not be had.
    */
-  async function startPass(files: File[], missing = 0) {
+  async function startPass(files: File[], missing = { notSynced: 0, unavailable: 0 }) {
     for (const f of [...reads.keys()]) forget(f);
     finished = [];
     current = null;
@@ -310,7 +326,8 @@
    * Moves past the shown photo. `done` remembers it so the next visit to the folder leaves it out,
    * and folds the undo entry pushed since `before` (the row the photo became, if any) into one
    * that also forgets the photo was done and shows it again: one Ctrl+Z puts both back.
-   * An inbox photo leaves the inbox instead of being remembered: attached to `attachTo`, or let go.
+   * An inbox photo leaves the inbox instead of being remembered: attached to `attachTo`, or let go
+   * (also when Keep made a turned copy of it). One removed on another device is left alone.
    * @param label The entry's label when nothing was pushed since `before`.
    * @param alsoUndo Undoes what the caller changed in this screen's lists.
    * @param attachTo The row an inbox photo is kept with ("Keep this photo" on Save or Merge).
@@ -321,12 +338,19 @@
     if (done) {
       const inboxId = inboxIds.get(file);
       const key = inboxId ? '' : photoKey(file);
-      const markDone = () => (inboxId ? app.inboxDone(inboxId, attachTo) : app.markReceiptPhotoDone(key));
+      /** What the inbox photo's row held before it left the inbox; null when it was already gone. */
+      let prior: InboxPrior | null = null;
+      const markDone = async () => {
+        if (!inboxId) return app.markReceiptPhotoDone(key);
+        prior = await app.inboxDone(inboxId, attachTo);
+        inboxGone = !prior && !!attachTo;
+      };
       await markDone();
       const own = undoStack.latest && undoStack.latest.id !== before ? undoStack.takeLatest() : null;
       undoStack.push(own?.label ?? (label || `finish ${file.name}`), async () => {
         await own?.run();
-        await (inboxId ? app.inboxBack(inboxId) : app.unmarkReceiptPhotoDone(key));
+        if (!inboxId) await app.unmarkReceiptPhotoDone(key);
+        else if (prior) await app.inboxBack(inboxId, prior);
         alsoUndo?.();
         bringBack(file);
       }, own && !own.redo ? undefined : async () => {
@@ -390,7 +414,7 @@
       <label class="pick">Read receipts from a folder
         <input type="file" webkitdirectory multiple data-testid="qa-folder" onchange={onFolder} />
       </label>
-      {#if inboxCount}<button type="button" data-testid="qa-inbox" onclick={onInbox}>Read the inbox ({inboxCount})</button>{/if}
+      {#if inboxCount}<button type="button" data-testid="qa-inbox" disabled={gathering} onclick={onInbox}>{gathering ? 'Getting the inbox…' : `Read the inbox (${inboxCount})`}</button>{/if}
       {#if queued}
         <span data-testid="qa-queue" class="queue">
           {#if position < queue.length}
@@ -405,8 +429,14 @@
         </span>
       {/if}
     </div>
-    {#if inboxMissing}
-      <p class="note" data-testid="qa-inbox-missing">{inboxMissing === 1 ? '1 photo is' : `${inboxMissing} photos are`} not here yet; sync on the phone, then sync here.</p>
+    {#if inboxGone}
+      <p class="note" data-testid="qa-inbox-gone">That photo was removed from the inbox on another device, so it was not kept with the row.</p>
+    {/if}
+    {#if inboxMissing.notSynced}
+      <p class="note" data-testid="qa-inbox-missing">{inboxMissing.notSynced === 1 ? '1 photo is' : `${inboxMissing.notSynced} photos are`} not here yet; sync on the phone, then sync here.</p>
+    {/if}
+    {#if inboxMissing.unavailable}
+      <p class="note" data-testid="qa-inbox-unavailable">{inboxMissing.unavailable === 1 ? '1 photo' : `${inboxMissing.unavailable} photos`} could not be fetched; check the connection and that sync is on (Settings → Sync).</p>
     {/if}
     {#if current?.result.error}
       <p class="note" data-testid="qa-photo-error">Could not read this photo ({current.result.error}). Type the fields in from it.</p>
