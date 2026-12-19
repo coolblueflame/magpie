@@ -206,3 +206,55 @@ test('a rejected token shows the error and connects nothing', async ({ context, 
   await expect(page.getByTestId('sync-error')).toContainText('Token rejected');
   await expect(page.getByTestId('sync-status')).toHaveCount(0);
 });
+
+test('an inbox tile waiting for its picture loads after a later sync, and one removed elsewhere leaves with its picture let go', async ({ browser }) => {
+  const gh = fakeGithub();
+  const a = await browser.newContext();
+  await gh.install(a);
+  const pageA = await a.newPage();
+  await resetWithSeed(pageA);
+  await connect(pageA);
+  gh.holdPhotos();
+  await pageA.goto('./#/inbox');
+  await pageA.getByTestId('inbox-choose').setInputFiles({ name: 'r.jpg', mimeType: 'image/jpeg', buffer: await smallJpeg(pageA) });
+  const tile = pageA.getByTestId('inbox-list').locator('li');
+  await expect(tile).toHaveCount(1);
+  const id = (await tile.getAttribute('data-testid'))!.replace('inbox-photo-', '');
+  await expect.poll(() => Buffer.from(gh.files.get('active.json')?.content ?? '', 'base64').toString().includes(id), { timeout: 15000 }).toBe(true);
+
+  const b = await browser.newContext();
+  await gh.install(b);
+  const pageB = await b.newPage();
+  await pageB.goto('./');
+  await pageB.evaluate(() => new Promise<void>((resolve) => {
+    localStorage.removeItem('magpie:seed');
+    const req = indexedDB.deleteDatabase('magpie');
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  }));
+  await pageB.reload();
+  await connect(pageB);
+  await pageB.goto('./#/inbox');
+  await pageB.evaluate(() => {
+    const w = window as unknown as { revoked: number };
+    w.revoked = 0;
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = (u: string) => { w.revoked++; revoke(u); };
+  });
+  await expect(pageB.getByTestId(`inbox-photo-${id}`)).toContainText('Not synced yet');
+
+  gh.releasePhotos();
+  await expect.poll(() => gh.files.has(`receipts/${id}.jpg`), { timeout: 15000 }).toBe(true);
+  // B's own edit runs a sync; when it settles the waiting tile tries again.
+  await pageB.getByTestId('inbox-choose').setInputFiles({ name: 'b.jpg', mimeType: 'image/jpeg', buffer: await smallJpeg(pageB) });
+  await expect(pageB.getByTestId(`inbox-photo-${id}`).locator('img')).toBeVisible({ timeout: 15000 });
+
+  // Removed on A, gone from B at B's next sync, its object URL revoked while the screen stays open.
+  const pushed = gh.puts.filter((p) => p === 'active.json').length;
+  await pageA.getByTestId(`inbox-remove-${id}`).click();
+  await expect.poll(() => gh.puts.filter((p) => p === 'active.json').length, { timeout: 15000 }).toBeGreaterThan(pushed);
+  await pageB.getByTestId('inbox-choose').setInputFiles({ name: 'c.jpg', mimeType: 'image/jpeg', buffer: await smallJpeg(pageB) });
+  await expect(pageB.getByTestId(`inbox-photo-${id}`)).toHaveCount(0, { timeout: 15000 });
+  expect(await pageB.evaluate(() => (window as unknown as { revoked: number }).revoked)).toBeGreaterThanOrEqual(1);
+  await a.close();
+  await b.close();
+});

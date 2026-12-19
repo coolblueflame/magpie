@@ -58,3 +58,15 @@ test('photos chosen on a phone wait in the inbox; Remove takes one out and Ctrl+
   await page.keyboard.press('Control+z');
   await expect(photos).toHaveCount(2);
 });
+
+test('on a phone, the alerts and history panels open inside the screen', async ({ page }) => {
+  await resetWithSeed(page);
+  for (const [open, panel] of [['nav-alerts', '[data-testid="nav-alerts"] .panel'], ['nav-history', 'details:has([data-testid="nav-history"]) .panel']] as const) {
+    await page.getByTestId(open).locator('summary').or(page.getByTestId(open)).first().click();
+    const box = (await page.locator(panel).boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 800);
+  }
+});

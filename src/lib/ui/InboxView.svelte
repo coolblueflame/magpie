@@ -22,8 +22,27 @@
     // Copied into a fresh ArrayBuffer: a Blob part must not be a view onto a shared buffer.
     shown[id] = r.ok ? { url: URL.createObjectURL(new Blob([new Uint8Array(r.data)], { type: 'image/jpeg' })) } : { missing: r.reason };
   }
-  // A photo brought back by undo, or arrived by sync, has no entry yet and loads here.
-  $effect(() => { for (const p of photos) if (!untrack(() => p.id in shown)) void load(p.id); });
+  // A photo brought back by undo, or arrived by sync, has no entry yet and loads here. One that
+  // left the list (quick add took it, or it was removed on another device) lets its picture go.
+  $effect(() => {
+    const here = new Set(photos.map((p) => p.id));
+    for (const p of photos) if (!untrack(() => p.id in shown)) void load(p.id);
+    untrack(() => {
+      for (const id of Object.keys(shown)) {
+        if (here.has(id)) continue;
+        const u = urlOf(shown[id]);
+        if (u) URL.revokeObjectURL(u);
+        delete shown[id];
+      }
+    });
+  });
+  // A picture not here yet may have arrived with any sync since: each finished sync tries again.
+  $effect(() => {
+    if (!app.lastSyncAt) return;
+    untrack(() => {
+      for (const [id, s] of Object.entries(shown)) if (typeof s === 'object' && 'missing' in s) void load(id);
+    });
+  });
   onDestroy(() => { gone = true; for (const s of Object.values(shown)) { const u = urlOf(s); if (u) URL.revokeObjectURL(u); } });
 
   /** Converts each chosen file as an attached photo is converted; the ones that are not pictures are named. */

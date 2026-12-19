@@ -131,6 +131,8 @@ describe('Repo', () => {
     expect(written.map((w) => w.row.id)).toEqual(['acc_y']);
     expect((await db.accounts.get('acc_x'))!).toMatchObject({ deleted: true, name: 'Chequing' });
     expect(await repo.existingIds('accounts', ['acc_x', 'acc_y', 'acc_z'])).toEqual(new Set(['acc_x', 'acc_y']));
+    // Only a tombstone counts as deleted; a row never seen here does not.
+    expect(await repo.deletedIds('accounts', ['acc_x', 'acc_y', 'acc_z'])).toEqual(new Set(['acc_x']));
     void a;
   });
 

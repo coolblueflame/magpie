@@ -127,7 +127,12 @@ export class AppStore {
     const engine = new SyncEngine({
       client,
       loadLocal: () => repo.loadSnapshot(),
-      saveLocal: async (snap) => { await repo.replaceAll(snap); if (this.repo === repo) await this.hydrate(); },
+      saveLocal: async (snap) => {
+        await repo.replaceAll(snap);
+        if (this.repo !== repo) return;
+        await this.hydrate();
+        void this.sweepOrphanPhotos();
+      },
       loadCache: async () => (await repo.getDevice<FileCache>('fileCache')) ?? null,
       saveCache: (cache) => repo.setDevice('fileCache', cache),
       photoData: { ids: () => repo.photoDataIds(), read: (id) => repo.getPhotoData(id) },
@@ -1163,6 +1168,20 @@ export class AppStore {
     const ids = [...new Set(txIds)];
     if (!ids.length) return;
     await this.patchRows<Transaction>('transactions', ids.map((id) => ({ id, patch: { reportedOn: on } })), `mark ${ids.length} rows reported`);
+  }
+
+  /**
+   * Deletes live photos whose transaction is a tombstone: a row deleted on one device while another
+   * attached a photo to it. A sweep after a pull, not a user action, so no undo entry. A transaction
+   * merely missing here (its file not pulled yet) keeps its photos.
+   */
+  async sweepOrphanPhotos(): Promise<void> {
+    const live = new Set(this.state.transactions.map((t) => t.id));
+    const unseen = [...new Set(this.state.photos.flatMap((p) => (p.transactionId && !live.has(p.transactionId) ? [p.transactionId] : [])))];
+    if (!unseen.length) return;
+    const gone = await this.repo.deletedIds('transactions', unseen);
+    const ops = photosFollow([...gone].map((id) => ({ table: 'transactions', id, patch: { deleted: true } })), this.state.photos);
+    if (ops.length) await this.writeBatch(ops);
   }
 
   /** Remove one photo. Its data stays on this device, so undo can bring it back and sync it again. */

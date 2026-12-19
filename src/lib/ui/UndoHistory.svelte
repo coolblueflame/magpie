@@ -53,4 +53,9 @@
   .entry.redo { color: var(--dim); }
   .dim { color: var(--dim); font-size: 0.85rem; }
   p.dim { margin: 4px; }
+  /* On a phone the nav wraps and the button may sit anywhere in it: the panel spans the screen,
+     just below the button (a fixed box with no top keeps the place it would have had). */
+  @media (max-width: 640px) {
+    .panel { position: fixed; left: 8px; right: 8px; top: auto; width: auto; }
+  }
 </style>

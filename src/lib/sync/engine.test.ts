@@ -210,6 +210,34 @@ describe('SyncEngine: photos', () => {
     expect(h.client.photos.log).toEqual([]);
   });
 
+  test('an edit made during the photo uploads is pushed before the rest of the photos', async () => {
+    const here = new Map(['ph1', 'ph2', 'ph3'].map((id) => [id, new Uint8Array([1])] as [string, Uint8Array]));
+    const client = new FakeClient();
+    const order: string[] = [];
+    const h = harness(withPhotos(photo('ph1'), photo('ph2'), photo('ph3')), client, here);
+    const putFile = client.putFile.bind(client);
+    client.putFile = async (path, json, sha) => { order.push(path); return putFile(path, json, sha); };
+    const putBytes = client.putBytes.bind(client);
+    let edited = false;
+    client.putBytes = async (path, data) => {
+      order.push(path);
+      await putBytes(path, data);
+      // The person edits while the first photo uploads: a new photo row changes active.json.
+      if (!edited) {
+        edited = true;
+        here.set('ph4', new Uint8Array([4]));
+        h.state.local = { ...h.state.local, photos: [...h.state.local.photos, { ...photo('ph4'), updatedAt: Date.parse('2026-09-05T11:30:00Z') }] };
+        void h.engine.syncNow();
+      }
+    };
+    await h.engine.syncNow();
+    await vi.waitFor(() => expect(client.photos.bytes.size).toBe(4));
+    const firstPhoto = order.indexOf('receipts/ph1.jpg');
+    const secondPush = order.indexOf('active.json', firstPhoto);
+    expect(secondPush).toBeGreaterThan(firstPhoto);
+    expect(order.indexOf('receipts/ph2.jpg')).toBeGreaterThan(secondPush);
+  });
+
   test('a conflict on an upload leaves the sync idle, and the next cycle uploads it', async () => {
     const h = harness(withPhotos(photo('ph1')), new FakeClient(), new Map([['ph1', new Uint8Array([1])]]));
     h.client.photos.conflictOnce.add('receipts/ph1.jpg');

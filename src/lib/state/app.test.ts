@@ -1687,6 +1687,29 @@ describe('AppStore: photos', () => {
     expect(s.photosOf(other.id)).toHaveLength(1);
   });
 
+  test('a photo attached on one device to a row deleted on another is deleted by the next sync', async () => {
+    const client = new FakeClient();
+    const a = await seeded();
+    a.clientFactory = () => client;
+    a.syncDebounceMs = 5;
+    await a.connectSync({ owner: 'o', repo: 'magpie-data', token: 'tok' });
+    onTestFinished(() => a.disconnectSync());
+    const b = await fresh();
+    b.clientFactory = () => client;
+    b.syncDebounceMs = 5;
+    await b.connectSync({ owner: 'o', repo: 'magpie-data', token: 'tok' });
+    onTestFinished(() => b.disconnectSync());
+    // B deletes the row; A, not yet pulled, keeps a photo with it, and a photo with another row.
+    await b.deleteTransaction('seed_t13');
+    await settle(100);
+    await a.attachPhotos('seed_t13', [kept(1)]);
+    await a.attachPhotos('seed_t14', [kept(2)]);
+    await settle(200);
+    expect(a.state.transactions.some((t) => t.id === 'seed_t13')).toBe(false);
+    expect(a.state.photos.map((p) => p.transactionId)).toEqual(['seed_t14']);
+    expect((await repoOf(a).allRows('photos')).filter((r) => r.deleted)).toHaveLength(1);
+  });
+
   test('deleting several transactions deletes each one\'s photos', async () => {
     const s = await seeded();
     const a = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');

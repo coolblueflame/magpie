@@ -171,7 +171,8 @@ export class SyncEngine {
   /**
    * After the JSON is pushed: upload each photo this device holds that the repo lacks, and delete
    * the files of removed photos, one request at a time (writes to one branch must not race). A
-   * conflict ends the phase quietly; the next cycle lists again and carries on.
+   * conflict ends the phase quietly; the next cycle lists again and carries on. So does a sync asked
+   * for meanwhile: an edit waits for at most the one photo in flight, not the whole batch.
    */
   private async syncPhotos(): Promise<void> {
     const data = this.deps.photoData, seen = this.seen;
@@ -187,12 +188,13 @@ export class SyncEngine {
     const plan = planPhotoSync(seen.photos, await data.ids(), remote);
     try {
       for (const id of plan.upload) {
+        if (this.pending) return;
         const bytes = await data.read(id);
         if (this.disposed) return;
         if (bytes) await this.deps.client.putBytes(photoPath(id), bytes);
       }
       for (const { id, sha } of plan.remove) {
-        if (this.disposed) return;
+        if (this.disposed || this.pending) return;
         await this.deps.client.deleteFile(photoPath(id), sha);
       }
     } catch (e) {
