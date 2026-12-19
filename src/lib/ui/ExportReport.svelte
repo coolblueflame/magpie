@@ -23,7 +23,8 @@
 
   const settings = $derived(app.state.settings.report ?? REPORT_DEFAULTS);
   const ready = $derived(!!settings.heading.trim() && !!settings.name.trim());
-  const pickedSet = $derived(new Set(Object.keys(picked).filter((k) => picked[k])));
+  // Only ticked rows still shown count: one moved to another category or deleted cannot be unticked here.
+  const pickedSet = $derived(new Set(rows.filter((r) => picked[r.key]).map((r) => r.key)));
   const chosen = $derived(selectForReport(rows, pickedSet, month));
   const blocked = $derived(
     !ready ? "Set the report's heading and name in Settings first."

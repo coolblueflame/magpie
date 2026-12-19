@@ -32,6 +32,13 @@
   const tone = (c: number) => (c < 0 ? 'neg' : c > 0 ? 'pos' : '');
   const period = $derived(month ? monthLabel(month) : 'All time');
 
+  // A long All time list renders in pages, newest first; a month is never that long.
+  const PAGE = 200;
+  let limit = $state(PAGE);
+  $effect(() => {
+    void id; void month;
+    limit = PAGE;
+  });
   /** Ticked rows by line key; the expense report exports them. */
   let picked = $state<Record<string, boolean>>({});
   /** The line key whose transaction's editor is open under it. */
@@ -85,7 +92,7 @@
       <table>
         <thead><tr><th class="pick"></th><th>Date</th><th>Account</th><th>Payee</th><th>Memo</th><th class="money">Amount</th></tr></thead>
         <tbody>
-          {#each lines.rows as r (r.key)}
+          {#each lines.rows.slice(0, limit) as r (r.key)}
             {@const t = txById.get(r.txId)}
             <tr data-testid={`cv-row-${r.key}`} class="item" onclick={(e) => rowClick(e, r.key)}>
               <td class="pick" onclick={(e) => e.stopPropagation()}><input type="checkbox" data-testid={`cv-pick-${r.key}`} aria-label="Select this row" bind:checked={picked[r.key]} /></td>
@@ -107,6 +114,9 @@
           {/each}
         </tbody>
       </table>
+      {#if lines.rows.length > limit}
+        <p><button data-testid="cv-more" onclick={() => (limit += PAGE)}>Show {Math.min(PAGE, lines.rows.length - limit)} more of {lines.rows.length - limit}</button></p>
+      {/if}
     {/if}
   {/if}
 </section>

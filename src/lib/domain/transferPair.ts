@@ -46,6 +46,7 @@ export function transferTwin(tx: Transaction, transactions: Transaction[], accou
  * The edits that make `keep` the transfer and delete `twin`. The twin's bank id moves to the far
  * side, so re-importing either statement finds the transfer and adds nothing. A budget category is
  * kept only when the move needs one (a tracking account on one side); without one it stays in Review.
+ * Tax typed on either row is kept, the kept row's own first (the same receipt, so not added together).
  * @param keep The row that stays, holding its own bank id, payee and date.
  * @param twin The other half, deleted.
  * @param accountsById Accounts by id.
@@ -53,7 +54,8 @@ export function transferTwin(tx: Transaction, transactions: Transaction[], accou
  */
 export function joinAsTransfer(keep: Transaction, twin: Transaction, accountsById: Map<string, Account>): [{ id: string; patch: Partial<Transaction> }, { id: string; patch: Partial<Transaction> }] {
   const own = keep.lines[0]!;
-  const line: Line = { amount: own.amount, memo: own.memo, transferAccountId: twin.accountId, farCleared: twin.cleared, ...(own.tax ? { tax: { ...own.tax } } : {}) };
+  const tax = own.tax ?? twin.lines[0]?.tax;
+  const line: Line = { amount: own.amount, memo: own.memo, transferAccountId: twin.accountId, farCleared: twin.cleared, ...(tax ? { tax: { ...tax } } : {}) };
   if (twin.externalId) line.farExternalId = twin.externalId;
   const wants = needsCategory(line, accountsById.get(keep.accountId)!, accountsById.get(twin.accountId));
   const categoryId = wants ? own.categoryId ?? twin.lines[0]!.categoryId : undefined;

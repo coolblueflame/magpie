@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { pick } from './picker';
 
 async function resetWithSeed(page: Page) {
   await page.goto('./');
@@ -262,6 +263,19 @@ test('a signature not on this device is named before an unsigned report is expor
   const pdf = [...zip.entries()].find(([k]) => k.endsWith('.pdf'))![1].toString('latin1');
   expect(pdf).not.toContain('/XObject');
   expect([...zip.keys()].filter((k) => k.endsWith('.jpg'))).toHaveLength(1);
+});
+
+test('a ticked row moved to another category no longer counts as ticked', async ({ page }) => {
+  await resetWithSeed(page);
+  await setReport(page);
+  const [a] = await groceries(page);
+  await page.getByTestId(`cv-pick-${a!.key}`).check();
+  await expect(page.getByTestId('cv-export')).toBeEnabled();
+  await page.getByTestId(`cv-row-${a!.key}`).locator('td.date').click();
+  await pick(page.getByTestId('ed-target'), 'cat:cat_fun');
+  await page.getByTestId('ed-save').click();
+  await expect(page.getByTestId(`cv-row-${a!.key}`)).toHaveCount(0);
+  await expect(page.getByTestId('cv-export')).toHaveAttribute('title', 'Tick the rows to export');
 });
 
 test('export needs a heading and a name', async ({ page }) => {

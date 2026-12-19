@@ -90,3 +90,32 @@ test('a hidden category still opens', async ({ page }) => {
   await expect(page.getByTestId('cv-title')).toHaveText('Fun');
   await expect.poll(() => amounts(page)).toEqual(['-$200.00']);
 });
+
+test('All time shows the latest 200 rows, with Show more for the rest', async ({ page }) => {
+  await resetWithSeed(page);
+  // 250 synthetic grocery rows, copied from a seed row into the database, then a reload reads them.
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('magpie');
+    req.onsuccess = () => {
+      const tx = req.result.transaction('transactions', 'readwrite');
+      const store = tx.objectStore('transactions');
+      const all = store.getAll();
+      all.onsuccess = () => {
+        const base = (all.result as { lines: { categoryId?: string }[] }[]).find((t) => t.lines.length === 1 && t.lines[0]!.categoryId === 'cat_groc')!;
+        for (let i = 0; i < 250; i++) store.put({ ...base, id: `bulk_${i}`, externalId: undefined, date: `2020-01-${String(1 + (i % 28)).padStart(2, '0')}` });
+      };
+      tx.oncomplete = () => { req.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+  await page.reload();
+  await page.getByTestId('rta').waitFor();
+  await page.getByTestId('cat-open-cat_groc').click();
+  await page.getByTestId('cv-all').click();
+  const rows = page.locator('[data-testid^="cv-row-"]');
+  await expect(rows).toHaveCount(200);
+  await expect(page.getByTestId('cv-more')).toContainText('more of');
+  await page.getByTestId('cv-more').click();
+  await expect(page.getByTestId('cv-more')).toHaveCount(0);
+  expect(await rows.count()).toBeGreaterThan(250);
+});
