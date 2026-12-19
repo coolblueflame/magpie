@@ -67,6 +67,8 @@ private GitHub repository you own.
   commit history as a point-in-time backup. A JSON export for when you would rather not.
 - Receipt photos kept with any transaction, converted in the browser to plain JPEGs (no
   location or camera data) and synced to the same private repository.
+- A receipt inbox for a phone: photos taken there sync over and wait for quick add on the
+  computer, which reads each one and keeps it with its transaction or lets it go.
 - GST and PST per line, and an expense report from any category: a zip of the receipt photos
   and a signed PDF, built in the browser.
 - Installable as a web app. Dark, magpie-coloured, desktop-first.

@@ -90,7 +90,9 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   is a choice: in the editor, or quick add's "Keep this photo with the transaction" (off unless the
   category has "Keep receipt photos"); Merge keeps it, Already entered never does. A deleted
   transaction takes its photos in the same undo entry; a join moves them to the row that stays.
-  Photos never enter the public repo; tests use synthetic images.
+  Photos never enter the public repo; tests use synthetic images. The receipt inbox (`#/inbox`,
+  for a phone) holds photos of kind `inbox` with no transaction; quick add reads them as a folder,
+  and Save or Merge with Keep attaches one as stored, anything else deletes it.
 - Tax is GST and PST per line, typed as printed on the receipt
   (`docs/superpowers/plans/2026-12-18-expense-report.md`, decisions 1 to 4). On a shared or
   partner-paid row Magpie stores the user's share, scaled by the line over the receipt's total; a

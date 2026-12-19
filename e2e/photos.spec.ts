@@ -209,3 +209,70 @@ test('quick add keeps the photo only when asked, and a category can ask by defau
   await added.locator('li').filter({ hasText: 'Corner Grocer' }).locator('button.row').click();
   await expect(added.locator('[data-testid^="photo-thumb-"]')).toHaveCount(1);
 });
+
+test('quick add reads the inbox: a kept photo goes with its row, Not an expense lets one go, Ctrl+Z brings it back', async ({ page, browser }, testInfo) => {
+  test.setTimeout(120_000);
+  const folder = testInfo.outputPath('inbox');
+  mkdirSync(folder, { recursive: true });
+  const day = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10).replaceAll('-', '/');
+  await receiptPhoto(browser, `${folder}/IMG_0001.png`, ['CORNER GROCER', `DATE/TIME: ${day} 14:05`, 'TOTAL $42.10']);
+  await receiptPhoto(browser, `${folder}/IMG_0002.png`, ['PAPER SHOP', `DATE/TIME: ${day} 09:12`, 'TOTAL $12.34']);
+  await resetWithSeed(page);
+  await page.goto('./#/inbox');
+  await page.getByTestId('inbox-choose').setInputFiles([`${folder}/IMG_0001.png`, `${folder}/IMG_0002.png`]);
+  await expect(page.getByTestId('inbox-list').locator('li')).toHaveCount(2);
+
+  await page.getByTestId('nav-add').click();
+  await expect(page.getByTestId('qa-inbox')).toHaveText('Read the inbox (2)');
+  await page.getByTestId('qa-inbox').click();
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('42.10', { timeout: 60_000 });
+  await page.getByTestId('ed-payee').fill('Corner Grocer');
+  await pick(page.getByTestId('ed-target'), 'cat:cat_groc');
+  await page.getByTestId('qa-keep-photo').check();
+  await page.getByTestId('ed-save').click();
+
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('12.34', { timeout: 60_000 });
+  await page.getByTestId('qa-photo-none').click();
+  await expect(page.getByTestId('qa-queue')).toContainText('All 2 receipts gone through.');
+  await expect(page.getByTestId('nav-inbox-count')).toHaveCount(0);
+  await expect(page.getByTestId('qa-inbox')).toHaveCount(0);
+  // The kept photo is the inbox's own bytes, attached as they are: still two stored, never a third.
+  expect(await storedPhotos(page)).toHaveLength(2);
+
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 2 of 2');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('12.34', { timeout: 60_000 });
+  await expect(page.getByTestId('nav-inbox-count')).toHaveText('1');
+
+  const added = page.getByTestId('qa-added');
+  await added.locator('li').filter({ hasText: 'Corner Grocer' }).locator('button.row').click();
+  await expect(added.locator('[data-testid^="photo-thumb-"]')).toHaveCount(1);
+});
+
+test('an inbox photo whose picture is not on this computer yet is left out of the pass and counted', async ({ page, browser }, testInfo) => {
+  test.setTimeout(120_000);
+  const folder = testInfo.outputPath('inbox');
+  mkdirSync(folder, { recursive: true });
+  await receiptPhoto(browser, `${folder}/IMG_0001.png`, ['CORNER GROCER', 'TOTAL $42.10']);
+  await receiptPhoto(browser, `${folder}/IMG_0002.png`, ['PAPER SHOP', 'TOTAL $12.34']);
+  await resetWithSeed(page);
+  await page.goto('./#/inbox');
+  await page.getByTestId('inbox-choose').setInputFiles([`${folder}/IMG_0001.png`, `${folder}/IMG_0002.png`]);
+  await expect(page.getByTestId('inbox-list').locator('li')).toHaveCount(2);
+  // As if the newest came from a phone whose sync has not reached this computer: its row, no picture.
+  const newest = (await page.getByTestId('inbox-list').locator('li').first().getAttribute('data-testid'))!.replace('inbox-photo-', '');
+  await page.evaluate((id) => new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('magpie');
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const tx = req.result.transaction('photoData', 'readwrite');
+      tx.objectStore('photoData').delete(id);
+      tx.oncomplete = () => { req.result.close(); resolve(); };
+    };
+  }), newest);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('qa-inbox').click();
+  await expect(page.getByTestId('qa-inbox-missing')).toHaveText('1 photo is not here yet; sync on the phone, then sync here.');
+  await expect(page.getByTestId('qa-queue')).toContainText('Receipt 1 of 1');
+  await expect(page.getByTestId('ed-outflow')).toHaveValue('42.10', { timeout: 60_000 });
+});
