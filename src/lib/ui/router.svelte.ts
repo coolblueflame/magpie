@@ -1,9 +1,9 @@
-/** Hash router. #/ and #/budget/<YYYY-MM> show the budget; #/settings the settings; #/add the quick add; #/category/<id>[/<YYYY-MM>] one category's transactions. */
+/** Hash router. #/ and #/budget/<YYYY-MM> show the budget; #/settings the settings; #/add the quick add; #/inbox the receipt inbox; #/category/<id>[/<YYYY-MM>] one category's transactions. */
 import type { MonthKey } from '../domain/types';
 
 export type Route =
   | { name: 'budget'; month?: MonthKey } | { name: 'settings' } | { name: 'import'; accountId?: string }
-  | { name: 'accounts' } | { name: 'account'; id: string; focus?: string } | { name: 'review' } | { name: 'payees' } | { name: 'loans' } | { name: 'charts' } | { name: 'search'; q?: string } | { name: 'add' }
+  | { name: 'accounts' } | { name: 'account'; id: string; focus?: string } | { name: 'review' } | { name: 'payees' } | { name: 'loans' } | { name: 'charts' } | { name: 'search'; q?: string } | { name: 'add' } | { name: 'inbox' }
   | { name: 'category'; id: string; month?: MonthKey };
 
 /** decodeURIComponent, or the text as typed when it holds a malformed escape (a stray %), so a bad link can't stop the app loading. */
@@ -22,6 +22,7 @@ function parse(hash: string): Route {
   if (parts[0] === 'loans') return { name: 'loans' };
   if (parts[0] === 'charts') return { name: 'charts' };
   if (parts[0] === 'add') return { name: 'add' };
+  if (parts[0] === 'inbox') return { name: 'inbox' };
   if (parts[0] === 'category' && parts[1]) {
     const id = safeDecode(parts[1]);
     return parts[2] && /^\d{4}-\d{2}$/.test(parts[2]) ? { name: 'category', id, month: parts[2] } : { name: 'category', id };
@@ -41,6 +42,7 @@ export function toHash(r: Route): string {
   if (r.name === 'loans') return '#/loans';
   if (r.name === 'charts') return '#/charts';
   if (r.name === 'add') return '#/add';
+  if (r.name === 'inbox') return '#/inbox';
   if (r.name === 'category') return `#/category/${encodeURIComponent(r.id)}${r.month ? `/${r.month}` : ''}`;
   if (r.name === 'search') return r.q ? `#/search/${encodeURIComponent(r.q)}` : '#/search';
   return r.month ? `#/budget/${r.month}` : '#/';

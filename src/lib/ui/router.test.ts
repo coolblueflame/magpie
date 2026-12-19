@@ -16,3 +16,10 @@ describe('category route', () => {
     expect(parseHash(toHash({ name: 'category', id: 'cat_x' }))).toEqual({ name: 'category', id: 'cat_x' });
   });
 });
+
+describe('inbox route', () => {
+  test('#/inbox is the receipt inbox', () => {
+    expect(parseHash('#/inbox')).toEqual({ name: 'inbox' });
+    expect(toHash({ name: 'inbox' })).toBe('#/inbox');
+  });
+});
