@@ -1571,6 +1571,25 @@ describe('AppStore: photos', () => {
     expect(s.photosOf(live.id)).toHaveLength(1);
   });
 
+  test('setSignature replaces the old signature, and null removes it', async () => {
+    const s = await seeded();
+    await s.updateSettings({ report: { heading: 'Example Org', subheading: 'Expense Report', name: 'Pat Example' } });
+    await s.setSignature(kept(1));
+    const first = s.state.settings.report!.signaturePhotoId!;
+    expect(s.state.photos.find((p) => p.id === first)).toMatchObject({ kind: 'signature', width: 1201 });
+    expect(s.state.photos.find((p) => p.id === first)!.transactionId).toBeUndefined();
+    expect(await repoOf(s).getPhotoData(first)).toEqual(kept(1).data);
+    await s.setSignature(kept(2));
+    const second = s.state.settings.report!.signaturePhotoId!;
+    expect(second).not.toBe(first);
+    expect(s.state.photos.some((p) => p.id === first)).toBe(false);
+    expect(s.state.photos.find((p) => p.id === second)).toMatchObject({ kind: 'signature', width: 1202 });
+    expect(s.state.settings.report).toMatchObject({ heading: 'Example Org', name: 'Pat Example' });
+    await s.setSignature(null);
+    expect(s.state.settings.report!.signaturePhotoId).toBeUndefined();
+    expect(s.state.photos.some((p) => p.id === second)).toBe(false);
+    expect(s.state.settings.report).toMatchObject({ heading: 'Example Org', name: 'Pat Example' });
+  });
   test('removing a photo deletes only that photo, and undo brings it back with its data', async () => {
     const s = await seeded();
     const tx = await s.addTransaction(groceries('2026-12-01'), 'Corner Grocer');

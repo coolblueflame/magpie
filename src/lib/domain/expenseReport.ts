@@ -1,7 +1,7 @@
 import type { CategoryLine } from './categoryView';
 import { dayLabel, monthLabel, monthOf } from './month';
 import { subtotalOf, type Tax } from './tax';
-import type { Cents, IsoDate, MonthKey } from './types';
+import type { Cents, IsoDate, MonthKey, Settings } from './types';
 
 /** One category line on its way into an expense report, with what the report needs from its row. */
 export interface ReportLine {
@@ -23,6 +23,9 @@ export interface ReportLine {
 /** One printed row: spending is positive, a refund negative, so the totals net it. */
 export interface ReportRow { date: IsoDate; supplier: string; description: string; subtotal: Cents; gst: Cents; pst: Cents; total: Cents }
 export type Totals = Omit<ReportRow, 'date' | 'supplier' | 'description'>;
+
+/** The report's header before the user sets one. */
+export const REPORT_DEFAULTS: NonNullable<Settings['report']> = { heading: '', subheading: 'Expense Report', name: '' };
 
 export type ProblemKind = 'noPhoto' | 'noTax' | 'reported' | 'photoMissing';
 export interface Problem { kind: ProblemKind; key: string; text: string }

@@ -12,11 +12,16 @@ export function canvasOf(width: number, height: number): HTMLCanvasElement {
   return c;
 }
 
-/** `source` drawn into a new canvas whose longer side is at most `max`. */
+/** `source` drawn on white into a new canvas whose longer side is at most `max`. */
 export function scaled(source: CanvasImageSource & { width: number; height: number }, max: number): HTMLCanvasElement {
   const k = Math.min(1, max / Math.max(source.width, source.height));
   const c = canvasOf(Math.round(source.width * k), Math.round(source.height * k));
-  c.getContext('2d')!.drawImage(source, 0, 0, c.width, c.height);
+  const g = c.getContext('2d')!;
+  // A JPEG has no transparency and encodes a clear pixel as black: a signature or screenshot saved
+  // as a transparent PNG would come out as a black box.
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(source, 0, 0, c.width, c.height);
   return c;
 }
 

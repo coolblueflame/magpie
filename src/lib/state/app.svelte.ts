@@ -26,6 +26,7 @@ import { photoPath } from '../sync/photos';
 import { todayKey } from '../domain/month';
 import { sharedLines } from '../domain/shares';
 import { carryTax } from '../domain/tax';
+import { REPORT_DEFAULTS } from '../domain/expenseReport';
 import { nanoid } from 'nanoid';
 import { monthKeyOf } from '../domain/month';
 import type { Account, AccountKind, Category, CategoryGroup, Cents, ClearedState, CryptoHolding, CsvProfile, EarmarkMove, IsoDate, LoanTerms, MonthKey, Payee, Photo, Row, Settings, ShareClaim, SheetRowLink, Transaction } from '../domain/types';
@@ -1043,6 +1044,28 @@ export class AppStore {
     // Converting takes a while; a row deleted meanwhile takes no photos (they would be invisible).
     if (!kept.length || !this.state.transactions.some((t) => t.id === transactionId)) return;
     await this.commitEdits(await this.photoCreates(transactionId, kept), kept.length === 1 ? 'attach a photo' : `attach ${kept.length} photos`);
+  }
+
+  /**
+   * Keep `kept` as the expense report's signature, or remove it with null. The previous signature
+   * is tombstoned. Like every setting, this is not an undo step: undoing the photo alone would
+   * leave the setting pointing at a removed photo.
+   */
+  async setSignature(kept: KeptPhoto | null): Promise<void> {
+    const report = this.state.settings.report ?? REPORT_DEFAULTS;
+    const old = report.signaturePhotoId;
+    const ops: BatchOp[] = [];
+    let id: string | undefined;
+    if (kept) {
+      id = nanoid();
+      await this.repo.putPhotoData(id, kept.data);
+      const photo: Omit<Photo, keyof Row> = { kind: 'signature', width: kept.width, height: kept.height, bytes: kept.data.length, addedAt: Date.now() };
+      ops.push({ table: 'photos', id, create: photo });
+    }
+    if (old && this.state.photos.some((p) => p.id === old)) ops.push({ table: 'photos', id: old, patch: { deleted: true } });
+    if (ops.length) await this.writeBatch(ops);
+    const { signaturePhotoId: _gone, ...rest } = report;
+    await this.updateSettings({ report: id ? { ...rest, signaturePhotoId: id } : rest });
   }
 
   /** Remove one photo. Its data stays on this device, so undo can bring it back and sync it again. */

@@ -1,5 +1,8 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
+  import { REPORT_DEFAULTS } from '../domain/expenseReport';
+  import { convertPhoto } from '../receipts/keepPhoto';
+  import type { Settings } from '../domain/types';
 
   const SHEET_PRIVACY = 'With the shared sheet connected, Magpie also talks to script.google.com, which runs the script attached to your sheet, and to script.googleusercontent.com, where Google sends back its answers. '
     + 'Anyone with the web address and the secret can read and change the sheet. The secret stays on this device and is never synced or exported.';
@@ -54,6 +57,38 @@
     finally { sheetConnecting = false; }
   }
   let armTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // ── the expense report's header and signature ──
+  const report = $derived(app.state.settings.report ?? REPORT_DEFAULTS);
+  let reportError = $state('');
+  function saveReport(patch: Partial<NonNullable<Settings['report']>>) {
+    void app.updateSettings({ report: { ...$state.snapshot(report), ...patch } });
+  }
+  async function pickSignature(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    reportError = '';
+    try { await app.setSignature(await convertPhoto(file)); }
+    catch (err) { reportError = (err as Error).message; }
+  }
+  // The kept signature, shown from this device's copy or the data repo's.
+  let signatureUrl = $state('');
+  $effect(() => {
+    const id = report.signaturePhotoId;
+    let url = '';
+    let gone = false;
+    if (id) {
+      void app.photoData(id).then((r) => {
+        if (gone || !r.ok) return;
+        url = URL.createObjectURL(new Blob([r.data as BlobPart], { type: 'image/jpeg' }));
+        signatureUrl = url;
+      });
+    }
+    signatureUrl = '';
+    return () => { gone = true; if (url) URL.revokeObjectURL(url); };
+  });
 
   async function loadSeed() {
     if (app.state.transactions.length && !confirm('Add the sample data on top of what is here?')) return;
@@ -154,6 +189,22 @@
   {/if}
   <p class="dim small" data-testid="sheet-privacy">{SHEET_PRIVACY}</p>
 
+  <h3>Expense report</h3>
+  <div class="row">
+    <label>Heading <input data-testid="report-heading" value={report.heading} onchange={(e) => saveReport({ heading: e.currentTarget.value.trim() })} /></label>
+    <label>Subheading <input data-testid="report-subheading" value={report.subheading} onchange={(e) => saveReport({ subheading: e.currentTarget.value.trim() })} /></label>
+    <label>Your name <input data-testid="report-name" value={report.name} onchange={(e) => saveReport({ name: e.currentTarget.value.trim() })} /></label>
+  </div>
+  <div class="row signature">
+    <label>Signature <input type="file" accept="image/*,.heic,.heif" data-testid="report-signature" onchange={(e) => void pickSignature(e)} /></label>
+    {#if signatureUrl}
+      <img data-testid="report-signature-img" src={signatureUrl} alt="Your signature" />
+      <button data-testid="report-signature-remove" onclick={() => void app.setSignature(null)}>Remove</button>
+    {/if}
+  </div>
+  {#if reportError}<p class="error" data-testid="report-error">{reportError}</p>{/if}
+  <p class="dim small">The heading, name and signature print on the expense report a category exports. They sync with your data; the signature is kept like a receipt photo, in your private data repo.</p>
+
   <h3>Data</h3>
   <p><button data-testid="export-json" onclick={() => void exportJson()}>Export backup (JSON)</button></p>
   <p><label>Restore a backup into an empty database <input type="file" accept=".json,application/json" data-testid="import-json" onchange={(e) => void importJson(e)} /></label></p>
@@ -173,6 +224,7 @@
   .row { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
   .row label { display: grid; gap: 3px; color: var(--dim); font-size: 0.9rem; }
   .row label.grow { flex: 1; min-width: 320px; }
+  .signature img { max-height: 60px; max-width: 240px; background: #fff; border: 1px solid var(--line); border-radius: 4px; }
   .row label.inline { display: inline-flex; gap: 6px; align-items: center; margin-right: 12px; }
   .row select { font: inherit; color: var(--text); background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; }
   fieldset { border: none; padding: 0; margin: 0; color: var(--dim); font-size: 0.9rem; }
