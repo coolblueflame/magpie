@@ -249,3 +249,23 @@ test('a move imported on both sides joins into one transfer from Review, and und
   await expect(page.locator('tr', { hasText: 'Card payment' })).toHaveCount(1);
   await expect(page.locator('tr', { hasText: 'Transfer: Card' }).filter({ hasText: '12.00' })).toHaveCount(0);
 });
+
+test('ticked review rows confirm with one category in one undo step; the bar also sets a payee', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.goto('./#/review');
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+  await page.getByTestId('rv-pick-all').check();
+  await expect(page.getByTestId('bulk-count')).toHaveText('2 selected');
+  await pick(page.getByTestId('bulk-target'), 'cat:cat_fun');
+  await expect(page.getByTestId('bulk-apply')).toHaveText('Confirm 2 rows');
+  await page.getByTestId('bulk-apply').click();
+  await expect(page.getByTestId('rv-empty')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId('rv-seed_t14')).toBeVisible();
+  await expect(page.getByTestId('rv-seed_t15')).toBeVisible();
+  await page.getByTestId('rv-pick-seed_t14').check();
+  await page.getByTestId('bulk-payee').fill('Arcade');
+  await page.getByTestId('bulk-payee-apply').click();
+  await expect(page.getByTestId('rv-payee-seed_t14')).toHaveValue('Arcade');
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+});

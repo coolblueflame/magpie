@@ -31,9 +31,9 @@ test('change all shown: ticked rows become one target in one undo entry', async 
   // A budget account sending to an off-budget one needs the budget category too.
   await expect(page.getByTestId('bulk-apply')).toBeDisabled();
   await pick(page.getByTestId('bulk-xfer-category'), 'cat:cat_save');
-  await expect(page.getByTestId('bulk-apply')).toHaveText(`Change ${n - 1} rows`);
+  await expect(page.getByTestId('bulk-apply')).toHaveText(`Change category of ${n - 1} rows`);
   await page.getByTestId('bulk-apply').click();
-  await expect(page.getByTestId('bulk-apply')).toHaveText(`Change ${n - 1} rows? Click again`);
+  await expect(page.getByTestId('bulk-apply')).toHaveText(`Change category of ${n - 1} rows? Click again`);
   await page.getByTestId('bulk-apply').click();
 
   await expect(keep).toContainText('Rent');
@@ -80,4 +80,24 @@ test('search from the nav: / focuses, Enter searches, results open the owning le
   await page.getByTestId('nav-search').fill('nothing-like-this');
   await page.getByTestId('nav-search').press('Enter');
   await expect(page.getByTestId('search-empty')).toBeVisible();
+});
+
+test('change all shown also sets a payee, marks cleared and deletes the ticked rows', async ({ page }) => {
+  await resetWithSeed(page);
+  await page.getByTestId('nav-search').fill('arcade');
+  await page.getByTestId('nav-search').press('Enter');
+  const hits = page.locator('[data-testid^="hit-"]');
+  await expect(hits.first()).toBeVisible();
+  const n = await hits.count();
+  await page.getByTestId('bulk-open').click();
+  await expect(page.getByTestId('bulk-count')).toHaveText(`${n} selected`);
+  await page.getByTestId('bulk-uncleared').click();
+  await expect(page.getByTestId('bulk-bar')).toHaveCount(0);
+  await page.getByTestId('bulk-open').click();
+  await page.getByTestId('bulk-delete').click();
+  await expect(page.getByTestId('bulk-delete')).toHaveText(`Delete ${n} ${n === 1 ? 'row' : 'rows'}? Click again`);
+  await page.getByTestId('bulk-delete').click();
+  await expect(page.getByTestId('search-empty')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(hits).toHaveCount(n);
 });

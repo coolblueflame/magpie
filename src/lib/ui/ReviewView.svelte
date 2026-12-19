@@ -10,6 +10,7 @@
   import CategoryPicker from './CategoryPicker.svelte';
   import TransactionEditor from './TransactionEditor.svelte';
   import SimilarPayees from './SimilarPayees.svelte';
+  import BulkBar from './BulkBar.svelte';
   import { draftFromTransaction, type TxDraft } from '../domain/transactions';
   import type { Transaction } from '../domain/types';
   import { needsCategory } from '../domain/ledger';
@@ -154,6 +155,10 @@
       undoToast('Confirmed');
     } catch (e) { error = (e as Error).message; }
   }
+  // Ticked rows for the bulk bar, by transaction id; a row that leaves Review leaves the ticks too.
+  let ticks = $state<Record<string, boolean>>({});
+  const tickedRows = $derived(items.filter((t) => ticks[t.id]));
+  const allTicked = $derived(items.length > 0 && items.every((t) => ticks[t.id]));
   /** The row whose payee was just set, offering payees like it to merge in. */
   let similarFor = $state<string | null>(null);
   /** Saved on Enter or when the field loses focus; a new payee also changes the category pre-filled from its history. */
@@ -284,8 +289,12 @@
   {#if !items.length}
     <p class="dim" data-testid="rv-empty">Nothing to review. Every imported row has a category.</p>
   {:else}
+    {#if tickedRows.length}
+      <BulkBar txIds={tickedRows.map((t) => t.id)} retargetIds={tickedRows.filter((t) => t.lines.length === 1).map((t) => t.id)} confirm onDone={() => (ticks = {})} beforeDelete={() => (editing = null)} />
+    {/if}
     <table>
-      <thead><tr><th>Account</th><th>Date</th><th>Payee</th><th>Memo</th><th class="money">Amount</th><th>Category</th><th></th></tr></thead>
+      <thead><tr><th class="pick"><input type="checkbox" data-testid="rv-pick-all" aria-label="Tick every row" checked={allTicked}
+        onchange={(e) => (ticks = e.currentTarget.checked ? Object.fromEntries(items.map((t) => [t.id, true])) : {})} /></th><th>Account</th><th>Date</th><th>Payee</th><th>Memo</th><th class="money">Amount</th><th>Category</th><th></th></tr></thead>
       <tbody>
         {#each items as t (t.id)}
           {@const same = sameAs(t.payeeId)}
@@ -293,6 +302,8 @@
           {@const two = target.type === 'transfer' && xferNeedsCategory(t.accountId, target)}
           {@const twin = twinOf(t)}
           <tr data-testid={`rv-${t.id}`} class="item" class:prefilled={!picks[t.id] && prefill(t.payeeId).type !== 'none'} onclick={(e) => rowClick(e, t.id)}>
+            <td class="pick"><input type="checkbox" data-testid={`rv-pick-${t.id}`} aria-label="Tick this row" checked={!!ticks[t.id]}
+              onchange={(e) => (ticks[t.id] = e.currentTarget.checked)} /></td>
             <td>{accountName(t.accountId)}</td>
             <td class="date">{t.date}</td>
             <!-- An input can't wrap, so each field shows its stored text in a wrapping span and lays a transparent
@@ -326,10 +337,10 @@
             </td>
           </tr>
           {#if similarFor === t.id && t.payeeId}
-            <tr class="similarrow" data-testid="rv-similar"><td colspan="7"><SimilarPayees payeeId={t.payeeId} onDismiss={() => (similarFor = null)} /></td></tr>
+            <tr class="similarrow" data-testid="rv-similar"><td colspan="8"><SimilarPayees payeeId={t.payeeId} onDismiss={() => (similarFor = null)} /></td></tr>
           {/if}
           {#if editing === t.id}
-            <tr class="editrow"><td colspan="7">
+            <tr class="editrow"><td colspan="8">
               <TransactionEditor draft={editorDraft(t)} txId={t.id} payeeName={payeeName(t.payeeId)}
                 shared={t.shared ? { accountId: t.shared.accountId, percent: t.shared.percent } : null}
                 onSave={(d, p, sh) => saveEdit(t.id, d, p, sh)} onCancel={() => (editing = null)} onDelete={() => void deleteEdit(t.id)}
@@ -344,6 +355,7 @@
 </section>
 
 <style>
+  .pick { width: 24px; }
   .xfer { display: flex; gap: 8px; flex-wrap: wrap; }
   .xfer label { display: grid; gap: 2px; color: var(--dim); font-size: 0.8rem; }
   .review { max-width: 1600px; margin: 0 auto; padding: 16px 24px; }

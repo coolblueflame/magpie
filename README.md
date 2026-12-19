@@ -21,6 +21,8 @@ private GitHub repository you own.
 - Suggested goals from your own assignment history, and per-category stats on the same row:
   all-time monthly average, trailing twelve months, last month.
 - Search every account at once by payee, memo, category, account, amount or date (press /).
+- Tick rows in a ledger, Review or search results to give them one category (confirming them
+  in Review), one payee, a cleared mark, or delete them, each as one undo step.
 - Undo for everything, fifty deep, with a history you can step back through.
 
 **Accounts and ledgers**

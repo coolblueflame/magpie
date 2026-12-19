@@ -1195,11 +1195,14 @@ export class AppStore {
     return this.patchRows<Transaction>('transactions', ids.map((id) => ({ id, patch: { deleted: true } })), `delete ${ids.length} transactions`);
   }
 
-  /** `accountId`'s side of every listed row (see setCleared) set to `cleared`, in one undo entry. */
-  setClearedAll(txIds: string[], accountId: string, cleared: ClearedState): Promise<void> {
+  /**
+   * `accountId`'s side of every listed row (see setCleared) set to `cleared`, in one undo entry.
+   * @param accountId Undefined sets each row's own side, for a list spanning accounts (Review, Search).
+   */
+  setClearedAll(txIds: string[], accountId: string | undefined, cleared: ClearedState): Promise<void> {
     const items = txIds.map((id) => {
       const tx = this.transaction(id);
-      if (tx.accountId === accountId) return { id, patch: { cleared } as Partial<Transaction> };
+      if (accountId === undefined || tx.accountId === accountId) return { id, patch: { cleared } as Partial<Transaction> };
       return { id, patch: { lines: $state.snapshot(tx.lines).map((l) => (l.transferAccountId === accountId ? { ...l, farCleared: cleared } : l)) } as Partial<Transaction> };
     });
     return this.patchRows<Transaction>('transactions', items, `${cleared === 'cleared' ? 'clear' : 'unclear'} ${txIds.length} transactions`);

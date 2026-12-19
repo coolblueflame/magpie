@@ -345,6 +345,17 @@ describe('AppStore', () => {
     expect(tx('seed_t10').lines[0]!.farCleared).toBe('cleared');
   });
 
+  test('setClearedAll with no account sets each row\'s own side, for a list spanning accounts', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const tx = (id: string) => s.state.transactions.find((t) => t.id === id)!;
+    await s.setClearedAll(['seed_t10', 'seed_t14'], undefined, 'uncleared');
+    expect(tx('seed_t10').cleared).toBe('uncleared');
+    expect(tx('seed_t10').lines[0]!.farCleared).not.toBe('uncleared');
+    expect(tx('seed_t14').cleared).toBe('uncleared');
+    expect(tx('seed_t13').cleared).toBe('cleared');
+  });
+
   test('a claim-based split keeps its lines on other edits and re-derives from the stored total when the share changes', async () => {
     const s = await fresh();
     await s.loadSeed();
