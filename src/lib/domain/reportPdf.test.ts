@@ -81,4 +81,16 @@ describe('winAnsi', () => {
     expect([...winAnsi('☕')]).toEqual([0x3f]);
     expect([...winAnsi('😀')]).toEqual([0x3f]);
   });
+  test('an accent typed as a separate mark prints as the accented letter', () => {
+    expect([...winAnsi('Cafe\u0301')]).toEqual([...winAnsi('Café')]);
+  });
+});
+
+describe('reportPdf measuring', () => {
+  test('text is measured as it prints: composed, and with each unprintable character as one "?"', () => {
+    const seen: string[] = [];
+    reportPdf(doc([row({ supplier: 'Cafe\u0301 😀\tbar', description: 'Tea' })]), (t, b, z) => { seen.push(t); return measure(t, b, z); });
+    expect(seen.some((t) => t.includes('Café ?'))).toBe(true);
+    expect(seen.some((t) => /\u0301|😀|\t/u.test(t))).toBe(false);
+  });
 });

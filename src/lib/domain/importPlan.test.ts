@@ -62,6 +62,17 @@ describe('planImport', () => {
     expect(plan.created.map((c) => c.externalId)).toEqual(['fitid:new2']);
   });
 
+  test('a balance adjustment is never a match target; a manual row of the same cents still is', () => {
+    const s = stateFrom();
+    const base = { ...s.transactions[0]!, accountId: 'acc_card', date: '2026-09-03', payeeId: 'pay_arcade', lines: [{ categoryId: 'cat_fun', amount: -555, memo: '' }] };
+    const adjustment: Transaction = { ...base, id: 'adj', amount: -555, source: { kind: 'manual', batchId: 'adjustment' } };
+    const manual: Transaction = { ...base, id: 'man', amount: -556, source: { kind: 'manual', batchId: 'm1' }, lines: [{ categoryId: 'cat_fun', amount: -556, memo: '' }] };
+    s.transactions = [...s.transactions, adjustment, manual];
+    const plan = planImport([cand('fitid:a', '2026-09-04', -555, 'ARCADE'), cand('fitid:m', '2026-09-04', -556, 'ARCADE')], 'acc_card', s);
+    expect(plan.matched.map((m) => m.txId)).toEqual(['man']);
+    expect(plan.created.map((c) => c.externalId)).toEqual(['fitid:a']);
+  });
+
   test('foldEdits merges a patch into an earlier create of the same row and leaves others alone', () => {
     const edits: PlanEdit[] = [
       { table: 'claims', id: 'c1', create: { status: 'open', total: 5 } },

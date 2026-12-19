@@ -32,6 +32,7 @@ describe('reportProblems', () => {
     expect(reportProblems([rl({ tax: undefined })], new Set())).toEqual([{ kind: 'noTax', key: 't1:0', text: 'No tax entered: Nov 22, 2026 Corner Grocer' }]);
     expect(reportProblems([rl({ reportedOn: '2026-11-26' })], new Set())).toEqual([{ kind: 'reported', key: 't1:0', text: 'Already in the report of Nov 26, 2026: Nov 22, 2026 Corner Grocer' }]);
     expect(reportProblems([rl()], new Set(['ph1']))).toEqual([{ kind: 'photoMissing', key: 't1:0', text: 'Photo not on this device yet: Nov 22, 2026 Corner Grocer' }]);
+    expect(reportProblems([rl()], new Set(), true)).toEqual([{ kind: 'signatureMissing', key: 'signature', text: 'Signature not on this device yet: the report will be unsigned' }]);
   });
   test('tax of zero is entered, and a clean line has no problem', () => {
     expect(reportProblems([rl({ tax: { gst: 0, pst: 0 } }), rl()], new Set())).toEqual([]);
@@ -51,6 +52,12 @@ describe('file names', () => {
     const lines = [rl({ supplier: "D'Lish: By/Tish", photoIds: ['p1', 'p2'] }), rl({ key: 't2:0', supplier: 'Paper Shop', photoIds: ['p3'] })];
     expect(photoFileNames(lines)).toEqual([
       { photoId: 'p1', name: '01 - DLish ByTish.jpg' }, { photoId: 'p2', name: '01 - DLish ByTish (2).jpg' }, { photoId: 'p3', name: '02 - Paper Shop.jpg' },
+    ]);
+  });
+  test('a transaction with two lines in the report puts its photos in once, under its first line', () => {
+    const lines = [rl({ key: 't1:0', photoIds: ['p1', 'p2'] }), rl({ key: 't1:1', supplier: 'Corner Grocer', photoIds: ['p1', 'p2'] }), rl({ key: 't2:0', txId: 't2', supplier: 'Paper Shop', photoIds: ['p3'] })];
+    expect(photoFileNames(lines)).toEqual([
+      { photoId: 'p1', name: '01 - Corner Grocer.jpg' }, { photoId: 'p2', name: '01 - Corner Grocer (2).jpg' }, { photoId: 'p3', name: '03 - Paper Shop.jpg' },
     ]);
   });
   test('a supplier with nothing usable is a Receipt; accents stay; 100 rows pad to three digits', () => {

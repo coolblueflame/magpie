@@ -233,6 +233,37 @@ test('a photo not on this device is named and left out', async ({ page }) => {
   expect([...zip.keys()].filter((k) => k.endsWith('.jpg'))).toHaveLength(0);
 });
 
+test('a signature not on this device is named before an unsigned report is exported', async ({ page }) => {
+  await resetWithSeed(page);
+  const jpeg = await receiptJpeg(page);
+  await setReport(page);
+  await page.getByTestId('report-signature').setInputFiles({ name: 'sig.png', mimeType: 'image/png', buffer: await signaturePng(page) });
+  await expect(page.getByTestId('report-signature-img')).toBeVisible();
+  const [a] = await groceries(page);
+  await photoAndTax(page, a!.key, jpeg);
+  // Only the signature's bytes go: the photo stored first is the receipt's.
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('magpie');
+    req.onsuccess = () => {
+      const tx = req.result.transaction(['photos', 'photoData'], 'readwrite');
+      const all = tx.objectStore('photos').getAll();
+      all.onsuccess = () => {
+        const sig = (all.result as { id: string; kind: string }[]).find((p) => p.kind === 'signature')!;
+        tx.objectStore('photoData').delete(sig.id);
+      };
+      tx.oncomplete = () => { req.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+  await page.getByTestId(`cv-pick-${a!.key}`).check();
+  await page.getByTestId('cv-export').click();
+  await expect(page.getByTestId('cv-export-problems')).toHaveText('Signature not on this device yet: the report will be unsigned');
+  const { zip } = await download(page, () => page.getByTestId('cv-export-anyway').click());
+  const pdf = [...zip.entries()].find(([k]) => k.endsWith('.pdf'))![1].toString('latin1');
+  expect(pdf).not.toContain('/XObject');
+  expect([...zip.keys()].filter((k) => k.endsWith('.jpg'))).toHaveLength(1);
+});
+
 test('export needs a heading and a name', async ({ page }) => {
   // The shown month has a Groceries outflow, so only the missing settings hold the button back.
   const thisMonth = async () => {

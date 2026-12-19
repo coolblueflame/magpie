@@ -51,14 +51,16 @@ export function validateTransaction(tx: Transaction, accountsById: Map<string, A
  * Working and cleared balance per account. A transfer is one row: its own
  * account takes `amount`, the far account takes the line amount negated, and
  * the far side's cleared state is the line's `farCleared` (spec §4.3).
+ * @param asOf A day key: rows dated after it are left out (an adjustment dated today squares today's balance).
  */
 export function accountBalances(
   accounts: Account[],
   transactions: Transaction[],
+  asOf?: string,
 ): Map<string, { working: Cents; cleared: Cents }> {
   const out = new Map(accounts.map((a) => [a.id, { working: 0, cleared: 0 }]));
   for (const tx of transactions) {
-    if (tx.deleted) continue;
+    if (tx.deleted || (asOf && tx.date > asOf)) continue;
     const own = out.get(tx.accountId);
     if (own) {
       own.working += tx.amount;

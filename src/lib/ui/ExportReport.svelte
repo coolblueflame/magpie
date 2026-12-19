@@ -49,7 +49,8 @@
     });
   }
 
-  /** The rows as they are now, every photo's bytes, and what is worth a look. */
+  type Signature = { jpeg: Uint8Array; width: number; height: number };
+  /** The rows as they are now, every photo's bytes, the signature, and what is worth a look. */
   async function gather() {
     const lines = linesOf(chosen);
     // Every photo's bytes before building, so a photo this device can't get is named first.
@@ -59,7 +60,15 @@
       const got = await app.photoData(id);
       if (got.ok) bytes.set(id, got.data); else missing.add(id);
     }
-    return { lines, bytes, problems: reportProblems(lines, missing) };
+    // A signature set in Settings but not on this device would leave the PDF unsigned without a word.
+    let signature: Signature | undefined;
+    const sigId = settings.signaturePhotoId;
+    if (sigId) {
+      const sigRow = app.state.photos.find((p) => p.id === sigId);
+      const got = sigRow ? await app.photoData(sigId) : null;
+      if (sigRow && got?.ok) signature = { jpeg: got.data, width: sigRow.width, height: sigRow.height };
+    }
+    return { lines, bytes, signature, problems: reportProblems(lines, missing, !!sigId && !signature) };
   }
   const problemKey = (p: Problem) => `${p.key}|${p.kind}`;
 
@@ -68,9 +77,9 @@
     busy = true;
     error = '';
     try {
-      const { lines, bytes, problems } = await gather();
+      const { lines, bytes, signature, problems } = await gather();
       if (problems.length) pending = { problems };
-      else await build(lines, bytes);
+      else await build(lines, bytes, signature);
     } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
 
@@ -85,24 +94,17 @@
     error = '';
     try {
       if (blocked) { pending = null; return; }
-      const { lines, bytes, problems } = await gather();
+      const { lines, bytes, signature, problems } = await gather();
       if (problems.some((p) => !seen.has(problemKey(p)))) { pending = { problems }; return; }
       pending = null;
-      await build(lines, bytes);
+      await build(lines, bytes, signature);
     } catch (e) { error = (e as Error).message; } finally { busy = false; }
   }
 
-  async function build(lines: ReportLine[], bytes: Map<string, Uint8Array>) {
+  async function build(lines: ReportLine[], bytes: Map<string, Uint8Array>, signature: Signature | undefined) {
     const today = todayKey();
     const title = safeFileName(reportTitle(settings.heading, settings.name, lines.map((l) => l.date)));
     const { rows: printed, totals } = reportRows(lines);
-    let signature: { jpeg: Uint8Array; width: number; height: number } | undefined;
-    const sigId = settings.signaturePhotoId;
-    const sigRow = sigId ? app.state.photos.find((p) => p.id === sigId) : undefined;
-    if (sigId && sigRow) {
-      const got = await app.photoData(sigId);
-      if (got.ok) signature = { jpeg: got.data, width: sigRow.width, height: sigRow.height };
-    }
     const pdf = reportPdf({ heading: settings.heading, subheading: settings.subheading, name: settings.name, rows: printed, totals, signedOn: today, ...(signature ? { signature } : {}) }, measureText);
     const photos = photoFileNames(lines).filter((p) => bytes.has(p.photoId)).map((p) => ({ name: `${title}/${p.name}`, data: bytes.get(p.photoId)! }));
     const zip = storedZip([{ name: `${title}/` }, ...photos, { name: `${title}/${title}.pdf`, data: pdf }]);

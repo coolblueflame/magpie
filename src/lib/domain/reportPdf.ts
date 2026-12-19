@@ -58,14 +58,22 @@ const WIN_EXTRAS: Record<string, number> = {
  */
 export function winAnsi(s: string): Uint8Array {
   const out: number[] = [];
-  // for..of walks code points, so an emoji outside the basic plane is one "?", not two.
-  for (const ch of s) {
+  // NFC first, so an accent typed as a separate mark joins its letter. for..of walks code points,
+  // so an emoji outside the basic plane is one "?", not two.
+  for (const ch of s.normalize('NFC')) {
     const c = ch.codePointAt(0)!;
     if (c === 0x09 || c === 0x0a || c === 0x0d) out.push(0x20);
     else if ((c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff)) out.push(c);
     else out.push(WIN_EXTRAS[ch] ?? 0x3f);
   }
   return new Uint8Array(out);
+}
+
+const WIN_BYTE_CHAR = new Map(Object.entries(WIN_EXTRAS).map(([ch, b]) => [b, ch]));
+
+/** `s` as it prints in WinAnsi, back in Unicode: what to measure and cut, so widths match the page. */
+export function printable(s: string): string {
+  return Array.from(winAnsi(s), (b) => WIN_BYTE_CHAR.get(b) ?? String.fromCharCode(b)).join('');
 }
 
 /** A PDF literal string's body, as one char per byte. */
@@ -133,8 +141,10 @@ export function reportPdf(doc: ReportDoc, measure: Measure): Uint8Array {
 }
 
 /** One page's drawing operators. */
-function pageContent(doc: ReportDoc, rows: ReportRow[], last: boolean, measure: Measure): string {
+function pageContent(doc: ReportDoc, rows: ReportRow[], last: boolean, measureUnicode: Measure): string {
   const ops: string[] = [];
+  // Widths are of the text as printed: a "?" for what the font lacks, accents composed.
+  const measure: Measure = (s, bold, size) => measureUnicode(printable(s), bold, size);
   const text = (x: number, baseline: number, s: string, bold: boolean, size: number) =>
     ops.push(`BT /F${bold ? 2 : 1} ${num(size)} Tf ${num(x)} ${num(y(baseline))} Td (${pdfString(s)}) Tj ET`);
   const box = (left: number, top: number, right: number, h: number) => ops.push(`${num(left)} ${num(y(top + h))} ${num(right - left)} ${num(h)} re S`);
@@ -142,7 +152,7 @@ function pageContent(doc: ReportDoc, rows: ReportRow[], last: boolean, measure: 
   /** `s` cut to fit `width`, ending in an ellipsis when cut. */
   const fit = (s: string, bold: boolean, size: number, width: number) => {
     if (measure(s, bold, size) <= width) return s;
-    const chars = [...s];
+    const chars = [...printable(s)];
     while (chars.length && measure(`${chars.join('')}…`, bold, size) > width) chars.pop();
     return `${chars.join('')}…`;
   };

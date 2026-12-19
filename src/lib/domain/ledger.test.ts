@@ -100,6 +100,15 @@ describe('accountBalances', () => {
     expect(b.get('card')).toEqual({ working: 180, cleared: 180 });
     expect(b.get('inv')).toEqual({ working: 0, cleared: 0 });
   });
+  test('as of a date, rows dated after it count on neither side', () => {
+    const rows: Transaction[] = [
+      tx({ id: 'a', date: '2026-09-01', amount: 1000, lines: [{ categoryId: 'rta', amount: 1000, memo: '' }] }),
+      tx({ id: 'b', date: '2026-09-20', amount: -380, lines: [{ transferAccountId: 'card', amount: -380, memo: '', farCleared: 'cleared' }] }),
+    ];
+    expect(accountBalances([chq, card], rows, '2026-09-10').get('chq')).toEqual({ working: 1000, cleared: 1000 });
+    expect(accountBalances([chq, card], rows, '2026-09-10').get('card')).toEqual({ working: 0, cleared: 0 });
+    expect(accountBalances([chq, card], rows, '2026-09-20').get('card')!.working).toBe(380);
+  });
 });
 
 describe('ledgerRows', () => {

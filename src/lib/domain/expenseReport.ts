@@ -27,7 +27,7 @@ export type Totals = Omit<ReportRow, 'date' | 'supplier' | 'description'>;
 /** The report's header before the user sets one. */
 export const REPORT_DEFAULTS: NonNullable<Settings['report']> = { heading: '', subheading: 'Expense Report', name: '' };
 
-export type ProblemKind = 'noPhoto' | 'noTax' | 'reported' | 'photoMissing';
+export type ProblemKind = 'noPhoto' | 'noTax' | 'reported' | 'photoMissing' | 'signatureMissing';
 export interface Problem { kind: ProblemKind; key: string; text: string }
 
 /**
@@ -70,12 +70,15 @@ export function reportRows(lines: ReportLine[]): { rows: ReportRow[]; totals: To
 
 /**
  * What is worth a second look before exporting: a line with no photo or no tax, one already
- * reported, and a photo whose bytes are not on this device. Each is a warning, never a block.
+ * reported, a photo whose bytes are not on this device, and a signature that is set but not
+ * here. Each is a warning, never a block.
  *
  * @param missingPhotoIds Kept photos whose bytes this device does not have.
+ * @param signatureMissing The signature is set in Settings but its bytes cannot be had.
  */
-export function reportProblems(lines: ReportLine[], missingPhotoIds: ReadonlySet<string>): Problem[] {
+export function reportProblems(lines: ReportLine[], missingPhotoIds: ReadonlySet<string>, signatureMissing = false): Problem[] {
   const out: Problem[] = [];
+  if (signatureMissing) out.push({ kind: 'signatureMissing', key: 'signature', text: 'Signature not on this device yet: the report will be unsigned' });
   for (const l of lines) {
     const what = `${dayLabel(l.date)} ${l.supplier}`;
     if (l.photoIds.length === 0) out.push({ kind: 'noPhoto', key: l.key, text: `No photo: ${what}` });
@@ -110,16 +113,21 @@ export function safeFileName(s: string): string {
 /**
  * The zip's photo names: the row's number in the report, padded to the width of the last one,
  * then the supplier, with "(2)" onward for a row's further photos. A supplier with nothing but
- * symbols becomes "Receipt".
+ * symbols becomes "Receipt". A transaction with several lines in the report has its photos once,
+ * under the first of them.
  */
 export function photoFileNames(lines: ReportLine[]): { photoId: string; name: string }[] {
   const width = Math.max(2, String(lines.length).length);
   const out: { photoId: string; name: string }[] = [];
+  const named = new Set<string>();
   lines.forEach((l, i) => {
     // Letters (accents included), digits and the spaces between words; punctuation and emoji go.
     const cleaned = safeFileName(l.supplier.replace(/[^\p{L}\p{N} ]/gu, '').replace(/\s+/g, ' '));
     const base = `${String(i + 1).padStart(width, '0')} - ${cleaned || 'Receipt'}`;
-    l.photoIds.forEach((photoId, n) => out.push({ photoId, name: `${base}${n === 0 ? '' : ` (${n + 1})`}.jpg` }));
+    l.photoIds.filter((id) => !named.has(id)).forEach((photoId, n) => {
+      named.add(photoId);
+      out.push({ photoId, name: `${base}${n === 0 ? '' : ` (${n + 1})`}.jpg` });
+    });
   });
   return out;
 }

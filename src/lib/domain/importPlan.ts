@@ -103,9 +103,11 @@ export function planImport(candidates: ImportCandidate[], accountId: string, sta
   // Rows of this ledger with no bank-side id yet are what a file row may be. A
   // YNAB row hash (ynab:) is traceability, not a bank id: a statement row can
   // still be that row's twin, and linking it replaces the hash with the bank id.
+  // A balance adjustment squares the account's total and is never a bank row.
   const txById = new Map(state.transactions.map((t) => [t.id, t]));
   const rows = ledgerRows(accountId, state.transactions).filter((r) => {
     const tx = txById.get(r.txId)!;
+    if (tx.source.kind === 'manual' && tx.source.batchId === 'adjustment') return false;
     if (!r.far) return !isBankSideId(tx.externalId);
     const idx = Number(r.id.split(':')[1]);
     return !isBankSideId(tx.lines[idx]?.farExternalId);

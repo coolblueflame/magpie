@@ -532,6 +532,15 @@ describe('AppStore', () => {
     expect(await s.setBalance('acc_inv', 60000, 'The Ether')).toBeNull();
   });
 
+  test('setBalance squares the balance as of today: a future-dated row is left to its own day', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const future = { ...emptyDraft('acc_inv', '2099-01-01'), inflow: 5000, target: { type: 'category', categoryId: 'cat_save' } } as TxDraft;
+    await s.addTransaction(future, 'Later');
+    const adj = await s.setBalance('acc_inv', 60000, 'The Ether', 'cat_save');
+    expect(adj).toMatchObject({ amount: 10000 });
+  });
+
   test('a loan\'s adjustments keep their own payee and leave the tracking accounts\' memory alone', async () => {
     const s = await fresh();
     await s.loadSeed();

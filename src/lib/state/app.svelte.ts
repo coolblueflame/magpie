@@ -1487,7 +1487,8 @@ export class AppStore {
     const loan = this.state.accounts.find((a) => a.id === accountId)?.kind === 'loan';
     // A loan shows what is owed as negative; a statement's positive "owed" means the same.
     if (loan) target = -Math.abs(target);
-    const working = accountBalances(this.accountsSnap, this.transactionsSnap).get(accountId)?.working ?? 0;
+    // The adjustment is dated today, so it squares today's balance; a future-dated row counts on its own day.
+    const working = accountBalances(this.accountsSnap, this.transactionsSnap, todayKey()).get(accountId)?.working ?? 0;
     const delta = target - working;
     // The memory serves investment drift; a loan's or an asset's adjustment must not replace it.
     if (!this.plainAdjustment(accountId)) await this.updateSettings({ adjustment: { payeeName, ...(categoryId ? { categoryId } : {}) } });

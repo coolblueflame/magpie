@@ -120,3 +120,17 @@ test('an old Excel file is named as such instead of offered as a CSV', async ({ 
   await expect(page.locator('.import')).toContainText('an Excel 97-2003 file; save it as .xlsx');
   await expect(page.getByTestId('start-mapping')).toHaveCount(0);
 });
+
+test('the typed value squares today\'s balance: a future-dated row in the file is left to its own day', async ({ page }) => {
+  await reset(page);
+  // The seed's brokerage holds $500; the file adds $500 now and $100 dated in 2099.
+  await choose(page, [HEADER,
+    [46328, 46330, 'DEP', '', 'CONTRIBUTION', 0, 0, 500, 0, 500, 'CAD', '000-TEST', 'Deposits', 'Example'],
+    [73000, 73000, 'DEP', '', 'CONTRIBUTION', 0, 0, 100, 0, 100, 'CAD', '000-TEST', 'Deposits', 'Example']]);
+  await page.getByTestId('imp-account').selectOption({ label: 'Brokerage' });
+  await expect(page.getByTestId('imp-summary')).toContainText('2 new');
+  await page.getByTestId('inv-value').fill('1100');
+  await expect(page.getByTestId('inv-adjust-note')).toContainText('Books a gain of $100.00');
+  await page.getByTestId('inv-value').fill('1000');
+  await expect(page.getByTestId('inv-adjust-note')).toContainText('Matches; nothing to book.');
+});

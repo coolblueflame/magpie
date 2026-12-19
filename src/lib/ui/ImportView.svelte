@@ -128,9 +128,9 @@
   let valueText = $state('');
   /** Empty books nothing; text Magpie can't read stops the import rather than booking nothing silently. */
   const valueCheck = $derived.by((): { delta: number } | { error: string } | null => {
-    if (current?.kind !== 'activity' || projected === null || !valueText.trim()) return null;
+    if (current?.kind !== 'activity' || projectedToday === null || !valueText.trim()) return null;
     const value = parseCents(valueText);
-    return value === null ? { error: 'Magpie cannot read that amount; type it as 12345.67.' } : { delta: value - projected };
+    return value === null ? { error: 'Magpie cannot read that amount; type it as 12345.67.' } : { delta: value - projectedToday };
   });
 
   // CSV profiles: an unknown header walks the mapping form once.
@@ -184,17 +184,23 @@
   // write of the commit would snapshot the whole dataset dozens of times.
   let plan = $state.raw<ImportPlan | null>(null);
   let projected = $state<number | null>(null);
+  /** The same, as of today, for the current-value adjustment. */
+  let projectedToday = $state<number | null>(null);
   $effect(() => {
     const list = candidates.list;
     const acct = accountId;
     if (busy) return;
-    if (!acct || !list.length) { plan = null; projected = null; return; }
+    if (!acct || !list.length) { plan = null; projected = null; projectedToday = null; return; }
     try {
       const p = planImport(list, acct, app.importState());
       const working = accountBalances(app.accountsSnap, app.transactionsSnap).get(acct)?.working ?? 0;
       plan = p;
       projected = working + p.created.reduce((s, c) => s + c.amount, 0);
-    } catch { plan = null; projected = null; }
+      // The value adjustment is dated today, so it squares today's balance; a future-dated row counts on its own day.
+      const today = todayKey();
+      projectedToday = (accountBalances(app.accountsSnap, app.transactionsSnap, today).get(acct)?.working ?? 0)
+        + p.created.filter((c) => c.date <= today).reduce((s, c) => s + c.amount, 0);
+    } catch { plan = null; projected = null; projectedToday = null; }
   });
   // The file's balance as Magpie should show it (a loan's owed amount is negative here), and
   // for a loan that disagrees, an adjustment the user may tick into the same import.
