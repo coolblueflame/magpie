@@ -1,4 +1,5 @@
 import { needsCategory, validateTransaction } from './ledger';
+import { taxProblem, type Tax } from './tax';
 import type { Account, Cents, ClearedState, IsoDate, Line, Transaction } from './types';
 
 export type LineTarget =
@@ -6,7 +7,7 @@ export type LineTarget =
   | { type: 'category'; categoryId: string }
   | { type: 'transfer'; accountId: string; categoryId?: string; farCleared?: ClearedState; farExternalId?: string };
 
-export interface LineDraft { target: LineTarget; amount: Cents; memo: string }
+export interface LineDraft { target: LineTarget; amount: Cents; memo: string; tax?: Tax }
 
 /** What the transaction editor holds. Outflow and inflow are both positive; amount = inflow − outflow. */
 export interface TxDraft {
@@ -20,6 +21,8 @@ export interface TxDraft {
   split: boolean;
   target: LineTarget;
   lines: LineDraft[];
+  /** The tax on a one-line row (a split's tax is on its lines); absent when none was entered. */
+  tax?: Tax;
   /** Set when saving a receipt a person paid; stored as the transaction's `receipt`. `null` removes it; absent leaves it as it is. */
   receipt?: { total: Cents; percent: number } | null;
 }
@@ -36,8 +39,10 @@ function targetOf(line: Line): LineTarget {
   return line.categoryId ? { type: 'category', categoryId: line.categoryId } : { type: 'none' };
 }
 
-function lineOf(target: LineTarget, amount: Cents, memo: string): Line {
-  const base: Line = { amount, memo };
+function lineOf(target: LineTarget, amount: Cents, memo: string, tax?: Tax): Line {
+  const problem = taxProblem(tax, amount);
+  if (problem) throw new Error(problem);
+  const base: Line = { amount, memo, ...(tax ? { tax: { gst: tax.gst, pst: tax.pst } } : {}) };
   if (target.type === 'category') return { ...base, categoryId: target.categoryId };
   if (target.type === 'transfer') {
     return {
@@ -61,7 +66,8 @@ export function draftFromTransaction(tx: Transaction): TxDraft {
     outflow: tx.amount < 0 ? -tx.amount : 0, inflow: tx.amount > 0 ? tx.amount : 0,
     cleared: tx.cleared, split,
     target: split ? { type: 'none' } : targetOf(tx.lines[0] ?? { amount: 0, memo: '' }),
-    lines: split ? tx.lines.map((l) => ({ target: targetOf(l), amount: l.amount, memo: l.memo })) : [],
+    lines: split ? tx.lines.map((l) => ({ target: targetOf(l), amount: l.amount, memo: l.memo, ...(l.tax ? { tax: { ...l.tax } } : {}) })) : [],
+    ...(!split && tx.lines[0]?.tax ? { tax: { ...tx.lines[0].tax } } : {}),
     ...(tx.payeeId ? { payeeId: tx.payeeId } : {}),
   };
 }
@@ -74,8 +80,8 @@ export function fieldsFromDraft(draft: TxDraft, accountsById: Map<string, Accoun
   Pick<Transaction, 'accountId' | 'date' | 'payeeId' | 'memo' | 'amount' | 'cleared' | 'status' | 'lines' | 'receipt'> {
   const amount = draft.inflow - draft.outflow;
   const lines = draft.split
-    ? draft.lines.map((l) => lineOf(l.target, l.amount, l.memo))
-    : [lineOf(draft.target, amount, '')];
+    ? draft.lines.map((l) => lineOf(l.target, l.amount, l.memo, l.tax))
+    : [lineOf(draft.target, amount, '', draft.tax)];
   const own = accountsById.get(draft.accountId);
   if (!own) throw new Error(`unknown account ${draft.accountId}`);
   const missing = lines.some((l) => {
