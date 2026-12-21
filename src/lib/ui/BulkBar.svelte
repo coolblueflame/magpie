@@ -125,7 +125,7 @@
   </button>
   <button data-testid="bulk-clear" onclick={onDone}>Clear selection</button>
   {#if leftAlone > 0}
-    <span class="dim" data-testid="bulk-left-alone">{plural(leftAlone, 'selected row keeps its category', 'selected rows keep their categories')}: {leftAlone === 1 ? 'a split, the other side of a transfer, or a row of the account it would transfer to' : 'splits, the other sides of transfers, or rows of the account they would transfer to'}.</span>
+    <span class="dim" data-testid="bulk-left-alone">{confirm ? plural(leftAlone, 'selected row stays unconfirmed', 'selected rows stay unconfirmed') : plural(leftAlone, 'selected row keeps its category', 'selected rows keep their categories')}: {leftAlone === 1 ? 'a split, the other side of a transfer, or a row of the account it would transfer to' : 'splits, the other sides of transfers, or rows of the account they would transfer to'}.</span>
   {/if}
   {@render notes?.()}
   {#if error}<span class="error" data-testid="bulk-error">{error}</span>{/if}

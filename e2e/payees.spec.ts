@@ -85,6 +85,37 @@ test('after a payee is set in Review, similar payees are offered; the ticked one
   await expect(page.getByTestId('rv-similar')).toHaveCount(0);
 });
 
+test('accepting Same as X? in Review offers X\'s other similar payees', async ({ page }) => {
+  await resetWithSeed(page);
+  await lookAlikes(page);
+  // The row's payee becomes a raw descriptor with no history, so Review suggests a look-alike with one.
+  await page.getByTestId('pay-name-pay_mystery').click();
+  await page.getByTestId('pay-rename-pay_mystery').fill('GROCER 9911');
+  await page.getByTestId('pay-rename-pay_mystery').press('Enter');
+  await expect(page.getByTestId('pay-name-pay_mystery')).toHaveText('GROCER 9911');
+  await page.goto('./#/review');
+  await expect(page.getByTestId('rv-same-seed_t14')).toHaveText('Same as Grocer #12?');
+  await expect(page.getByTestId('rv-similar')).toHaveCount(0);
+  await page.getByTestId('rv-same-seed_t14').click();
+  await expect(page.getByTestId('undo-toast')).toContainText('Merged payee');
+  await expect(page.getByTestId('rv-similar').getByTestId('similar-pick-pay_grocer')).toBeVisible();
+  await expect(page.getByTestId('rv-similar').getByTestId('similar-pick-pay_power')).toBeVisible();
+});
+
+test('a tick in the editor\'s similar payees is dropped when a different payee is typed', async ({ page }) => {
+  await resetWithSeed(page);
+  await lookAlikes(page);
+  await page.getByTestId('nav-add').click();
+  await page.getByTestId('ed-payee').fill('grocer');
+  await page.getByTestId('ed-similar').getByTestId('similar-pick-pay_power').check();
+  await expect(page.getByTestId('ed-similar').getByTestId('similar-merge')).toHaveText('Merge 1 into Grocer');
+  // Grocer #12's look-alikes include the ticked payee too; the tick was for merging into Grocer.
+  await page.getByTestId('ed-payee').fill('Grocer #12');
+  await expect(page.getByTestId('ed-similar').getByTestId('similar-pick-pay_grocer')).toBeVisible();
+  await expect(page.getByTestId('ed-similar').getByTestId('similar-pick-pay_power')).not.toBeChecked();
+  await expect(page.getByTestId('ed-similar').getByTestId('similar-merge')).toBeDisabled();
+});
+
 test('typing an existing payee in the editor offers its similar payees; opening a row with it does not', async ({ page }) => {
   await resetWithSeed(page);
   await lookAlikes(page);

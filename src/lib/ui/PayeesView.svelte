@@ -40,7 +40,9 @@
   const SHOW_STEP = 30;
   let showGroups = $state(SHOW_STEP);
   // Worked out only while the section is open: it compares every pair of payees.
-  const groups = $derived(findingDupes ? duplicateGroups(app.state.payees, usage).filter((g) => !hidden.includes(g[0]!.id)) : []);
+  // Grouping the whole list is the slow part: Hide only filters what it found.
+  const found = $derived(findingDupes ? duplicateGroups(app.state.payees, usage) : []);
+  const groups = $derived(found.filter((g) => !hidden.includes(g[0]!.id)));
   const nameOf = (id: string) => app.state.payees.find((p) => p.id === id)?.name ?? '';
   /**
    * The payee a group merges into: the one chosen, while it is still in the group (a rename, a sync or

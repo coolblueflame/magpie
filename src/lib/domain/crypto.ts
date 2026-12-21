@@ -79,13 +79,13 @@ export interface PriceAdjustment {
 
 /**
  * The day row each priced account (`isPriced`) with a finite, non-negative price needs. The
- * base is the working balance without today's own row, so recomputing replaces that row
- * instead of adding to it.
+ * base is today's working balance without today's own row, so recomputing replaces that row
+ * instead of adding to it; a row dated after today counts on its own day.
  */
 export function priceAdjustments(
   accounts: Account[], transactions: Transaction[], prices: Map<string, number>, today: IsoDate,
 ): PriceAdjustment[] {
-  const balances = accountBalances(accounts, transactions);
+  const balances = accountBalances(accounts, transactions, today);
   const out: PriceAdjustment[] = [];
   for (const a of accounts) {
     if (!isPriced(a)) continue;

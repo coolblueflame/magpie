@@ -39,6 +39,12 @@ describe('crypto', () => {
     expect(priceAdjustments(accounts, older, new Map([['bitcoin', 60000]]), TODAY)[0]!.amount).toBe(500000);
   });
 
+  test('a row dated after today is left out of the base: it counts on its own day', () => {
+    const accounts = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0.5, payeeName: 'P' } })];
+    const rows = [tx('t1', 'btc', 2000000), tx('later', 'btc', 100000, '2026-12-20')];
+    expect(priceAdjustments(accounts, rows, new Map([['bitcoin', 50000]]), TODAY)[0]!.amount).toBe(500000);
+  });
+
   test('units of 0 bring the account to zero; a balance already right gives amount 0', () => {
     const sold = [acct('btc', { crypto: { coinId: 'bitcoin', units: 0, payeeName: 'P' } })];
     expect(priceAdjustments(sold, [tx('t1', 'btc', 12345)], new Map([['bitcoin', 50000]]), TODAY)[0]).toMatchObject({ target: 0, amount: -12345 });

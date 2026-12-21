@@ -46,9 +46,11 @@
     const p = app.state.payees.find((x) => x.id === payeeId);
     return p ? suggestPayee(p.name, app.payeesSnap, (id) => lastCategories.has(id), payeeId) : null;
   };
-  async function acceptSameAs(payeeId: string, into: string) {
+  /** Merges the row's payee into the one it looks like, then offers that payee's other look-alikes on the row. */
+  async function acceptSameAs(rowId: string, payeeId: string, into: string) {
     await app.mergePayees([payeeId, into], into);
     undoToast('Merged payee');
+    similarFor = rowId;
   }
   const targetFor = (id: string, payeeId?: string) => picks[id] ?? prefill(payeeId);
   /** A transfer between a budget account and a tracking one is spending or income, so it needs a budget category (spec §4.3). */
@@ -315,7 +317,7 @@
             <!-- An input can't wrap, so each field shows its stored text in a wrapping span and lays a transparent
                  input over it; the input turns opaque only while focused. The payee keeps its input for the datalist. -->
             <td class="text"><span class="wrap"><span class="shown" aria-hidden="true">{payeeName(t.payeeId)}</span><input class="cell" data-testid={`rv-payee-${t.id}`} list="rv-payee-list" aria-label="Payee" title={payeeName(t.payeeId)} value={payeeName(t.payeeId)} onkeydown={(e) => fieldKey(e, payeeName(t.payeeId))} onchange={(e) => void edit(t.id, { payeeName: e.currentTarget.value })} /></span>
-              {#if same}<button class="same" data-testid={`rv-same-${t.id}`} title={`Treat as ${same.payee.name} from now on`} onclick={() => void acceptSameAs(t.payeeId!, same.payee.id)}>Same as {same.payee.name}?</button>{/if}
+              {#if same}<button class="same" data-testid={`rv-same-${t.id}`} title={`Treat as ${same.payee.name} from now on`} onclick={() => void acceptSameAs(t.id, t.payeeId!, same.payee.id)}>Same as {same.payee.name}?</button>{/if}
             </td>
             <td class="text"><span class="wrap"><span class="shown" aria-hidden="true">{t.memo}</span><input class="cell" data-testid={`rv-memo-${t.id}`} aria-label="Memo" title={t.memo} value={t.memo} onkeydown={(e) => fieldKey(e, t.memo, true)} onchange={(e) => void edit(t.id, { memo: e.currentTarget.value })} /></span></td>
             <td class={`money ${t.amount < 0 ? 'neg' : 'pos'}`}>{formatMoney(t.amount)}</td>

@@ -281,3 +281,34 @@ test('ticked review rows confirm with one category in one undo step; the bar als
   await page.getByTestId('rv-pick-seed_t15').locator('xpath=..').click({ position: { x: 2, y: 2 } });
   await expect(page.getByTestId('editor')).toHaveCount(0);
 });
+
+test('a ticked split stays unconfirmed when the others are confirmed, and the bar says so', async ({ page }) => {
+  await resetWithSeed(page);
+  // A new row split over two categories, copied from a seed row in Review.
+  await page.evaluate(() => new Promise<void>((resolve, reject) => {
+    const req = indexedDB.open('magpie');
+    req.onsuccess = () => {
+      const tx = req.result.transaction('transactions', 'readwrite');
+      const store = tx.objectStore('transactions');
+      const one = store.get('seed_t15');
+      one.onsuccess = () => {
+        const base = one.result as { amount: number };
+        const half = Math.round(base.amount / 2);
+        store.put({ ...base, id: 'split_row', externalId: undefined, lines: [
+          { amount: half, memo: '', categoryId: 'cat_groc' }, { amount: base.amount - half, memo: '', categoryId: 'cat_fun' }] });
+      };
+      tx.oncomplete = () => { req.result.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }));
+  await page.reload();
+  await page.goto('./#/review');
+  await page.getByTestId('rv-pick-split_row').check();
+  await page.getByTestId('rv-pick-seed_t14').check();
+  await pick(page.getByTestId('bulk-target'), 'cat:cat_fun');
+  await expect(page.getByTestId('bulk-apply')).toHaveText('Confirm 1 row');
+  await expect(page.getByTestId('bulk-left-alone')).toContainText('1 selected row stays unconfirmed');
+  await page.getByTestId('bulk-apply').click();
+  await expect(page.getByTestId('rv-seed_t14')).toHaveCount(0);
+  await expect(page.getByTestId('rv-split_row')).toBeVisible();
+});

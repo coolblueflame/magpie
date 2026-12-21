@@ -95,6 +95,21 @@ test('a loan that disagrees with its file can be squared by an adjustment in the
   await expect(page.locator('tr', { hasText: 'Balance adjustment' })).toContainText('$10.00');
 });
 
+test('a loan payment dated after the statement does not count against the statement\'s balance', async ({ page }) => {
+  await reset(page, true);
+  await loanWithOpening(page, '100000');
+  // A payment made after the statement's date (2026-10-16), already entered.
+  await page.getByTestId('add-tx').click();
+  await page.getByTestId('ed-date').fill('2026-11-01');
+  await page.getByTestId('ed-payee').fill('Later payment');
+  await page.getByTestId('ed-inflow').fill('500');
+  await page.getByTestId('ed-save').click();
+  await importLoanFile(page);
+  await expect(page.getByTestId('imp-ledger')).toHaveClass(/ok/);
+  await expect(page.getByTestId('imp-ledger')).toContainText('on 2026-10-16 Magpie will show -$99,058.50');
+  await expect(page.getByTestId('imp-adjust')).toHaveCount(0);
+});
+
 test('a payer row turned into a transfer to the loan pairs with the loan file\'s payment', async ({ page }) => {
   await reset(page, true);
   await loanWithOpening(page, '100000');

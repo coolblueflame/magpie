@@ -8,6 +8,8 @@
   const payee = $derived(app.state.payees.find((p) => p.id === payeeId && !p.deleted));
   const list = $derived(app.similarPayeesOf(payeeId));
   let picked = $state<string[]>([]);
+  // A tick means "merge into this payee": another payee starts with none.
+  $effect(() => { void payeeId; picked = []; });
   // A payee merged away (or brought back by undo) leaves or rejoins the list; a tick only counts while its payee shows.
   const ticked = $derived(picked.filter((id) => list.some((p) => p.id === id)));
 

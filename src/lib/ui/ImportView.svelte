@@ -183,33 +183,34 @@
   // must be applied against the state it was computed from, and re-planning on every
   // write of the commit would snapshot the whole dataset dozens of times.
   let plan = $state.raw<ImportPlan | null>(null);
-  let projected = $state<number | null>(null);
-  /** The same, as of today, for the current-value adjustment. */
+  /** The account's balance after the import, as of today, for the current-value adjustment. */
   let projectedToday = $state<number | null>(null);
   $effect(() => {
     const list = candidates.list;
     const acct = accountId;
     if (busy) return;
-    if (!acct || !list.length) { plan = null; projected = null; projectedToday = null; return; }
+    if (!acct || !list.length) { plan = null; projectedToday = null; return; }
     try {
       const p = planImport(list, acct, app.importState());
-      const working = accountBalances(app.accountsSnap, app.transactionsSnap).get(acct)?.working ?? 0;
       plan = p;
-      projected = working + p.created.reduce((s, c) => s + c.amount, 0);
       // The value adjustment is dated today, so it squares today's balance; a future-dated row counts on its own day.
       const today = todayKey();
       projectedToday = (accountBalances(app.accountsSnap, app.transactionsSnap, today).get(acct)?.working ?? 0)
         + p.created.filter((c) => c.date <= today).reduce((s, c) => s + c.amount, 0);
-    } catch { plan = null; projected = null; projectedToday = null; }
+    } catch { plan = null; projectedToday = null; }
   });
   // The file's balance as Magpie should show it (a loan's owed amount is negative here), and
-  // for a loan that disagrees, an adjustment the user may tick into the same import.
+  // for a loan that disagrees, an adjustment the user may tick into the same import. Both sides are
+  // as of the statement's date, which the adjustment is dated: a payment made since counts on its own day.
   const fileCheck = $derived.by(() => {
     const c = current;
     const into = app.state.accounts.find((a) => a.id === accountId);
-    if (c?.kind !== 'ofx' || c.statement.ledgerBalance === undefined || projected === null || !into) return null;
+    if (c?.kind !== 'ofx' || c.statement.ledgerBalance === undefined || !plan || !into) return null;
+    const date = c.statement.ledgerDate ?? todayKey();
+    const shown = (accountBalances(app.accountsSnap, app.transactionsSnap, date).get(into.id)?.working ?? 0)
+      + plan.created.filter((n) => n.date <= date).reduce((s, n) => s + n.amount, 0);
     const expected = expectedFileBalance(into, c.statement.ledgerBalance);
-    return { expected, delta: expected - projected, date: c.statement.ledgerDate ?? todayKey(), loan: into.kind === 'loan', name: into.name };
+    return { expected, shown, delta: expected - shown, date, loan: into.kind === 'loan', name: into.name };
   });
   let adjust = $state(false);
   // A tick belongs to one file into one account.
@@ -445,9 +446,9 @@
           </p>
           {#if plan}
             <p data-testid="imp-summary" class="ok">{plan.summary}</p>
-            {#if current.kind === 'ofx' && current.statement.ledgerBalance !== undefined && projected !== null && fileCheck}
+            {#if current.kind === 'ofx' && current.statement.ledgerBalance !== undefined && fileCheck}
               <p data-testid="imp-ledger" class={fileCheck.delta === 0 ? 'ok' : 'warn'}>
-                The file's balance is {formatMoney(current.statement.ledgerBalance)}{#if fileCheck.loan} owed, {formatMoney(fileCheck.expected)} in Magpie{/if}; after import Magpie will show {formatMoney(projected)}.
+                The file's balance is {formatMoney(current.statement.ledgerBalance)}{#if fileCheck.loan} owed, {formatMoney(fileCheck.expected)} in Magpie{/if}; on {fileCheck.date} Magpie will show {formatMoney(fileCheck.shown)}.
                 {#if fileCheck.delta !== 0}A difference means rows are missing on one side or the file's balance is stale; the import is still safe.{/if}
               </p>
               {#if fileCheck.loan && fileCheck.delta !== 0}
