@@ -170,7 +170,7 @@
   </p>
   <div class="toolbar">
     <label class="toggle"><input type="checkbox" data-testid="show-hidden" bind:checked={showHidden} /> Show hidden</label>
-    <label class="toggle"><input type="checkbox" data-testid="show-stats" bind:checked={showStats} /> Show stats</label>
+    <label class="toggle stats-toggle"><input type="checkbox" data-testid="show-stats" bind:checked={showStats} /> Show stats</label>
     {#if addingIn === 'group'}
       <input data-testid="new-group" placeholder="Group name" bind:value={addDraft} use:focusOnMount
         onkeydown={(e) => { if (e.key === 'Enter') void commitAdd(); if (e.key === 'Escape') addingIn = null; }} onblur={() => void commitAdd()} />
@@ -192,7 +192,7 @@
   <table>
     <thead>
       <tr>
-        <th>Category</th><th class="money">Goal</th><th class="money">Assigned</th><th class="money">Activity</th><th class="money">Available</th>
+        <th>Category</th><th class="money goal">Goal</th><th class="money">Assigned</th><th class="money act">Activity</th><th class="money">Available</th>
         {#if showStats}<th class="money stat">Avg (all)</th><th class="money stat">Avg (12 mo)</th><th class="money stat">Last month</th><th class="money stat" title="Every transaction on the category, ever, with money back in netted against spending. Assigning money doesn't count.">Lifetime</th>{/if}
       </tr>
     </thead>
@@ -209,11 +209,11 @@
               {g.name}<RowMenu testid={`menu-${g.id}`} items={groupItems(g)} />
             {/if}
           </td>
-          <td></td>
+          <td class="goal"></td>
           <td class="money" data-testid={`group-assigned-${g.id}`}>{formatMoney(t.assigned)}</td>
-          <td class={`money ${tone(t.activity)}`} data-testid={`group-activity-${g.id}`}>{formatMoney(t.activity)}</td>
+          <td class={`money act ${tone(t.activity)}`} data-testid={`group-activity-${g.id}`}>{formatMoney(t.activity)}</td>
           <td class={`money ${tone(t.available)}`} data-testid={`group-available-${g.id}`}>{formatMoney(t.available)}</td>
-          {#if showStats}<td></td><td></td><td></td><td></td>{/if}
+          {#if showStats}<td class="stat"></td><td class="stat"></td><td class="stat"></td><td class="stat"></td>{/if}
         </tr>
         {#if addingIn === g.id}
           <tr><td colspan={showStats ? 9 : 5}>
@@ -237,7 +237,7 @@
                 <button class="catname" data-testid={`cat-open-${c.id}`} title="Show its transactions" onclick={() => navigate({ name: 'category', id: c.id, month })}>{c.name}</button><RowMenu testid={`menu-${c.id}`} items={categoryItems(c)} />
               {/if}
             </td>
-            <td class="money"><div class="wrap">
+            <td class="money goal"><div class="wrap">
               {#if sugg !== null && !readOnly}
                 <button class="suggest" data-testid={`suggest-${c.id}`} title={`Use ${formatMoney(sugg)} as the goal`} onclick={() => void commitGoal(c, sugg)}>{formatMoney(sugg)}?</button>
               {/if}
@@ -253,7 +253,7 @@
                 <MoneyCell value={assigned} testid={`assigned-${c.id}`} inputTestid={`assigned-input-${c.id}`} onCommit={(v) => commitAssigned(c, v)} />
               {/if}
             </div></td>
-            <td class={`money ${tone(row?.activity ?? 0)}`} data-testid={`activity-${c.id}`}>{formatMoney(row?.activity ?? 0)}</td>
+            <td class={`money act ${tone(row?.activity ?? 0)}`} data-testid={`activity-${c.id}`}>{formatMoney(row?.activity ?? 0)}</td>
             <td class="money availcell">
               {#if readOnly}
                 <span class={`money ${tone(available)}`} data-testid={`available-${c.id}`}>{formatMoney(available)}</span>
@@ -317,4 +317,16 @@
   .fill { border: none; color: var(--dim); padding: 0 4px; }
   .fill:hover { color: var(--teal); }
   input { font-family: var(--font-sans); }
+  /* A phone keeps what is acted on there: the name, what is assigned and what is available. Goals,
+     activity and the stats stay on the wider screen. */
+  @media (max-width: 640px) {
+    .budget { padding: 10px 8px; }
+    header { flex-wrap: wrap; }
+    h2 { min-width: 0; }
+    .rta { margin-left: 0; flex-basis: 100%; flex-wrap: wrap; }
+    .rta .label { white-space: nowrap; }
+    .toolbar { flex-wrap: wrap; }
+    .goal, .act, .stat, .stats-toggle { display: none; }
+    td, th { padding: 6px 4px; }
+  }
 </style>

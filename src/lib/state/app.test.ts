@@ -625,6 +625,66 @@ describe('AppStore', () => {
     expect(s.ensurePayee('MYSTERY').id).toBe('pay_mystery');
   });
 
+  test('payees kept apart: each lists the others, parting undoes one pair, each an undo step', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const apart = (id: string) => s.state.payees.find((p) => p.id === id)!.apart ?? [];
+    await s.keepPayeesApart(['pay_arcade', 'pay_mystery', 'pay_power']);
+    expect(apart('pay_arcade')).toEqual(['pay_mystery', 'pay_power']);
+    expect(apart('pay_power')).toEqual(['pay_arcade', 'pay_mystery']);
+    await s.partPayees('pay_arcade', 'pay_mystery');
+    expect(apart('pay_arcade')).toEqual(['pay_power']);
+    expect(apart('pay_mystery')).toEqual(['pay_power']);
+    expect(await undoStack.undo()).toBe('stop keeping 2 payees apart');
+    expect(apart('pay_mystery')).toEqual(['pay_arcade', 'pay_power']);
+    expect(await undoStack.undo()).toBe('keep 3 payees apart');
+    expect(apart('pay_arcade')).toEqual([]);
+  });
+
+  test('moving a row to a payee kept apart from its own moves that row only: the payees stay two', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    await s.keepPayeesApart(['pay_mystery', 'pay_arcade']);
+    const mysteryRows = () => s.state.transactions.filter((t) => !t.deleted && t.payeeId === 'pay_mystery').map((t) => t.id);
+    const before = mysteryRows();
+    expect(before).toContain('seed_t14');
+    expect(await s.editPayeeAndMemo('seed_t14', { payeeName: 'Arcade' })).toEqual({ moved: 0 });
+    expect(s.state.transactions.find((t) => t.id === 'seed_t14')!.payeeId).toBe('pay_arcade');
+    expect(s.state.payees.find((p) => p.id === 'pay_mystery')!.deleted).toBe(false);
+    expect(mysteryRows()).toEqual(before.filter((id) => id !== 'seed_t14'));
+    await undoStack.undo();
+    expect(await s.setPayeeAll(['seed_t14'], 'Arcade')).toEqual({ changed: 1, moved: 0 });
+    expect(s.state.payees.find((p) => p.id === 'pay_mystery')!.deleted).toBe(false);
+    expect(s.state.payees.find((p) => p.id === 'pay_arcade')!.aliases).toEqual([]);
+    // Not kept apart, the same edit still merges the old payee in (the Review rule).
+    await undoStack.undo();
+    await s.partPayees('pay_mystery', 'pay_arcade');
+    await s.editPayeeAndMemo('seed_t14', { payeeName: 'Arcade' });
+    expect(s.state.payees.some((p) => p.id === 'pay_mystery' && !p.deleted)).toBe(false);
+  });
+
+  test('a merge carries kept-apart lists to the payee kept, by the Payees screen or by renaming a row', async () => {
+    const s = await fresh();
+    await s.loadSeed();
+    const apart = (id: string) => s.state.payees.find((p) => p.id === id)!.apart ?? [];
+    await s.keepPayeesApart(['pay_mystery', 'pay_power']);
+    await s.mergePayees(['pay_arcade', 'pay_mystery'], 'pay_arcade');
+    expect(apart('pay_arcade')).toEqual(['pay_power']);
+    expect(apart('pay_power')).toEqual(['pay_arcade']);
+    expect(await undoStack.undo()).toBe('merge 2 payees');
+    expect(apart('pay_power')).toEqual(['pay_mystery']);
+    expect(apart('pay_arcade')).toEqual([]);
+    // Renaming the row to a new payee folds the old one into it, list and all.
+    await s.editPayeeAndMemo('seed_t14', { payeeName: 'Brand New Place' });
+    const made = s.state.payees.find((p) => p.name === 'Brand New Place')!;
+    expect(made.apart).toEqual(['pay_power']);
+    expect(apart('pay_power')).toEqual([made.id]);
+    await undoStack.undo();
+    expect(s.state.payees.some((p) => p.name === 'Brand New Place' && !p.deleted)).toBe(false);
+    expect(apart('pay_power')).toEqual(['pay_mystery']);
+    expect(apart('pay_mystery')).toEqual(['pay_power']);
+  });
+
   test('sync: connect pushes, every write requests a sync, a second device pulls the edit, disconnect stops it', async () => {
     const client = new FakeClient();
     const a = await fresh();

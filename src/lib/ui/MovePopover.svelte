@@ -57,6 +57,10 @@
   label { display: grid; gap: 4px; color: var(--dim); }
   input, select { font-family: var(--font-mono); color: var(--text); background: var(--bg1); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
   input { text-align: right; }
+  /* On a phone the cell is near the right edge: the popover spans the screen just below it instead. */
+  @media (max-width: 640px) {
+    .popover { position: fixed; left: 8px; right: 8px; top: auto; min-width: 0; }
+  }
   .invalid { outline: 1px solid var(--red); border-color: var(--red); }
   .actions { display: flex; gap: 8px; justify-content: flex-end; }
 </style>

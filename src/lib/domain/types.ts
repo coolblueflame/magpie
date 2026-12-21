@@ -213,6 +213,11 @@ export interface Payee extends Row {
   note: string;
   /** Header lines of receipts saved to this payee, as receiptKeys gives them; how a receipt photo suggests it. */
   receiptLines?: string[];
+  /**
+   * Payees the user said are a different place, never grouped or suggested with this one. Kept on
+   * both sides, and either side listing the other is enough, so a sync that keeps one side still holds.
+   */
+  apart?: string[];
 }
 
 /**

@@ -142,7 +142,52 @@ function byUse(usage: Map<string, { count: number }>) {
  */
 export function similarPayees(payee: Payee, payees: Payee[], usage: Map<string, { count: number }>, limit = 10): Payee[] {
   const me = likeness(payee.name);
-  return payees.filter((p) => !p.deleted && p.id !== payee.id && alike(me, likeness(p.name))).sort(byUse(usage)).slice(0, limit);
+  return payees.filter((p) => !p.deleted && p.id !== payee.id && !keptApart(payee, p) && alike(me, likeness(p.name))).sort(byUse(usage)).slice(0, limit);
+}
+
+/** Whether the user said these two payees are different places: either one listing the other is enough. */
+export function keptApart(a: Payee, b: Payee): boolean {
+  return !!a.apart?.includes(b.id) || !!b.apart?.includes(a.id);
+}
+
+/** Each payee's `apart` list once every member of `group` is kept apart from every other. */
+export function apartWhenKept(group: Payee[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const p of group) {
+    const have = p.apart ?? [];
+    const add = group.filter((o) => o.id !== p.id && !have.includes(o.id)).map((o) => o.id);
+    if (add.length) out.set(p.id, [...have, ...add]);
+  }
+  return out;
+}
+
+/** The `apart` lists that change when two payees are no longer kept apart. */
+export function apartWhenParted(a: Payee, b: Payee): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  if (a.apart?.includes(b.id)) out.set(a.id, a.apart.filter((id) => id !== b.id));
+  if (b.apart?.includes(a.id)) out.set(b.id, b.apart.filter((id) => id !== a.id));
+  return out;
+}
+
+/**
+ * The `apart` lists that change when `goneIds` merge into `survivorId`: the survivor takes the merged
+ * payees' lists, and a list naming a merged payee names the survivor instead. A pair that is now one
+ * payee is dropped.
+ */
+export function apartAfterMerge(payees: Payee[], goneIds: string[], survivorId: string): Map<string, string[]> {
+  const gone = new Set(goneIds);
+  const out = new Map<string, string[]>();
+  const settle = (p: Payee, list: string[]) => {
+    const next = [...new Set(list.map((id) => (gone.has(id) ? survivorId : id)))].filter((id) => id !== p.id && !gone.has(id));
+    const before = p.apart ?? [];
+    if (next.length !== before.length || next.some((id, i) => id !== before[i])) out.set(p.id, next);
+  };
+  for (const p of payees) {
+    if (p.deleted || gone.has(p.id)) continue;
+    if (p.id === survivorId) settle(p, [...(p.apart ?? []), ...payees.filter((g) => gone.has(g.id)).flatMap((g) => g.apart ?? [])]);
+    else if (p.apart?.some((id) => gone.has(id))) settle(p, p.apart);
+  }
+  return out;
 }
 
 /**
@@ -158,7 +203,11 @@ export function duplicateGroups(payees: Payee[], usage: Map<string, { count: num
   const groups: Payee[][] = [];
   for (const seed of live) {
     if (taken.has(seed.id)) continue;
-    const group = [seed, ...live.filter((p) => p !== seed && !taken.has(p.id) && alike(looks.get(seed.id)!, looks.get(p.id)!))];
+    // Merging a group merges its members with each other too, so none may be kept apart from another.
+    const group = [seed];
+    for (const p of live) {
+      if (p !== seed && !taken.has(p.id) && alike(looks.get(seed.id)!, looks.get(p.id)!) && !group.some((g) => keptApart(g, p))) group.push(p);
+    }
     if (group.length < 2) continue;
     for (const p of group) taken.add(p.id);
     groups.push(group);

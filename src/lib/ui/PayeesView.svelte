@@ -69,6 +69,40 @@
     } catch (e) { dupeError = (e as Error).message; }
   }
 
+  /** Remembers the whole group as different places: it is not grouped or suggested again. */
+  async function keepApart(g: typeof groups[number]) {
+    dupeError = '';
+    try {
+      await app.keepPayeesApart(g.map((p) => p.id));
+      undoToast(`Kept ${g.length} payees apart`);
+    } catch (e) { dupeError = (e as Error).message; }
+  }
+
+  /** Each living payee's kept-apart partners, by either side's list: one pass per change, not one per row. */
+  const apartPairs = $derived.by(() => {
+    const live = new Map(app.state.payees.filter((p) => !p.deleted).map((p) => [p.id, p]));
+    const out = new Map<string, Map<string, { id: string; name: string }>>();
+    const link = (a: string, b: string) => {
+      const other = live.get(b);
+      if (!live.has(a) || !other || a === b) return;
+      if (!out.has(a)) out.set(a, new Map());
+      out.get(a)!.set(b, other);
+    };
+    for (const p of live.values()) for (const o of p.apart ?? []) { link(p.id, o); link(o, p.id); }
+    return out;
+  });
+  const apartFrom = (p: { id: string }) => [...(apartPairs.get(p.id)?.values() ?? [])];
+
+  let partError = $state('');
+  async function part(a: string, b: string) {
+    const names = `${nameOf(a)} and ${nameOf(b)}`;
+    partError = '';
+    try {
+      await app.partPayees(a, b);
+      undoToast(`${names} are no longer kept apart`);
+    } catch (e) { partError = (e as Error).message; }
+  }
+
   async function merge() {
     const n = picked.length;
     await app.mergePayees(picked, mergeInto);
@@ -115,7 +149,8 @@
               </select>
             </label>
             <button class="primary" data-testid={`dupe-merge-${lead}`} disabled={ticked.length < 2} onclick={() => void mergeGroup(g)}>Merge {ticked.length - 1} into {nameOf(target)}</button>
-            <button data-testid={`dupe-hide-${lead}`} title="Not the same; leave them be for this visit" onclick={() => (hidden = [...hidden, lead])}>Hide</button>
+            <button data-testid={`dupe-apart-${lead}`} title="Every payee in this group is a different place: never group or suggest any two of them together again" onclick={() => void keepApart(g)}>Keep apart</button>
+            <button data-testid={`dupe-hide-${lead}`} title="Leave them be for this visit" onclick={() => (hidden = [...hidden, lead])}>Hide</button>
           </span>
         </div>
       {:else}
@@ -124,11 +159,13 @@
       {#if groups.length > showGroups}<button data-testid="dupes-more" onclick={() => (showGroups += SHOW_STEP)}>Show more ({groups.length - showGroups} left)</button>{/if}
     </section>
   {/if}
+  {#if partError}<p class="error" data-testid="pay-error">{partError}</p>{/if}
   <table>
     <thead><tr><th></th><th>Payee</th><th class="money">Transactions</th><th>Last used</th><th>Also known as</th></tr></thead>
     <tbody>
       {#each rows as p (p.id)}
         {@const u = usage.get(p.id)}
+        {@const others = apartFrom(p)}
         <tr data-testid={`pay-${p.id}`}>
           <td><input type="checkbox" data-testid={`pay-pick-${p.id}`} checked={picked.includes(p.id)} onchange={(e) => toggle(p.id, e.currentTarget.checked)} /></td>
           <td>
@@ -138,6 +175,11 @@
                 onblur={() => void commitRename(p.id, p.name)} />
             {:else}
               <button class="name" data-testid={`pay-name-${p.id}`} title="Rename" onclick={() => { renaming = p.id; draft = p.name; }}>{p.name}</button>
+            {/if}
+            {#if others.length}
+              <div class="apart dim" data-testid={`pay-apart-${p.id}`}>Kept apart from
+                {#each others as o (o.id)}<span class="pair">{o.name}<button class="part" data-testid={`pay-part-${p.id}-${o.id}`} title="Stop keeping them apart" aria-label={`Stop keeping ${p.name} and ${o.name} apart`} onclick={() => void part(p.id, o.id)}>×</button></span>{/each}
+              </div>
             {/if}
           </td>
           <td class="money">{u?.count ?? 0}</td>
@@ -170,4 +212,8 @@
   .group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
   .group label { display: inline-flex; align-items: center; gap: 4px; }
   .actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+  .apart { font-size: 0.85rem; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+  .pair { display: inline-flex; align-items: center; gap: 2px; }
+  .part { border: none; padding: 0 3px; color: var(--dim); line-height: 1; }
+  .part:hover { color: var(--red); }
 </style>

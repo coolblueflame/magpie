@@ -183,3 +183,35 @@ test('a Keep choice that leaves its group falls back to the group\'s lead, and t
   await expect(page.getByTestId('dupes-none')).toBeVisible();
   await expect(page.getByTestId('pay-pay_power')).toHaveCount(1);
 });
+
+test('Keep apart remembers a group as different places: no group, no strip, until a pair is parted', async ({ page }) => {
+  await resetWithSeed(page);
+  await lookAlikes(page);
+  await page.getByTestId('pay-dupes').click();
+  const group = page.locator('[data-testid^="dupe-group-"]').filter({ has: page.getByTestId('dupe-pick-pay_grocer') });
+  await group.locator('[data-testid^="dupe-apart-"]').click();
+  await expect(page.getByTestId('undo-toast')).toContainText('Kept 3 payees apart');
+  await expect(page.getByTestId('dupes-none')).toBeVisible();
+  await expect(page.getByTestId('pay-apart-pay_grocer')).toContainText('Kept apart from');
+  // Remembered: a fresh visit groups nothing, and Review offers no strip for them.
+  await page.reload();
+  await page.getByTestId('pay-dupes').click();
+  await expect(page.getByTestId('dupes-none')).toBeVisible();
+  await page.goto('./#/review');
+  await page.getByTestId('rv-payee-seed_t14').fill('Grocer');
+  await page.getByTestId('rv-payee-seed_t14').press('Enter');
+  await expect(page.getByTestId('undo-toast')).toContainText('into Grocer');
+  await expect(page.getByTestId('rv-similar')).toHaveCount(0);
+  // Parting one pair brings that pair back, and only that pair.
+  await page.goto('./#/payees');
+  await page.getByTestId('pay-part-pay_grocer-pay_arcade').click();
+  await expect(page.getByTestId('undo-toast')).toContainText('no longer kept apart');
+  await page.getByTestId('pay-dupes').click();
+  const back = page.locator('[data-testid^="dupe-group-"]');
+  await expect(back).toHaveCount(1);
+  await expect(back.getByTestId('dupe-pick-pay_arcade')).toBeVisible();
+  await expect(back.getByTestId('dupe-pick-pay_power')).toHaveCount(0);
+  // Undo keeps them apart again.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId('dupes-none')).toBeVisible();
+});

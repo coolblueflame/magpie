@@ -9,7 +9,7 @@ import { fillPatches, type AssignmentPatch } from '../domain/goals';
 import { movePatches, type MoveEnd } from '../domain/moves';
 import { formatMoney } from '../domain/money';
 import { shareSplit } from '../domain/shares';
-import { autoPayeeId, normalisePayeeKey, payeeFold, payeeLastCategory, payeeUsage, similarPayees } from '../domain/payees';
+import { apartAfterMerge, apartWhenKept, apartWhenParted, autoPayeeId, keptApart, normalisePayeeKey, payeeFold, payeeLastCategory, payeeUsage, similarPayees } from '../domain/payees';
 import { rememberKeys } from '../domain/receiptPayee';
 import { needsCategory } from '../domain/ledger';
 import { draftFromTransaction, emptyDraft, fieldsFromDraft, type LineTarget, type TxDraft } from '../domain/transactions';
@@ -1263,7 +1263,8 @@ export class AppStore {
     const memo = change.memo === undefined ? {} : { memo: change.memo.trim() };
     const payee = change.payeeName === undefined ? undefined : this.ensurePayee(change.payeeName);
     const old = tx.payeeId ? this.state.payees.find((p) => p.id === tx.payeeId && !p.deleted) : undefined;
-    if (!payee?.id || !old || payee.id === old.id) {
+    // Payees the user keeps apart are different places: this row moves, its old payee stays.
+    if (!payee?.id || !old || payee.id === old.id || this.keptApartFrom(payee.id, old)) {
       const patch = { ...(payee ? { payeeId: payee.id } : {}), ...memo };
       await this.commitEdits([...(payee?.edits ?? []), { table: 'transactions', id, patch: patch as Partial<Row> }], 'edit payee and memo');
       return { moved: 0 };
@@ -1312,6 +1313,29 @@ export class AppStore {
     return this.patchRow<Payee>('payees', id, { name: name.trim() }, `rename ${p?.name ?? 'payee'}`);
   }
 
+  /** Whether an existing payee `id` and `other` are kept apart; a payee not made yet is apart from nothing. */
+  private keptApartFrom(id: string, other: Payee): boolean {
+    const p = this.state.payees.find((x) => x.id === id);
+    return !!p && keptApart(p, other);
+  }
+
+  /** Remember that these payees are different places, each from every other: one undo step. */
+  keepPayeesApart(ids: string[]): Promise<void> {
+    const group = this.state.payees.filter((p) => ids.includes(p.id) && !p.deleted);
+    const lists = apartWhenKept(group);
+    if (!lists.size) return Promise.resolve();
+    return this.commitEdits([...lists].map(([id, apart]) => ({ table: 'payees', id, patch: { apart } as Partial<Row> })), `keep ${group.length} payees apart`);
+  }
+
+  /** Forget that two payees were kept apart: they may be grouped and suggested together again. */
+  partPayees(a: string, b: string): Promise<void> {
+    const pa = this.state.payees.find((p) => p.id === a);
+    const pb = this.state.payees.find((p) => p.id === b);
+    const lists = pa && pb ? apartWhenParted(pa, pb) : new Map<string, string[]>();
+    if (!lists.size) return Promise.resolve();
+    return this.commitEdits([...lists].map(([id, apart]) => ({ table: 'payees', id, patch: { apart } as Partial<Row> })), 'stop keeping 2 payees apart');
+  }
+
   /** Point every transaction of the merged payees at the survivor, keep their names as aliases, tombstone them. */
   mergePayees(ids: string[], into: string): Promise<void> {
     const others = ids.filter((id) => id !== into);
@@ -1326,7 +1350,7 @@ export class AppStore {
    */
   private foldInto(payee: { id: string; edits: Edit[] }, old: Payee[]): Edit[] {
     const created = payee.edits[0];
-    const survivor: Pick<Payee, 'id' | 'aliases' | 'receiptLines'> = created
+    const survivor: Pick<Payee, 'id' | 'aliases' | 'receiptLines' | 'apart'> = created
       ? { id: payee.id, aliases: [] }
       : this.state.payees.find((p) => p.id === payee.id)!;
     const merged = this.mergeEdits(old, survivor);
@@ -1354,7 +1378,8 @@ export class AppStore {
     const toChange = ids.filter((id) => live.get(id)!.payeeId !== payee.id);
     if (!toChange.length) return { changed: 0, moved: 0 };
     const { oldIds } = payeeFold(this.transactionsSnap, toChange, payee.edits.length ? undefined : payee.id);
-    const old = this.state.payees.filter((p) => oldIds.includes(p.id) && !p.deleted);
+    // A payee kept apart from the new one is a different place: its ticked rows move, it stays.
+    const old = this.state.payees.filter((p) => oldIds.includes(p.id) && !p.deleted && !this.keptApartFrom(payee.id!, p));
     const edits = old.length ? this.foldInto({ id: payee.id, edits: payee.edits }, old) : [...payee.edits];
     const repointed = new Set(edits.filter((e) => e.table === 'transactions').map((e) => e.id));
     for (const id of toChange) {
@@ -1370,14 +1395,21 @@ export class AppStore {
    * The writes that fold `gone` into `survivor`: their rows repointed, their names and aliases and
    * receipt lines added to the survivor's in one patch, then each tombstoned.
    */
-  private mergeEdits(gone: Payee[], survivor: Pick<Payee, 'id' | 'aliases' | 'receiptLines'>): Edit[] {
+  private mergeEdits(gone: Payee[], survivor: Pick<Payee, 'id' | 'aliases' | 'receiptLines' | 'apart'>): Edit[] {
     const ids = new Set(gone.map((p) => p.id));
     const aliases = [...new Set([...survivor.aliases, ...gone.flatMap((p) => [normalisePayeeKey(p.name), ...p.aliases])])];
     const receiptLines = gone.reduce((have, p) => rememberKeys(have, [...(p.receiptLines ?? [])]), [...(survivor.receiptLines ?? [])]);
+    // A survivor made in this edit is not in the table yet; it still takes the merged payees' lists.
+    const pool = [...this.state.payees.filter((p) => p.id !== survivor.id), { name: '', note: '', updatedAt: 0, deleted: false, ...survivor } as Payee];
+    const apart = apartAfterMerge(pool, [...ids], survivor.id);
     const edits: Edit[] = this.state.transactions
       .filter((t) => t.payeeId && ids.has(t.payeeId))
       .map((t) => ({ table: 'transactions', id: t.id, patch: { payeeId: survivor.id } as Partial<Row> }));
-    edits.push({ table: 'payees', id: survivor.id, patch: (receiptLines.length ? { aliases, receiptLines } : { aliases }) as unknown as Partial<Row> });
+    const survivorPatch: Partial<Payee> = { aliases };
+    if (receiptLines.length) survivorPatch.receiptLines = receiptLines;
+    if (apart.has(survivor.id)) survivorPatch.apart = apart.get(survivor.id);
+    edits.push({ table: 'payees', id: survivor.id, patch: survivorPatch as unknown as Partial<Row> });
+    for (const [id, list] of apart) if (id !== survivor.id) edits.push({ table: 'payees', id, patch: { apart: list } as Partial<Row> });
     for (const p of gone) edits.push({ table: 'payees', id: p.id, patch: { deleted: true } });
     return edits;
   }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { autoPayeeId, duplicateGroups, likePayees, normalisePayeeKey, payeeFold, payeeLastCategories, payeeLastCategory, payeeUsage, similarPayees, suggestPayee } from './payees';
+import { apartAfterMerge, apartWhenKept, apartWhenParted, autoPayeeId, duplicateGroups, keptApart, likePayees, normalisePayeeKey, payeeFold, payeeLastCategories, payeeLastCategory, payeeUsage, similarPayees, suggestPayee } from './payees';
 import type { Payee, Transaction } from './types';
 import { seedData } from './seed';
 
@@ -97,5 +97,54 @@ describe('similar payees', () => {
     // With a the most used, a gathers b only; c is like nothing left, so it is in no group.
     expect(duplicateGroups([a, b, c], uses({ a: 9 })).map((g) => g.map((p) => p.id))).toEqual([['a', 'b']]);
     expect(duplicateGroups([a, pay('x', 'North Bakery Main', true)], uses({}))).toEqual([]);
+  });
+});
+
+describe('payees kept apart', () => {
+  const pay = (id: string, name: string, apart?: string[]): Payee => ({ id, name, aliases: [], note: '', updatedAt: 0, deleted: false, ...(apart ? { apart } : {}) });
+  const uses = (counts: Record<string, number>) => new Map(Object.entries(counts).map(([id, count]) => [id, { count, last: '2026-12-01' }]));
+
+  test('a pair is kept apart when either side lists the other', () => {
+    expect(keptApart(pay('a', 'A', ['b']), pay('b', 'B'))).toBe(true);
+    expect(keptApart(pay('a', 'A'), pay('b', 'B', ['a']))).toBe(true);
+    expect(keptApart(pay('a', 'A', ['c']), pay('b', 'B'))).toBe(false);
+  });
+
+  test('similar payees and duplicate groups leave out payees kept apart', () => {
+    const a = pay('a', 'Shoppers Drug Mart #1', ['c']);
+    const b = pay('b', 'Shoppers Drug Mart #2');
+    const c = pay('c', 'SHOPPERS DRUG MART 3');
+    expect(similarPayees(a, [a, b, c], uses({})).map((p) => p.id)).toEqual(['b']);
+    expect(similarPayees(c, [a, b, c], uses({})).map((p) => p.id)).toEqual(['b']);
+    // b leads; a and c are both like it but kept apart from each other, so only the more used joins.
+    expect(duplicateGroups([a, b, c], uses({ b: 9, c: 2 })).map((g) => g.map((p) => p.id))).toEqual([['b', 'c']]);
+    // Kept apart from the lead: in no group with it.
+    const lone = [pay('x', 'North Bakery', ['y']), pay('y', 'NORTH BAKERY')];
+    expect(duplicateGroups(lone, uses({}))).toEqual([]);
+  });
+
+  test('keeping a group apart lists every other member on each, keeping what was there', () => {
+    const got = apartWhenKept([pay('a', 'A', ['z']), pay('b', 'B'), pay('c', 'C', ['a'])]);
+    expect(Object.fromEntries(got)).toEqual({ a: ['z', 'b', 'c'], b: ['a', 'c'], c: ['a', 'b'] });
+  });
+
+  test('parting a pair takes each off the other\'s list; a payee with nothing to change is left out', () => {
+    const got = apartWhenParted(pay('a', 'A', ['b', 'z']), pay('b', 'B', ['a']));
+    expect(Object.fromEntries(got)).toEqual({ a: ['z'], b: [] });
+    expect(Object.fromEntries(apartWhenParted(pay('a', 'A', ['b']), pay('b', 'B')))).toEqual({ a: [] });
+  });
+
+  test('a merge moves the merged payees\' lists to the one kept, and points others\' lists at it', () => {
+    const all = [
+      pay('keep', 'Keep', ['x']),
+      pay('gone', 'Gone', ['y', 'keep']),
+      pay('x', 'X', ['keep']),
+      pay('y', 'Y', ['gone']),
+      pay('z', 'Z', ['gone', 'keep']),
+      pay('w', 'W'),
+    ];
+    const got = apartAfterMerge(all, ['gone'], 'keep');
+    // Kept apart from a payee it now is: that pair goes.
+    expect(Object.fromEntries(got)).toEqual({ keep: ['x', 'y'], y: ['keep'], z: ['keep'] });
   });
 });

@@ -64,7 +64,9 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   uncleared exist as a gap-finding aid. Months before the YNAB cutover are read-only history.
 - Payees are entities: many raw descriptors map to one payee; every view groups by payee.
   Look-alike payees are offered for merging, never merged on their own (`likePayees`, plan
-  `docs/superpowers/plans/2026-12-19-similar-payees.md`, measured on the real list).
+  `docs/superpowers/plans/2026-12-19-similar-payees.md`, measured on the real list). Payees the
+  user keeps apart are never grouped or suggested together again, until the user parts them;
+  moving a row from one to the other moves that row, never merges the payees.
 - Shared expenses: the partner is an on-budget "person" account; a percentage split per row;
   share claims from the sheet export match bank rows. The general rule (both people may have
   paid part) is in spec §4.4.

@@ -70,3 +70,16 @@ test('on a phone, the alerts and history panels open inside the screen', async (
     await page.mouse.click(5, 800);
   }
 });
+
+test('on a phone, the budget fits the screen: name, assigned and available, and Move money opens inside it', async ({ page }) => {
+  await resetWithSeed(page);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await expect(page.getByTestId('assigned-cat_groc')).toBeVisible();
+  await expect(page.getByTestId('available-cat_groc')).toBeVisible();
+  await expect(page.getByTestId('activity-cat_groc')).toBeHidden();
+  await expect(page.getByTestId('goal-cat_groc')).toBeHidden();
+  await page.getByTestId('available-cat_groc').click();
+  const box = (await page.locator('.popover').boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+});
