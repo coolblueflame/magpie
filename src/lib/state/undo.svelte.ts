@@ -43,7 +43,7 @@ export interface UndoEntry {
 const DEPTH = 50;
 let seq = 0;
 
-class UndoStack {
+export class UndoStack {
   entries = $state<UndoEntry[]>([]);
   redoEntries = $state<UndoEntry[]>([]);
 

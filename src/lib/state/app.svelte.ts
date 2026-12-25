@@ -34,6 +34,8 @@ import { assignmentId, DEFAULT_SETTINGS } from '../domain/types';
 import { openDb } from '../storage/db';
 import { Repo, type AppState, type BatchOp, type Snapshot, type TableName } from '../storage/repo';
 import { undoStack } from './undo.svelte';
+import { SCENARIOS_KEY, ScenarioStore } from './scenarios.svelte';
+import type { Scenario } from '../domain/whatIf';
 import { SyncEngine, type ClientLike, type FileCache, type SyncStatus } from '../sync/engine';
 import { GithubClient, type SyncConfig } from '../sync/githubClient';
 import { planClaims } from '../domain/sheet';
@@ -102,6 +104,8 @@ export class AppStore {
   updateReady = $state(false);
   currentMonth: MonthKey = monthKeyOf(new Date());
   dbName = 'magpie';
+  /** Hypothetical scenarios; nothing here reads them back into the budget. */
+  readonly whatIf = new ScenarioStore();
   private repo!: Repo;
 
   // ── sync (spec §7) ──────────────────────────────────────────────────────
@@ -393,6 +397,12 @@ export class AppStore {
       await this.repo.importRows(seedData(this.currentMonth));
     }
     await this.hydrate();
+    // Held like the sync engine's repo: a write in flight must not reach the database after a delete-all.
+    const repo = this.repo;
+    await this.whatIf.open({
+      read: () => repo.getDevice<Scenario[]>(SCENARIOS_KEY),
+      update: (change) => repo.updateDevice<Scenario[]>(SCENARIOS_KEY, (now) => change(now ?? [])),
+    });
     void this.requestPersistence();
     const cfg = await this.repo.getDevice<SyncConfig>('syncConfig');
     if (cfg) this.startEngine(cfg);

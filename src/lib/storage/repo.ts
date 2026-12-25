@@ -278,6 +278,14 @@ export class Repo {
     else await this.db.device.put({ key, value });
   }
 
+  /** Change a device-local value from what it holds at that moment, in one transaction. */
+  async updateDevice<T>(key: string, change: (now: T | undefined) => T): Promise<void> {
+    await this.db.transaction('rw', this.db.device, async () => {
+      const now = (await this.db.device.get(key))?.value as T | undefined;
+      await this.db.device.put({ key, value: change(now) });
+    });
+  }
+
   /** Drop the whole database. The caller must open a fresh one afterwards. */
   async deleteDatabase(): Promise<void> {
     await this.db.delete();
