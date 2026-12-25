@@ -86,6 +86,16 @@ describe('What If scenarios', () => {
     expect(other.whatIf.income).toBe(123);
   });
 
+  test('coming back to the tab while the app is still starting does nothing, and the scenarios still load', async () => {
+    const store = await seeded();
+    await store.whatIf.create('A');
+    const starting = new AppStore();
+    await starting.whatIf.refresh();
+    expect(starting.whatIf.scenarios).toEqual([]);
+    await starting.init(store.dbName, { seed: false });
+    expect(starting.whatIf.scenarios.map((s) => s.name)).toEqual(['A']);
+  });
+
   test('its undo is its own: the real history is neither added to nor reached', async () => {
     const store = await seeded();
     await store.setAssigned('cat_groc', store.currentMonth, 12300);

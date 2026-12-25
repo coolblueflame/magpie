@@ -40,7 +40,8 @@ export class ScenarioStore {
   readonly undo = new UndoStack();
   /** The scenarios as last saved: a slider being dragged shows in `scenarios` before it is. */
   private saved: Scenario[] = [];
-  private storage!: ScenarioStorage;
+  /** Set by `open`, which the app reaches a moment after it starts listening for the tab coming back. */
+  private storage?: ScenarioStorage;
   private writing = 0;
 
   async open(storage: ScenarioStorage): Promise<void> {
@@ -52,6 +53,8 @@ export class ScenarioStore {
 
   /** Pick up what another tab saved. */
   async refresh(): Promise<void> {
+    // Not open yet: `open` is about to read the same thing.
+    if (!this.storage) return;
     this.adopt((await this.storage.read()) ?? []);
     const income = (await this.storage.readIncome()) ?? null;
     if (!this.writing) this.income = income;
@@ -101,7 +104,7 @@ export class ScenarioStore {
   private async writeIncome(income: Cents | null): Promise<void> {
     this.income = income;
     this.writing++;
-    try { await this.storage.writeIncome(income); } finally { this.writing--; }
+    try { await this.storage!.writeIncome(income); } finally { this.writing--; }
   }
 
   /** Shown before it is stored, so an edit made while a write is in flight builds on this one. */
@@ -109,7 +112,7 @@ export class ScenarioStore {
     this.show(edit(this.saved));
     this.writing++;
     let stored: Scenario[];
-    try { stored = await this.storage.update(edit); } finally { this.writing--; }
+    try { stored = await this.storage!.update(edit); } finally { this.writing--; }
     this.adopt(stored);
   }
 
