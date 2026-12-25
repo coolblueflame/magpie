@@ -18,6 +18,7 @@
   import CategoryView from './lib/ui/CategoryView.svelte';
   import QuickAddView from './lib/ui/QuickAddView.svelte';
   import InboxView from './lib/ui/InboxView.svelte';
+  import WhatIfView from './lib/ui/WhatIfView.svelte';
   import AlertsBell from './lib/ui/AlertsBell.svelte';
   const hasLoans = $derived(app.state.accounts.some((a) => a.kind === 'loan' && !a.closed));
   const syncLabel = $derived.by(() => {
@@ -68,7 +69,9 @@
     if (!mod || (key !== 'z' && key !== 'y')) return;
     e.preventDefault();
     const redo = key === 'y' || e.shiftKey;
-    void (redo ? undoStack.redo() : undoStack.undo()).then((label) => {
+    // What If keeps its own history: these keys must not reach the real budget from there.
+    const stack = router.current.name === 'what-if' ? app.whatIf.undo : undoStack;
+    void (redo ? stack.redo() : stack.undo()).then((label) => {
       if (label) toast.show(`${redo ? 'Redid' : 'Undid'} ${label}`, () => {});
     });
   }
@@ -94,6 +97,7 @@
     <button data-testid="nav-payees" onclick={() => navigate({ name: 'payees' })}>Payees</button>
     {#if hasLoans}<button data-testid="nav-loans" onclick={() => navigate({ name: 'loans' })}>Loans</button>{/if}
     <button data-testid="nav-charts" onclick={() => navigate({ name: 'charts' })}>Charts</button>
+    <button data-testid="nav-what-if" class:whatif={router.current.name === 'what-if'} title="Try changes without touching the budget" onclick={() => navigate({ name: 'what-if' })}>What If</button>
     <button data-testid="nav-inbox" onclick={() => navigate({ name: 'inbox' })}>Inbox{#if app.inboxPhotos.length} <span class="badge" data-testid="nav-inbox-count">{app.inboxPhotos.length}</span>{/if}</button>
     <button data-testid="nav-import" onclick={() => navigate({ name: 'import' })}>Import</button>
     <button data-testid="nav-settings" onclick={() => navigate({ name: 'settings' })}>Settings</button>
@@ -135,6 +139,8 @@
     <QuickAddView />
   {:else if router.current.name === 'inbox'}
     <InboxView />
+  {:else if router.current.name === 'what-if'}
+    <WhatIfView />
   {:else if router.current.name === 'category'}
     <!-- Keyed on the month too: ticked rows and an open editor belong to the period they were shown in. -->
     {#key `${router.current.id}/${router.current.month ?? ''}`}<CategoryView id={router.current.id} month={router.current.month} />{/key}
@@ -160,6 +166,7 @@
   .badge { background: var(--amber); color: var(--bg0); border-radius: 999px; padding: 0 6px; margin-left: 6px; font-size: 0.8rem; font-weight: 600; }
   .boot { color: var(--dim); padding: 24px; }
   .add { border-color: var(--blue); color: var(--blue); }
+  .whatif { border-color: var(--amber); color: var(--amber); }
   /* On a phone (the receipt inbox) the nav wraps instead of widening the page. */
   @media (max-width: 640px) { nav { flex-wrap: wrap; padding: 8px 12px; } .spacer { display: none; } }
 </style>

@@ -17,6 +17,13 @@ describe('category route', () => {
   });
 });
 
+describe('what-if route', () => {
+  test('#/what-if is the What If mode', () => {
+    expect(parseHash('#/what-if')).toEqual({ name: 'what-if' });
+    expect(toHash({ name: 'what-if' })).toBe('#/what-if');
+  });
+});
+
 describe('inbox route', () => {
   test('#/inbox is the receipt inbox', () => {
     expect(parseHash('#/inbox')).toEqual({ name: 'inbox' });
