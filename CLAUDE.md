@@ -124,6 +124,9 @@ layout, anecdotes). Read it when doing import work; never quote it into the repo
   partner's name, real amounts and account digits stay in `private/`. Import adapters are
   keyed by format (OFX/QFX; CSV column profiles stored as user data), never by institution.
   Test fixtures are synthetic.
+- What If mode (`#/what-if`, `docs/what-if.md`) lays hypothetical changes over a copy of the
+  budget and runs the real `computeBudget` on it; never write a second rollover for it. Scenarios
+  live on the device only (not synced, not in backups) and no path leads from one to a real row.
 - Assumed: CAD only; calendar months.
 
 ## Domain knowledge from a real reconciliation session (2026)

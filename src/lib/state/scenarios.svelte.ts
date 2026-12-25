@@ -10,18 +10,21 @@ import { UndoStack } from './undo.svelte';
 /** The device key scenarios are stored under. */
 export const SCENARIOS_KEY = 'whatIfScenarios';
 
+type Edit = (list: Scenario[]) => Scenario[];
+
 export interface ScenarioStorage {
   read(): Promise<Scenario[] | undefined>;
-  /** Read, change and write in one step, so a scenario made in another tab is not lost. */
-  update(change: (now: Scenario[]) => Scenario[]): Promise<void>;
+  /** Read, change and write in one step, so another tab's scenarios and edits are not lost. Resolves to what is now stored. */
+  update(edit: Edit): Promise<Scenario[]>;
 }
 
-/** The list with one scenario set or taken out; one that is not in it goes in at `at`, or last. */
-function withScenario(list: Scenario[], id: string, value: Scenario | null, at = list.length): Scenario[] {
-  if (!value) return list.filter((s) => s.id !== id);
-  if (list.some((s) => s.id === id)) return list.map((s) => (s.id === id ? value : s));
-  return [...list.slice(0, at), value, ...list.slice(at)];
-}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const without = (id: string): Edit => (list) => list.filter((s) => s.id !== id);
+/** Back where it was in the list, or as it was if it is still there. */
+const inserted = (scenario: Scenario, at: number): Edit => (list) =>
+  list.some((s) => s.id === scenario.id) ? list.map((s) => (s.id === scenario.id ? scenario : s)) : [...list.slice(0, at), scenario, ...list.slice(at)];
+/** Only the fields given, so another tab's edit to the rest stays; a scenario deleted meanwhile stays deleted. */
+const patched = (id: string, patch: Partial<Scenario>): Edit => (list) => list.map((s) => (s.id === id ? { ...s, ...patch } : s));
 
 export class ScenarioStore {
   scenarios = $state<Scenario[]>([]);
@@ -30,18 +33,23 @@ export class ScenarioStore {
   /** The scenarios as last saved: a slider being dragged shows in `scenarios` before it is. */
   private saved: Scenario[] = [];
   private storage!: ScenarioStorage;
+  private writing = 0;
 
   async open(storage: ScenarioStorage): Promise<void> {
     this.storage = storage;
-    this.saved = (await storage.read()) ?? [];
-    this.scenarios = structuredClone(this.saved);
+    this.show((await storage.read()) ?? []);
     this.undo.clear();
+  }
+
+  /** Pick up what another tab saved. */
+  async refresh(): Promise<void> {
+    this.adopt((await this.storage.read()) ?? []);
   }
 
   /** @returns The new scenario's id. */
   async create(name: string): Promise<string> {
     const scenario: Scenario = { id: nanoid(), name, changes: [] };
-    await this.commit(`new scenario ${name}`, scenario.id, scenario);
+    await this.commit(`new scenario ${name}`, inserted(scenario, Infinity), without(scenario.id));
     return scenario.id;
   }
 
@@ -49,14 +57,15 @@ export class ScenarioStore {
   async update(id: string, patch: Partial<Omit<Scenario, 'id'>>): Promise<void> {
     const before = this.saved.find((s) => s.id === id);
     if (!before) return;
-    const next = { ...before, ...$state.snapshot(patch) } as Scenario;
-    if (JSON.stringify(next) === JSON.stringify(before)) return;
-    await this.commit(`edit ${next.name}`, id, next);
+    const next = $state.snapshot(patch) as Partial<Scenario>;
+    const prior = Object.fromEntries(Object.keys(next).map((k) => [k, before[k as keyof Scenario]])) as Partial<Scenario>;
+    if (same(next, prior)) return;
+    await this.commit(`edit ${next.name ?? before.name}`, patched(id, next), patched(id, prior));
   }
 
   async remove(id: string): Promise<void> {
-    const before = this.saved.find((s) => s.id === id);
-    if (before) await this.commit(`delete ${before.name}`, id, null);
+    const at = this.saved.findIndex((s) => s.id === id);
+    if (at >= 0) await this.commit(`delete ${this.saved[at]!.name}`, without(id), inserted(this.saved[at]!, at));
   }
 
   /** Show changes without saving them (a slider mid-drag); the `update` that follows is the undo step. */
@@ -65,17 +74,27 @@ export class ScenarioStore {
     if (s) s.changes = changes;
   }
 
-  private commit(label: string, id: string, next: Scenario | null): Promise<void> {
-    const at = this.saved.findIndex((s) => s.id === id);
-    const before = this.saved[at] ?? null;
-    this.undo.push(label, () => this.write(id, before, at), () => this.write(id, next));
-    return this.write(id, next);
+  private commit(label: string, apply: Edit, revert: Edit): Promise<void> {
+    this.undo.push(label, () => this.write(revert), () => this.write(apply));
+    return this.write(apply);
   }
 
   /** Shown before it is stored, so an edit made while a write is in flight builds on this one. */
-  private async write(id: string, value: Scenario | null, at?: number): Promise<void> {
-    this.saved = withScenario(this.saved, id, value, at);
-    this.scenarios = structuredClone(this.saved);
-    await this.storage.update((now) => withScenario(now, id, value, at));
+  private async write(edit: Edit): Promise<void> {
+    this.show(edit(this.saved));
+    this.writing++;
+    let stored: Scenario[];
+    try { stored = await this.storage.update(edit); } finally { this.writing--; }
+    this.adopt(stored);
+  }
+
+  /** Take what is stored, unless a newer edit is on its way there or it is what is held already (a drag may be showing). */
+  private adopt(stored: Scenario[]): void {
+    if (!this.writing && !same(stored, this.saved)) this.show(stored);
+  }
+
+  private show(list: Scenario[]): void {
+    this.saved = list;
+    this.scenarios = structuredClone(list);
   }
 }

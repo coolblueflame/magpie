@@ -23,7 +23,7 @@ There is no second rollover. A projection is the real `computeBudget` run on a c
 
 | | Planned budgets (default) | Average past spending |
 |---|---|---|
-| Budgeted | The amount already assigned to that month, or else the category's goal | The same |
+| Budgeted | The category's goal, or what is already assigned to that month if that is more | The same |
 | Spent | Exactly what is budgeted | The category's average over the last 12 complete months, the budget row's own "Avg (12 mo)" |
 | Income | The average monthly income into Ready to Assign over the last 12 complete months | The same |
 
@@ -39,14 +39,17 @@ Those marked **review** change what the numbers mean.
 4. **The 12 months start with the current one**, so a purchase this month can be tried.
 5. **A budget change starts next month.** This month's budget is already set.
 6. **A category with no goal and nothing assigned is planned at $0.** The screen says how many there are.
-7. **$0 assigned counts as not assigned yet**, so the goal is used. The budget's "Fill all goals" reads it the same way.
-8. **Hidden categories** keep their balance, but no goal or spending is assumed for them, and they are not listed.
+7. **review: a month assigned less than the goal is planned at the goal**, since future months are often partly funded. This is the budget's own "Fill all goals" rule. A month deliberately held under its goal is therefore overstated.
+8. **Hidden categories** keep their balance and what is assigned to them, but no goal or spending is assumed for them, and they are not listed. A change on one is labelled and not counted.
 9. **Ready to Assign is shown as of each month's end.** Money already assigned to later months is not taken off early, so this month's figure can be higher than the budget screen's.
-10. **"Anything" in "first month anything goes negative"** is a visible category, Ready to Assign or the total. Something already below zero in the baseline is told apart from what the scenario causes.
-11. **A change that can't count is kept and labelled, never dropped silently**: a month gone by, a deleted category, a second slider on one category.
+10. **"Anything" in "first month anything goes negative"** is a visible category, Ready to Assign or the total. The Difference column lists what is below zero in a month where the baseline is not.
+11. **A change that can't count is kept and labelled, never dropped silently**: a month gone by, a deleted or hidden category, a second slider on one category.
 12. **Scenarios live on this device only.** They are not synced and not in the JSON backup. That needs no schema change, and nothing hypothetical can reach the data repo. "Delete all data" removes them.
-13. **What If has its own undo.** Ctrl+Z on that screen undoes scenario edits and never reaches the real budget's history.
+13. **What If has its own undo.** On that screen Ctrl+Z and the History panel hold scenario edits only, and never reach the real budget's history.
 14. **It is its own screen, not an overlay on the budget**, so there is never an editable real number on screen while the mode is on.
+15. **A slider changes nothing until it is moved.** Months may already be assigned differently, and one flat amount for all 11 is itself a change. The note under it shows the range.
+16. **Money that came back into a category is not counted on.** A category that took in more than it spent over the last 12 months is assumed to spend $0, not to earn.
+17. **Uncategorised rows are in the total but count toward no budget**, so that spending may be counted twice. The screen warns while there are any; clearing Review first gives the best numbers.
 
 ## Not in V1
 

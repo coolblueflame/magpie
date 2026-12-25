@@ -38,6 +38,7 @@ test('the mode says what it is, states the baseline, and starts equal to it', as
   await expect(page).toHaveTitle(/^What If/);
   await expect(page.getByTestId('basis-planned')).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByTestId('assumed-income')).toHaveText('$4,000.00');
+  await expect(page.getByTestId('assumed-uncategorised')).toContainText('-$57.55 is not categorised yet');
   // Goals not filled yet this month are planned to be: 4,000 less 850. Then 4,000 in and 2,950 out a month.
   await expect(page.getByTestId(`cell-rta-${now}`)).toHaveText('$3,150.00');
   await expect(page.getByTestId('end-baseline-rta')).toHaveText('$14,700.00');
@@ -97,14 +98,16 @@ test('the budget slider works both ways the baseline can spend, and a typed amou
   await expect(control(page, 'category')).toHaveValue('cat_groc');
   await expect(control(page, 'slider')).toHaveValue('60000');
   await expect(page.getByTestId('end-difference-total')).toHaveText('$0.00');
+  await expect(control(page, 'problem')).toHaveText('Move the slider or type an amount to try a different budget.');
   await control(page, 'slider').fill('50000');
+  await expect(control(page, 'problem')).toHaveCount(0);
   await expect(control(page, 'amount')).toHaveValue('500.00');
   // Spending follows the budget: 100 a month kept for the 11 months after this one.
   await expect(page.getByTestId('end-difference-total')).toHaveText('+$1,100.00');
   await expect(page.getByTestId(`was-cat_groc-${last}`)).toHaveCount(0);
 
   await page.getByTestId('basis-average').click();
-  await expect(page.getByTestId('whatif-assumptions')).toContainText('its average of the last 12 months');
+  await expect(page.getByTestId('whatif-assumptions')).toContainText('spends its average of up to 12 past months');
   await expect(page.getByTestId('end-difference-total')).toHaveText('$0.00');
   await expect(page.getByTestId('end-difference-rta')).toHaveText('+$1,100.00');
   await expect(page.getByTestId('negative-caused')).toContainText('Groceries from');
@@ -162,8 +165,12 @@ test('Ctrl+Z undoes a slider with the focus still on it, then stops short of the
   await page.keyboard.press('ControlOrMeta+z');
   // Next month's budget is the goal; the 700 was assigned to this month only.
   await expect(control(page, 'slider')).toHaveValue('60000');
+  // The History panel lists this mode's edits here, not the budget's, which are a click away from being undone.
+  await expect(page.getByTestId('history')).toContainText('new scenario');
+  await expect(page.getByTestId('history')).not.toContainText('assign Groceries');
   for (let i = 0; i < 5; i++) await page.keyboard.press('ControlOrMeta+z');
   await expect(control(page, 'slider')).toHaveCount(0);
   await page.getByTestId('whatif-exit').click();
   await expect(page.getByTestId('assigned-cat_groc')).toHaveText('$700.00');
+  await expect(page.getByTestId('history')).toContainText('assign Groceries');
 });

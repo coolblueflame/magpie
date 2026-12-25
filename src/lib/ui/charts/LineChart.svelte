@@ -33,8 +33,25 @@
   }
   const valueAt = (s: LineSeries, m: string) => s.points.find((p) => p.month === m)?.value;
   let table = $state(false);
-  // Month labels: at most ~8, always the first and last.
-  const labelEvery = $derived(Math.max(1, Math.ceil(months.length / 8)));
+  // Month labels: at most 8, fewer when narrow, always the first and last; one that would run into the last is left out.
+  const labelEvery = $derived(Math.max(1, Math.ceil(months.length / Math.min(8, Math.max(2, Math.floor(plotW / 56))))));
+  const labelled = (i: number) => i === months.length - 1 || (i % labelEvery === 0 && months.length - 1 - i >= labelEvery);
+  const endValue = (s: LineSeries) => formatMoney(s.points[s.points.length - 1]!.value).replace('.00', '');
+  /** Where each series' end label sits: beside its last point, pushed down to clear a label just above it, and none when it would repeat one. */
+  const endLabels = $derived.by(() => {
+    const out = new Map<string, number>();
+    const shown = new Set<string>();
+    let above = -Infinity;
+    for (const s of series.filter((s) => s.points.length).sort((a, b) => b.points[b.points.length - 1]!.value - a.points[a.points.length - 1]!.value)) {
+      const last = s.points[s.points.length - 1]!;
+      const same = `${last.month}|${last.value}`;
+      if (shown.has(same)) continue;
+      shown.add(same);
+      above = Math.max(y(last.value), above + 13);
+      out.set(s.name, above);
+    }
+    return out;
+  });
   const short = (m: string) => monthLabel(m).replace(' 20', ' ’');
 </script>
 
@@ -57,7 +74,7 @@
       {/each}
       {#if min < 0}<line class="grid" x1={pad.left} x2={width - pad.right} y1={y(-top)} y2={y(-top)} /><text class="axis" x={pad.left - 8} y={y(-top) + 4} text-anchor="end">{formatMoney(-top).replace('.00', '')}</text>{/if}
       {#each months as m, i (m)}
-        {#if i % labelEvery === 0 || i === months.length - 1}<text class="axis" x={x(m)} y={height - 8} text-anchor="middle">{short(m)}</text>{/if}
+        {#if labelled(i)}<text class="axis" x={x(m)} y={height - 8} text-anchor="middle">{short(m)}</text>{/if}
       {/each}
       {#if hover}<line class="crosshair" x1={x(hover)} x2={x(hover)} y1={pad.top} y2={pad.top + plotH} />{/if}
       {#each series as s (s.name)}
@@ -65,7 +82,7 @@
         {#if s.points.length}
           {@const last = s.points[s.points.length - 1]!}
           <circle class="dot" cx={x(last.month)} cy={y(last.value)} r="4" style={`fill:${colour(s.slot)}`} />
-          <text class="endlabel" x={x(last.month) + 10} y={y(last.value) + 4}>{formatMoney(last.value).replace('.00', '')}</text>
+          {#if endLabels.has(s.name)}<text class="endlabel" x={x(last.month) + 10} y={endLabels.get(s.name)! + 4}>{endValue(s)}</text>{/if}
         {/if}
         {#if hover && valueAt(s, hover) !== undefined}<circle class="dot" cx={x(hover)} cy={y(valueAt(s, hover)!)} r="4" style={`fill:${colour(s.slot)}`} />{/if}
       {/each}

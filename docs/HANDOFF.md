@@ -98,6 +98,12 @@ This file records where the project stands and what is left, so work can resume 
 - **Photos of a row deleted on another device stay live and unlisted** (owner's decision, 2026-12-21): the receipt stays in the data repo. A sweep that tombstoned them was built and taken out on 2026-12-19, because nothing brought the photo (and its repo file) back when the row came back by undo, a restore elsewhere, or a join made elsewhere. If it is ever wanted: mark swept photos and revive them when their row is live again, with a join recording where its twin went.
 - **Fix-up batch** (2026-12-19): the category view lists 200 rows at a time with "Show more"; photo uploads step aside when a data sync is asked for (after at least one photo a cycle), so an edit waits for at most one photo; a missing signature is listed before export; the PDF measures text as it prints; a transaction with two lines in a report puts its photos in once; Export counts only ticked rows still shown; a join keeps tax typed on either row; Set balance (pre-filled with today's balance) and an activity file's typed value square the balance as of today; adjustment rows, Set balance's included, are never import match targets; on a phone the alerts and History panels span the screen under their button; the inbox screen lets go of pictures that leave the list and retries waiting ones after each sync. Photo bytes still stay on the device (owner's call).
 
+## What If mode (2026-12-25, branch `what-if`, not merged)
+
+- `#/what-if` tries one-off, recurring and budget changes over the next 12 months against a stated baseline. Plan, how it works and every decision made without asking: `docs/what-if.md`.
+- `src/lib/domain/whatIf.ts` adds made-up rows to a copy of the budget's and runs `computeBudget` once per month; there is no second rollover. Scenarios are one key of the `device` table (`src/lib/state/scenarios.svelte.ts`), so they never sync and never enter a backup, and they have their own undo history.
+- Built and tested on synthetic data only. Waiting on the owner to review the decisions marked "review" and to merge.
+
 ## To do
 
 1. **Version 1.0.0** once the owner says the current round of categorising and budgeting is done (now 0.9.0; the versioning rule is in `CLAUDE.md`).

@@ -5,7 +5,7 @@
  * added, and hands it to `computeBudget`; every balance comes out of that. See docs/what-if.md.
  */
 import { computeBudget, type BudgetInput } from './budget';
-import { isVisibleCategory } from './goals';
+import { visibleCategories } from './goals';
 import { addMonths, maxMonth, monthOf, monthsBetween } from './month';
 import { categoryStats } from './stats';
 import { assignmentId, RTA, type Account, type Assignment, type Category, type CategoryGroup, type Cents, type MonthKey, type Transaction } from './types';
@@ -17,8 +17,8 @@ export type Basis = 'planned' | 'average';
 export type Change =
   | { id: string; kind: 'once'; direction: 'out' | 'in'; amount: Cents; month: MonthKey; categoryId: string }
   | { id: string; kind: 'recurring'; direction: 'out' | 'in'; amount: Cents; start: MonthKey; end?: MonthKey; categoryId: string }
-  /** The category's monthly budget from next month on. */
-  | { id: string; kind: 'budget'; categoryId: string; amount: Cents };
+  /** One flat monthly budget for the category, from next month on. No amount until the slider is moved: the plan may differ by month, and flattening it is already a change. */
+  | { id: string; kind: 'budget'; categoryId: string; amount?: Cents };
 
 export interface Scenario { id: string; name: string; changes: Change[] }
 
@@ -45,16 +45,22 @@ export function projectionMonths(real: Pick<BudgetInput, 'currentMonth' | 'cutov
   return monthsBetween(first, addMonths(first, MONTHS_SHOWN - 1));
 }
 
-export type ChangeProblem = 'past' | 'later' | 'backwards' | 'no-category' | 'replaced';
+export type ChangeProblem = 'past' | 'later' | 'backwards' | 'no-category' | 'replaced' | 'unset';
 
-/** Why a change has no effect on the months shown, or null when it counts. */
-export function changeProblem(change: Change, all: Change[], real: Pick<BudgetInput, 'categories' | 'currentMonth' | 'cutoverMonth'>): ChangeProblem | null {
+/**
+ * Why a change has no effect on the months shown, or null when it counts. A hidden category is as
+ * good as deleted: it has no row, so an effect on it would show only as an unexplained total.
+ */
+export function changeProblem(
+  change: Change, all: Change[], real: Pick<BudgetInput, 'categories' | 'currentMonth' | 'cutoverMonth'>, groups: CategoryGroup[],
+): ChangeProblem | null {
   const months = projectionMonths(real);
   const first = months[0]!, last = months[months.length - 1]!;
-  const known = change.categoryId === RTA || real.categories.some((c) => c.id === change.categoryId && !c.deleted);
+  const known = change.categoryId === RTA || visibleCategories(real.categories, groups).some((c) => c.id === change.categoryId);
   if (!known) return 'no-category';
   if (change.kind === 'budget') {
-    const sliders = all.filter((c) => c.kind === 'budget' && c.categoryId === change.categoryId);
+    if (change.amount === undefined) return 'unset';
+    const sliders = all.filter((c) => c.kind === 'budget' && c.amount !== undefined && c.categoryId === change.categoryId);
     return sliders[sliders.length - 1]?.id === change.id ? null : 'replaced';
   }
   const start = change.kind === 'once' ? change.month : change.start;
@@ -71,8 +77,12 @@ export interface Assumptions {
   income: Cents;
   /** Visible categories with no goal and nothing assigned to a later month: the plan has them at $0. */
   unplanned: string[];
+  /** Rows with no category yet: in the total, but they count toward no category's budget. */
+  uncategorised: Cents;
   /** What the baseline budgets for a category next month. */
   budgetOf: (categoryId: string) => Cents;
+  /** The lowest and highest the baseline budgets for a category from next month on. */
+  rangeOf: (categoryId: string) => [Cents, Cents];
   /** A category's average monthly spending, as a positive amount; 0 when it has none. */
   averageOf: (categoryId: string) => Cents;
 }
@@ -84,35 +94,42 @@ interface Plan {
   activity: Map<string, Map<MonthKey, Cents>>;
   assigned: (categoryId: string, month: MonthKey) => Cents;
   budget: (categoryId: string, month: MonthKey) => Cents;
-  /** Signed average monthly activity; 0 for a hidden category. */
+  /** Average monthly spending as a negative amount, or income for Ready to Assign; 0 for a hidden category. */
   average: (categoryId: string) => Cents;
+  visible: Map<string, Category>;
+  uncategorised: Cents;
 }
 
 function planOf(real: BudgetInput, groups: CategoryGroup[]): Plan {
   const months = projectionMonths(real);
-  const activity = computeBudget(real, months[0]!).activityByCategory;
+  const { activityByCategory: activity, uncategorised } = computeBudget(real, months[0]!);
   const amounts = new Map(real.assignments.filter((a) => !a.deleted).map((a) => [`${a.categoryId}|${a.month}`, a.amount]));
-  const groupsById = new Map(groups.map((g) => [g.id, g]));
-  const visible = new Map(real.categories.filter((c) => isVisibleCategory(c, groupsById)).map((c) => [c.id, c]));
+  const visible = new Map(visibleCategories(real.categories, groups).map((c) => [c.id, c]));
   const assigned = (id: string, m: MonthKey) => amounts.get(`${id}|${m}`) ?? 0;
   return {
-    months, activity, assigned,
+    months, activity, uncategorised, assigned, visible,
     categories: real.categories.filter((c) => !c.deleted),
-    budget: (id, m) => assigned(id, m) || Math.max(0, visible.get(id)?.goal ?? 0),
-    average: (id) => (id === RTA || visible.has(id) ? categoryStats(activity.get(id), real.currentMonth).trailing12Avg ?? 0 : 0),
+    // As "Fill all goals" would leave it: raised to the goal when short of it, otherwise as assigned.
+    budget: (id, m) => { const goal = visible.get(id)?.goal ?? 0; return goal > 0 ? Math.max(goal, assigned(id, m)) : assigned(id, m); },
+    average: (id) => {
+      const avg = categoryStats(activity.get(id), real.currentMonth).trailing12Avg ?? 0;
+      // Money that came back into a category once (a refund, a repayment) is not income to count on.
+      return id === RTA ? Math.max(0, avg) : visible.has(id) ? Math.min(0, avg) : 0;
+    },
   };
 }
 
 export function assumptions(real: BudgetInput, groups: CategoryGroup[]): Assumptions {
   const p = planOf(real, groups);
-  const groupsById = new Map(groups.map((g) => [g.id, g]));
-  const ids = new Set(p.categories.map((c) => c.id));
+  const ahead = p.months.slice(1);
   return {
     months: p.months,
-    income: Math.max(0, p.average(RTA)),
-    unplanned: p.categories.filter((c) => isVisibleCategory(c, groupsById) && p.months.slice(1).every((m) => p.budget(c.id, m) === 0)).map((c) => c.id),
-    budgetOf: (id) => (ids.has(id) ? p.budget(id, p.months[1]!) : 0),
-    averageOf: (id) => Math.max(0, 0 - p.average(id)),
+    income: p.average(RTA),
+    unplanned: [...p.visible.keys()].filter((id) => ahead.every((m) => p.budget(id, m) === 0)),
+    uncategorised: p.uncategorised,
+    budgetOf: (id) => p.budget(id, ahead[0]!),
+    rangeOf: (id) => { const all = ahead.map((m) => p.budget(id, m)); return [Math.min(...all), Math.max(...all)]; },
+    averageOf: (id) => (id === RTA ? 0 : 0 - p.average(id)),
   };
 }
 
@@ -129,14 +146,15 @@ function remaining(expected: Cents, actual: Cents): Cents {
  * The budget's rows plus what is assumed and what the scenario changes, as a new input for
  * `computeBudget`. The real rows are shared, never modified; no changes gives the baseline.
  *
- * Each month a category is budgeted what is assigned to it already, or its goal. Its spending is
- * that same amount (`planned`) or its average (`average`). Income is the past average either way.
+ * Each month a category is budgeted its goal, or what is assigned to it already when that is more.
+ * Its spending is that same amount (`planned`) or its average (`average`). Income is the past
+ * average either way.
  * Rows already dated in a month count toward the assumed amount, so only the rest is added.
  */
 export function projectionInput(real: BudgetInput, groups: CategoryGroup[], basis: Basis, changes: Change[]): BudgetInput {
   const p = planOf(real, groups);
-  const live = changes.filter((c) => !changeProblem(c, changes, real));
-  const sliders = new Map(live.flatMap((c) => (c.kind === 'budget' ? [[c.categoryId, c.amount] as const] : [])));
+  const live = changes.filter((c) => !changeProblem(c, changes, real, groups));
+  const sliders = new Map(live.flatMap((c) => (c.kind === 'budget' && c.amount !== undefined ? [[c.categoryId, c.amount] as const] : [])));
 
   const assignments: Assignment[] = [];
   const transactions: Transaction[] = [];
@@ -153,11 +171,12 @@ export function projectionInput(real: BudgetInput, groups: CategoryGroup[], basi
       const slid = month > p.months[0]! ? sliders.get(c.id) : undefined;
       const budget = slid ?? p.budget(c.id, month);
       if (budget !== p.assigned(c.id, month)) assignments.push({ id: assignmentId(c.id, month), categoryId: c.id, month, amount: budget, updatedAt: 0, deleted: false });
-      // A negative budget is money moved out of the category, which nobody spends.
-      const expected = basis === 'planned' ? 0 - Math.max(0, budget) : p.average(c.id);
+      // A negative budget is money moved out of the category, which nobody spends; nor is a hidden category's.
+      const planned = p.visible.has(c.id) ? 0 - Math.max(0, budget) : 0;
+      const expected = basis === 'planned' ? planned : p.average(c.id);
       add(c.id, month, remaining(expected, p.activity.get(c.id)?.get(month) ?? 0));
     }
-    add(RTA, month, remaining(Math.max(0, p.average(RTA)), p.activity.get(RTA)?.get(month) ?? 0));
+    add(RTA, month, remaining(p.average(RTA), p.activity.get(RTA)?.get(month) ?? 0));
     for (const c of live) {
       if (c.kind === 'budget') continue;
       const applies = c.kind === 'once' ? c.month === month : c.start <= month && (!c.end || month <= c.end);
@@ -209,10 +228,10 @@ export function firstNegative(projection: ProjectedMonth[], categoryIds: string[
   return null;
 }
 
-/** What goes below zero because of the scenario: not at all in the baseline, or later there. Soonest first. */
+/** What is below zero because of the scenario, from the first month it is and the baseline is not. Soonest first. */
 export function newNegatives(baseline: ProjectedMonth[], scenario: ProjectedMonth[], categoryIds: string[]): { id: string; month: MonthKey }[] {
   return [...categoryIds, RTA, TOTAL].flatMap((id) => {
-    const month = negativeFrom(scenario, id), before = negativeFrom(baseline, id);
-    return month && (!before || month < before) ? [{ id, month }] : [];
+    const at = scenario.findIndex((m, i) => balanceOf(m, id) < 0 && balanceOf(baseline[i]!, id) >= 0);
+    return at < 0 ? [] : [{ id, month: scenario[at]!.month }];
   }).sort((a, b) => (a.month < b.month ? -1 : a.month > b.month ? 1 : 0));
 }

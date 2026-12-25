@@ -82,6 +82,29 @@ describe('the baseline is the real budget', () => {
     expect(project(projectionInput(real, g, basis, [once]), months)).not.toEqual(baseline);
   });
 
+  test('the baseline is what the budget shows once the plan has really happened', () => {
+    const { real, groups: g } = seeded();
+    // The same twelve months lived for real: goals filled, spent in full, the usual pay arriving.
+    const lived: BudgetInput = { ...real, assignments: [...real.assignments], transactions: [...real.transactions] };
+    const own = (m: MonthKey, id: string, amount: Cents) => { if (amount) lived.transactions.push({ ...tx(`${m}-20`, id, amount), accountId: 'acc_chq' }); };
+    const spentThisMonth: Record<string, Cents> = { cat_groc: 12345, cat_rent: 150000 };
+    for (let i = 0; i < 12; i++) {
+      const m = addMonths(NOW, i);
+      for (const c of real.categories) {
+        if (!lived.assignments.some((a) => a.categoryId === c.id && a.month === m)) lived.assignments.push(asg(c.id, m, c.goal));
+        own(m, c.id, -(c.goal - (i ? 0 : spentThisMonth[c.id] ?? 0)));
+      }
+      if (i) own(m, RTA, 400000);
+    }
+    const p = project(projectionInput(real, g, 'planned', []), projectionMonths(real));
+    for (const m of p) {
+      const b = computeBudget(lived, m.month);
+      expect([...m.available]).toEqual([...b.rows].map(([id, r]) => [id, r.available]));
+    }
+    const end = computeBudget(lived, '2027-09');
+    expect([at(p, '2027-09').total, at(p, '2027-09').rta]).toEqual([end.onBudgetTotal, end.rta]);
+  });
+
   test('the real rows are not modified', () => {
     const { real, groups: g } = seeded();
     const before = structuredClone(real);
@@ -110,17 +133,17 @@ describe('planned budgets', () => {
       transactions: [tx('2026-09-01', RTA, 100000), tx('2026-10-01', RTA, 40000), tx('2026-10-02', 'groc', -20000), tx('2026-10-03', 'fun', -15000)],
     });
     const p = run(real);
-    // Groceries: 500 assigned, 200 spent, 300 to go. Fun: its goal of 100 is still to be filled, 150 already spent.
+    // Groceries: the goal of 600 will be filled, 200 spent, 400 to go. Fun: its goal of 100 is still to be filled, 150 already spent.
     expect(at(p, NOW).available.get('groc')).toBe(0);
     expect(at(p, NOW).available.get('fun')).toBe(-5000);
-    expect(at(p, NOW).total).toBe(100000 + 100000 - 50000 - 15000);
+    expect(at(p, NOW).total).toBe(100000 + 100000 - 60000 - 15000);
     expect(at(p, '2026-11').available.get('fun')).toBe(-5000);
   });
-  test('an amount already assigned to a later month wins over the goal, and a zero one does not', () => {
-    const real = input({ categories: [cat('groc', 60000)], assignments: [asg('groc', '2026-12', 45000), asg('groc', '2027-01', 0)] });
+  test('an amount already assigned to a later month stands, unless "Fill all goals" would raise it', () => {
+    const real = input({ categories: [cat('groc', 60000)], assignments: [asg('groc', '2026-12', 75000), asg('groc', '2027-01', 0), asg('groc', '2027-02', 10000), asg('groc', '2027-03', -4000)] });
     const rows = projectionInput(real, groups, 'planned', []).assignments;
     const planned = (m: MonthKey) => rows.filter((a) => a.categoryId === 'groc' && a.month === m).map((a) => a.amount);
-    expect([planned('2026-11'), planned('2026-12'), planned('2027-01')]).toEqual([[60000], [45000], [60000]]);
+    expect(['2026-11', '2026-12', '2027-01', '2027-02', '2027-03'].map(planned)).toEqual([[60000], [75000], [60000], [60000], [60000]]);
   });
   test('money moved out of a category is budgeted, never spent as a negative', () => {
     const real = input({ categories: [cat('fun')], transactions: [tx('2026-09-01', 'fun', 9000)], assignments: [asg('fun', NOW, -4000)] });
@@ -131,9 +154,9 @@ describe('planned budgets', () => {
     expect(line(run(real), 'groc')).toEqual(Array(12).fill(0));
   });
   test('a hidden category keeps its balance and is given no plan or average', () => {
-    const real = input({ categories: [cat('old', 5000, { hidden: true })], transactions: [tx('2026-09-01', 'old', -700)] });
-    expect(line(run(real), 'old')).toEqual(Array(12).fill(-700));
-    expect(line(run(real, [], 'average'), 'old')).toEqual(Array(12).fill(-700));
+    const real = input({ categories: [cat('old', 5000, { hidden: true })], transactions: [tx('2026-09-01', 'old', -700)], assignments: [asg('old', NOW, 5000)] });
+    expect(line(run(real), 'old')).toEqual(Array(12).fill(4300));
+    expect(line(run(real, [], 'average'), 'old')).toEqual(Array(12).fill(4300));
   });
 });
 
@@ -146,6 +169,11 @@ describe('average past spending', () => {
     });
     // Average 150 a month against a goal of 100: 100 left after September, 50 less each month.
     expect(line(run(real, [], 'average'), 'groc').slice(0, 4)).toEqual([5000, 0, -5000, -10000]);
+  });
+  test('a category that took in more than it spent is not assumed to bring money in', () => {
+    const real = input({ transactions: [tx('2026-09-01', 'fun', 20000)] });
+    expect(line(run(real, [], 'average'), 'fun')).toEqual(Array(12).fill(20000));
+    expect(assumptions(real, groups).averageOf('fun')).toBe(0);
   });
   test('averages stay whole cents', () => {
     const real = input({
@@ -226,7 +254,10 @@ describe('negative balances', () => {
     expect(line(run(real), 'fun')).toEqual(Array(12).fill(-4000));
   });
   test('carried-in balances and YNAB history before a cutover are respected', () => {
-    const real = input({ cutoverMonth: '2026-09', categories: [cat('fun', 0, { carriedIn: -1200 })], transactions: [tx('2026-08-05', 'fun', -9999)] });
+    const real = input({
+      cutoverMonth: '2026-09', categories: [cat('fun', 0, { carriedIn: -1200 })], transactions: [tx('2026-08-05', 'fun', -9999)],
+      history: [{ ...base, id: 'h', categoryId: 'fun', month: '2026-08', assigned: 1, activity: -9999, available: -7777 }],
+    });
     expect(line(run(real), 'fun')).toEqual(Array(12).fill(-1200));
   });
   test('zero is not negative, and nothing negative is null', () => {
@@ -253,6 +284,15 @@ describe('negative balances', () => {
     expect(newNegatives(run(real), run(real, changes), ids)).toEqual([{ id: 'fun', month: '2027-01' }]);
     expect(newNegatives(run(real), run(real), ids)).toEqual([]);
   });
+  test('a category negative now that recovers in the baseline still counts when the scenario sinks it later', () => {
+    const real = input({ categories: [cat('fun', 1000)], transactions: [tx('2026-08-01', RTA, 900000), tx('2026-07-01', 'fun', -100), tx('2026-09-30', 'fun', -2400)], assignments: [] });
+    // Average 833 against a goal of 1000: 167 better each month, so the baseline climbs out in the end.
+    const deep = input({ ...real, assignments: [asg('fun', '2026-09', 2100)] });
+    const b = run(deep, [], 'average');
+    expect([b[0]!.available.get('fun')! < 0, b[11]!.available.get('fun')! > 0]).toEqual([true, true]);
+    const s = run(deep, [{ id: 'c', kind: 'once', direction: 'out', amount: 500000, month: '2027-05', categoryId: 'fun' }], 'average');
+    expect(newNegatives(b, s, ['fun'])).toEqual([{ id: 'fun', month: '2027-05' }]);
+  });
   test('something the scenario pushes below zero sooner counts, and later does not', () => {
     const real = input({ categories: [cat('fun', 1000)], transactions: [tx('2026-09-01', RTA, 900000), tx('2026-09-02', 'fun', -2000)], assignments: [asg('fun', '2026-09', 6500)] });
     const drain = (amount: Cents, direction: 'in' | 'out'): Change => ({ id: 'd', kind: 'once', direction, amount, month: NOW, categoryId: 'fun' });
@@ -265,7 +305,7 @@ describe('negative balances', () => {
 
 describe('changes that cannot count', () => {
   const real = input();
-  const problem = (c: Change, all: Change[] = [c]) => changeProblem(c, all, real);
+  const problem = (c: Change, all: Change[] = [c]) => changeProblem(c, all, real, groups);
   const once: Change = { id: 'o', kind: 'once', direction: 'out', amount: 100, month: NOW, categoryId: 'fun' };
   const rec: Change = { id: 'r', kind: 'recurring', direction: 'out', amount: 100, start: NOW, categoryId: 'fun' };
 
@@ -283,6 +323,18 @@ describe('changes that cannot count', () => {
     expect(problem(gone)).toBe('no-category');
     expect(run(real, [gone])).toEqual(run(real));
     expect(problem({ ...once, categoryId: RTA })).toBeNull();
+  });
+  test('nor does a hidden one, which has no row to show it in', () => {
+    const hid = input({ categories: [cat('fun', 0, { hidden: true })] });
+    expect(changeProblem(once, [once], hid, groups)).toBe('no-category');
+    expect(run(hid, [once])).toEqual(run(hid));
+  });
+  test('a slider not moved yet changes nothing, whatever is already assigned ahead', () => {
+    const uneven = input({ categories: [cat('fun', 60000)], assignments: [asg('fun', '2026-11', 90000)] });
+    const c: Change = { id: 'b', kind: 'budget', categoryId: 'fun' };
+    expect(changeProblem(c, [c], uneven, groups)).toBe('unset');
+    for (const basis of ['planned', 'average'] as const) expect(run(uneven, [c], basis)).toEqual(run(uneven, [], basis));
+    expect(run(uneven, [{ ...c, amount: 60000 }])).not.toEqual(run(uneven));
   });
   test('of two budgets for one category only the last counts', () => {
     const a: Change = { id: 'a', kind: 'budget', categoryId: 'fun', amount: 100 };
@@ -302,6 +354,13 @@ describe('what the screen states', () => {
     });
     expect(assumptions(real, groups)).toMatchObject({ income: 150000, unplanned: ['fun'] });
     expect(assumptions(input(), groups).income).toBe(0);
+  });
+  test('the range of a budget already assigned unevenly ahead', () => {
+    const real = input({ categories: [cat('groc', 60000)], assignments: [asg('groc', '2026-11', 90000), asg('groc', NOW, 99999)] });
+    expect(assumptions(real, groups).rangeOf('groc')).toEqual([60000, 90000]);
+  });
+  test('money not categorised yet', () => {
+    expect(assumptions(input({ transactions: [tx('2026-10-03', undefined, -4200)] }), groups).uncategorised).toBe(-4200);
   });
   test("next month's budget and average spending per category, for the slider", () => {
     const real = input({ categories: [cat('groc', 60000)], transactions: [tx('2026-09-02', 'groc', -45000)], assignments: [asg('groc', '2026-11', 61000)] });

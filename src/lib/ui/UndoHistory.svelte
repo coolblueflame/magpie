@@ -1,7 +1,10 @@
 <!-- The undo and redo stacks as a list: click an entry to undo (or redo) everything down to it. Session-only, like the stack. -->
 <script lang="ts">
-  import { undoStack, type UndoEntry } from '../state/undo.svelte';
+  import type { UndoEntry, UndoStack } from '../state/undo.svelte';
   import { toast } from './toast.svelte';
+
+  /** The history to list: the budget's, or What If's own while that mode is on. */
+  let { stack: undoStack }: { stack: UndoStack } = $props();
 
   let open = $state(false);
   const undoable = $derived([...undoStack.entries].reverse());

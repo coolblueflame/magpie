@@ -53,6 +53,9 @@
     navigate({ name: 'search', q: query.trim() });
   }
 
+  /** What If keeps its own history: neither the keys nor the History panel may reach the real budget from there. */
+  const history = $derived(router.current.name === 'what-if' ? app.whatIf.undo : undoStack);
+
   // Global keys: / focuses search; N opens quick add; Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z and Ctrl+Y (Windows) undo and redo.
   // A focused text field owns its own keys.
   function onKey(e: KeyboardEvent) {
@@ -69,16 +72,16 @@
     if (!mod || (key !== 'z' && key !== 'y')) return;
     e.preventDefault();
     const redo = key === 'y' || e.shiftKey;
-    // What If keeps its own history: these keys must not reach the real budget from there.
-    const stack = router.current.name === 'what-if' ? app.whatIf.undo : undoStack;
-    void (redo ? stack.redo() : stack.undo()).then((label) => {
+    void (redo ? history.redo() : history.undo()).then((label) => {
       if (label) toast.show(`${redo ? 'Redid' : 'Undid'} ${label}`, () => {});
     });
   }
 
   // Returning to the tab pulls other devices' changes (PB §2.6: a tab that is merely open never pulls).
   function onVisibility() {
-    if (document.visibilityState === 'visible') void app.syncThenSweep();
+    if (document.visibilityState !== 'visible') return;
+    void app.syncThenSweep();
+    void app.whatIf.refresh();
   }
 </script>
 
@@ -115,7 +118,7 @@
       </button>
     {/if}
     <AlertsBell />
-    <UndoHistory />
+    <UndoHistory stack={history} />
   </nav>
   {#if router.current.name === 'settings'}
     <SettingsView />

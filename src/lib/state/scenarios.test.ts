@@ -109,6 +109,34 @@ describe('What If scenarios', () => {
     expect((await reopened(store)).whatIf.scenarios.map((s) => s.name)).toEqual(['Theirs', 'Mine']);
   });
 
+  test("another tab's edit to the same scenario is kept, shown after a refresh, and a deleted one stays deleted", async () => {
+    const store = await seeded();
+    const id = await store.whatIf.create('A');
+    const other = await reopened(store);
+    await store.whatIf.update(id, { changes: [purchase] });
+    await other.whatIf.update(id, { name: 'Renamed' });
+    expect((await reopened(store)).whatIf.scenarios).toEqual([{ id, name: 'Renamed', changes: [purchase] }]);
+    expect(other.whatIf.scenarios).toEqual([{ id, name: 'Renamed', changes: [purchase] }]);
+    await store.whatIf.refresh();
+    expect(store.whatIf.scenarios[0]!.name).toBe('Renamed');
+    // Undo puts back the name alone.
+    await other.whatIf.undo.undo();
+    expect((await reopened(store)).whatIf.scenarios).toEqual([{ id, name: 'A', changes: [purchase] }]);
+
+    await store.whatIf.remove(id);
+    await other.whatIf.update(id, { name: 'Back?' });
+    expect((await reopened(store)).whatIf.scenarios).toEqual([]);
+    expect(other.whatIf.scenarios).toEqual([]);
+  });
+
+  test('edits made without waiting for each other all land', async () => {
+    const store = await seeded();
+    const id = await store.whatIf.create('A');
+    await Promise.all([store.whatIf.update(id, { changes: [purchase] }), store.whatIf.update(id, { name: 'B' }), store.whatIf.update(id, { changes: [purchase, slider] })]);
+    expect(store.whatIf.scenarios).toEqual([{ id, name: 'B', changes: [purchase, slider] }]);
+    expect((await reopened(store)).whatIf.scenarios).toEqual([{ id, name: 'B', changes: [purchase, slider] }]);
+  });
+
   test('never in the backup, never synced, and saving one asks for no sync', async () => {
     const store = await seeded();
     const puts: string[] = [];

@@ -96,7 +96,7 @@
     let change: Change;
     if (kind === 'budget') {
       const free = ids.find((c) => !now.some((x) => x.kind === 'budget' && x.categoryId === c)) ?? categoryId;
-      change = { id: nanoid(), kind, categoryId: free, amount: assumed.budgetOf(free) };
+      change = { id: nanoid(), kind, categoryId: free };
     } else if (kind === 'once') change = { id: nanoid(), kind, direction: 'out', amount: 0, month: next, categoryId };
     else change = { id: nanoid(), kind, direction: 'out', amount: 0, start: next, categoryId };
     await app.whatIf.update(id, { changes: [...$state.snapshot(now), change] });
@@ -131,8 +131,8 @@
       {#if changes.length}
         <ul class="changes">
           {#each changes as c (c.id)}
-            <WhatIfChange change={c} problem={changeProblem(c, changes, real)} {basis} {months} {groups} {categoriesOf} {nameOf}
-              budgetOf={assumed.budgetOf} averageOf={assumed.averageOf}
+            <WhatIfChange change={c} problem={changeProblem(c, changes, real, app.groupsSnap)} {basis} {months} {groups} {categoriesOf} {nameOf}
+              budgetOf={assumed.budgetOf} rangeOf={assumed.rangeOf} averageOf={assumed.averageOf}
               onPreview={(next) => app.whatIf.preview(scenario!.id, withChange(next))}
               onSave={(next) => void app.whatIf.update(scenario!.id, { changes: withChange(next) })}
               onRemove={() => void app.whatIf.update(scenario!.id, { changes: changes.filter((x) => x.id !== c.id) })} />
@@ -155,17 +155,22 @@
         <button role="radio" aria-checked={basis === 'average'} class:on={basis === 'average'} data-testid="basis-average" onclick={() => (basis = 'average')}>Average past spending</button>
       </div>
       <ul class="assumed">
-        <li>Each category is budgeted what you have already assigned to that month, or its goal.</li>
+        <li>Each category is budgeted its goal, or what you have already assigned to that month if that is more.</li>
         {#if basis === 'planned'}
           <li>Each category <b>spends exactly its budget</b>, so budgeting less means spending less.</li>
         {:else}
-          <li>Each category <b>spends its average of the last 12 months</b>, whatever its budget.</li>
+          <li>Each category <b>spends its average</b> of up to 12 past months, whatever its budget.</li>
         {/if}
-        <li>Income is <b class="money" data-testid="assumed-income">{formatMoney(assumed.income)}</b> a month, the average of the last 12 months.</li>
+        <li>Income is <b class="money" data-testid="assumed-income">{formatMoney(assumed.income)}</b> a month, your average over up to 12 past months.</li>
         <li>{monthLabel(months[0]!)} counts what has already happened, plus the rest of these amounts.</li>
         {#if assumed.unplanned.length}
           <li class="warn" data-testid="unplanned" title={assumed.unplanned.map(nameOf).join(', ')}>
             {assumed.unplanned.length === 1 ? '1 category has' : `${assumed.unplanned.length} categories have`} no goal and nothing assigned ahead, so {assumed.unplanned.length === 1 ? 'its budget is' : 'their budgets are'} $0.
+          </li>
+        {/if}
+        {#if assumed.uncategorised}
+          <li class="warn" data-testid="assumed-uncategorised">
+            {formatMoney(assumed.uncategorised)} is not categorised yet. It is in the total but counts toward no budget, so that spending may be counted twice until you review it.
           </li>
         {/if}
         <li>Only budget accounts are counted, not tracking accounts or loans.</li>
@@ -211,7 +216,7 @@
 
   <div class="tablehead">
     <h2>Month by month</h2>
-    <label class="toggle"><input type="checkbox" data-testid="only-different" bind:checked={onlyDifferent} /> Only categories the scenario changes</label>
+    <label class="toggle"><input type="checkbox" data-app-undo data-testid="only-different" bind:checked={onlyDifferent} /> Only categories the scenario changes</label>
     <span class="dim">Balances at each month's end. Where the scenario differs, the baseline is underneath.</span>
   </div>
   {#snippet row(id: string, title?: string)}
@@ -286,5 +291,10 @@
   .months tr > th:first-child { position: sticky; left: 0; background: var(--bg0); z-index: 1; }
   .months .group > th:first-child { background: var(--bg1); }
   @media (max-width: 900px) { .setup { grid-template-columns: minmax(0, 1fr); } }
-  @media (max-width: 640px) { .whatif { padding: 0 8px 16px; } .banner button { margin-left: 0; } }
+  @media (max-width: 640px) {
+    .whatif { padding: 0 8px 16px; }
+    .banner button { margin-left: 0; }
+    .summary { font-size: 0.8rem; }
+    .summary th, .summary td { padding: 6px 4px; }
+  }
 </style>

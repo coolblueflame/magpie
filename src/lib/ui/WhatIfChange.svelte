@@ -6,10 +6,10 @@
   import type { Basis, Change, ChangeProblem } from '../domain/whatIf';
   import { sums } from './sums';
 
-  let { change, problem, basis, months, groups, categoriesOf, nameOf, budgetOf, averageOf, onPreview, onSave, onRemove }: {
+  let { change, problem, basis, months, groups, categoriesOf, nameOf, budgetOf, rangeOf, averageOf, onPreview, onSave, onRemove }: {
     change: Change; problem: ChangeProblem | null; basis: Basis; months: MonthKey[]; groups: CategoryGroup[];
     categoriesOf: (groupId: string) => Category[]; nameOf: (id: string) => string;
-    budgetOf: (id: string) => Cents; averageOf: (id: string) => Cents;
+    budgetOf: (id: string) => Cents; rangeOf: (id: string) => [Cents, Cents]; averageOf: (id: string) => Cents;
     onPreview: (c: Change) => void; onSave: (c: Change) => void; onRemove: () => void;
   } = $props();
 
@@ -17,10 +17,19 @@
     past: 'Not counted: that month has gone by.',
     later: 'Not counted: that is after the months shown.',
     backwards: 'Not counted: it ends before it starts.',
-    'no-category': 'Not counted: that category was deleted.',
+    'no-category': 'Not counted: that category was deleted or hidden.',
     replaced: 'Not counted: a later slider sets this budget.',
+    unset: 'Move the slider or type an amount to try a different budget.',
   };
+  /** What the amount field shows; a slider not moved yet stands at next month's budget. */
+  const shown = $derived(change.kind === 'budget' ? change.amount ?? Math.max(0, budgetOf(change.categoryId)) : change.amount);
+  const budgeted = $derived.by(() => {
+    const [low, high] = rangeOf(change.categoryId);
+    return low === high ? formatMoney(low) : `${formatMoney(low)} to ${formatMoney(high)}, depending on the month`;
+  });
   let invalid = $state(false);
+  // An undo or the slider replaces the text that was wrong.
+  $effect(() => { void shown; invalid = false; });
   const listed = $derived(groups.flatMap((g) => categoriesOf(g.id)));
 
   function amountTyped(text: string) {
@@ -34,7 +43,7 @@
     const categoryId = direction === 'in' ? RTA : change.categoryId === RTA ? listed[0]?.id ?? RTA : change.categoryId;
     onSave({ ...change, direction, categoryId });
   }
-  const picked = (categoryId: string) => onSave(change.kind === 'budget' ? { ...change, categoryId, amount: budgetOf(categoryId) } : { ...change, categoryId });
+  const picked = (categoryId: string) => onSave(change.kind === 'budget' ? { ...change, categoryId, amount: undefined } : { ...change, categoryId });
   /** The months to pick from, with the one already chosen kept when it is not among them. */
   const withOwn = (own: MonthKey | undefined) => (own && !months.includes(own) ? [own, ...months] : months);
 
@@ -44,14 +53,14 @@
   let topFor = '';
   $effect.pre(() => {
     if (change.kind !== 'budget') return;
-    const want = Math.ceil(Math.max(50000, 2 * budgetOf(change.categoryId), 2 * averageOf(change.categoryId), change.amount) / 10000) * 10000;
+    const want = Math.ceil(Math.max(50000, 2 * budgetOf(change.categoryId), 2 * averageOf(change.categoryId), shown) / 10000) * 10000;
     top = topFor === change.categoryId ? Math.max(top, want) : want;
     topFor = change.categoryId;
   });
 </script>
 
 {#snippet amount()}
-  <input class="amount" class:invalid data-testid={`change-amount-${change.id}`} aria-label="Amount" inputmode="decimal" use:sums value={formatCents(change.amount)}
+  <input class="amount" class:invalid data-testid={`change-amount-${change.id}`} aria-label="Amount" inputmode="decimal" use:sums value={formatCents(shown)}
     onchange={(e) => amountTyped(e.currentTarget.value)} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
 {/snippet}
 {#snippet monthOptions(own: MonthKey | undefined)}
@@ -91,11 +100,11 @@
     <button class="remove" data-testid={`change-remove-${change.id}`} title="Remove this change" aria-label="Remove this change" onclick={onRemove}>×</button>
   </div>
   {#if change.kind === 'budget'}
-    <input type="range" data-app-undo data-testid={`change-slider-${change.id}`} aria-label={`Monthly budget for ${nameOf(change.categoryId)}`} aria-valuetext={formatMoney(change.amount)}
-      min="0" max={top} step={top > 500000 ? 2500 : 500} value={change.amount}
+    <input type="range" data-app-undo data-testid={`change-slider-${change.id}`} aria-label={`Monthly budget for ${nameOf(change.categoryId)}`} aria-valuetext={formatMoney(shown)}
+      min="0" max={top} step={top > 500000 ? 2500 : 500} value={shown}
       oninput={(e) => onPreview({ ...change, amount: Number(e.currentTarget.value) })} onchange={(e) => onSave({ ...change, amount: Number(e.currentTarget.value) })} />
     <p class="note" data-testid={`change-note-${change.id}`}>
-      Budgeted now: {formatMoney(budgetOf(change.categoryId))} · Average spent: {formatMoney(averageOf(change.categoryId))} ·
+      Budgeted now: {budgeted} · Average spent: {formatMoney(averageOf(change.categoryId))} ·
       {basis === 'planned' ? 'spending follows the budget' : 'spending stays at its average'}
     </p>
   {/if}
