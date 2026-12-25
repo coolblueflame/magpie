@@ -23,7 +23,7 @@ const database = (page: Page) => page.evaluate(async () => {
   const out: Record<string, unknown[]> = {};
   for (const name of [...db.objectStoreNames]) {
     const rows = await new Promise<unknown[]>((res, rej) => { const r = db.transaction(name).objectStore(name).getAll(); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-    out[name] = rows.filter((x) => (x as { key?: string }).key !== 'whatIfScenarios');
+    out[name] = rows.filter((x) => !(x as { key?: string }).key?.startsWith('whatIf'));
   }
   db.close();
   return JSON.stringify(out);
@@ -37,7 +37,7 @@ test('the mode says what it is, states the baseline, and starts equal to it', as
   await expect(page.getByTestId('whatif-banner')).toContainText('What If mode');
   await expect(page).toHaveTitle(/^What If/);
   await expect(page.getByTestId('basis-planned')).toHaveAttribute('aria-checked', 'true');
-  await expect(page.getByTestId('assumed-income')).toHaveText('$4,000.00');
+  await expect(page.getByTestId('assumed-income')).toHaveValue('4,000.00');
   await expect(page.getByTestId('assumed-uncategorised')).toContainText('-$57.55 is not categorised yet');
   // Goals not filled yet this month are planned to be: 4,000 less 850. Then 4,000 in and 2,950 out a month.
   await expect(page.getByTestId(`cell-rta-${now}`)).toHaveText('$3,150.00');
@@ -51,6 +51,38 @@ test('the mode says what it is, states the baseline, and starts equal to it', as
   await expect(page.getByTestId('rta')).toHaveText('$4,000.00');
   await expect(page.getByTestId('whatif-banner')).toHaveCount(0);
   await expect(page).not.toHaveTitle(/What If/);
+});
+
+test('an income figure of your own moves the baseline and the scenario alike, survives a reload, and can go back to the average', async ({ page }) => {
+  await openWhatIf(page);
+  const before = await database(page);
+  const income = page.getByTestId('assumed-income');
+  await expect(page.getByTestId('income-average')).toHaveCount(0);
+  await income.fill('3500');
+  await income.press('Enter');
+  // 500 less in each of the 11 months ahead; this month's 4,000 has already arrived.
+  await expect(page.getByTestId('end-baseline-rta')).toHaveText('$9,200.00');
+  await expect(page.getByTestId('end-scenario-rta')).toHaveText('$9,200.00');
+  await expect(page.getByTestId('whatif-assumptions')).toContainText('Your average is $4,000.00');
+
+  await page.reload();
+  await expect(income).toHaveValue('3,500.00');
+  await income.fill('lots');
+  await income.press('Enter');
+  await expect(income).toHaveClass(/invalid/);
+  await expect(page.getByTestId('end-baseline-rta')).toHaveText('$9,200.00');
+
+  await page.getByTestId('income-average').click();
+  await expect(income).toHaveValue('4,000.00');
+  await expect(income).not.toHaveClass(/invalid/);
+  await expect(page.getByTestId('end-baseline-rta')).toHaveText('$14,700.00');
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(income).toHaveValue('3,500.00');
+  // Emptying the box goes back to the average too.
+  await income.fill('');
+  await income.press('Enter');
+  await expect(income).toHaveValue('4,000.00');
+  expect(await database(page)).toBe(before);
 });
 
 test('a purchase shows what goes negative, when, and next to the baseline', async ({ page }) => {

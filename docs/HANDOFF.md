@@ -102,7 +102,7 @@ This file records where the project stands and what is left, so work can resume 
 
 - `#/what-if` tries one-off, recurring and budget changes over the next 12 months against a stated baseline. Plan, how it works and every decision made without asking: `docs/what-if.md`.
 - `src/lib/domain/whatIf.ts` adds made-up rows to a copy of the budget's and runs `computeBudget` once per month; there is no second rollover. Scenarios are one key of the `device` table (`src/lib/state/scenarios.svelte.ts`), so they never sync and never enter a backup, and they have their own undo history.
-- Built and tested on synthetic data only. Waiting on the owner to review the decisions marked "review" and to merge.
+- Built and tested on synthetic data only. The owner reviewed the decisions on 2026-12-25.
 
 ## To do
 

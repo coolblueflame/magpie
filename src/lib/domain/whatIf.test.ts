@@ -345,6 +345,30 @@ describe('changes that cannot count', () => {
   });
 });
 
+describe('an income figure of the user\'s own', () => {
+  // One complete month of 100000, so that is the average; 30000 has arrived this month.
+  const real = input({ transactions: [tx('2026-09-01', RTA, 100000), tx('2026-10-01', RTA, 30000)] });
+  const rta = (income: Cents | null, changes: Change[] = [], basis: Basis = 'planned') =>
+    project(projectionInput(real, groups, basis, changes, income), projectionMonths(real)).map((m) => m.rta);
+
+  test('replaces the average in every month, this one counting what has arrived', () => {
+    for (const basis of ['planned', 'average'] as const) {
+      expect(rta(null, [], basis).slice(0, 3)).toEqual([200000, 300000, 400000]);
+      expect(rta(250050, [], basis).slice(0, 3)).toEqual([350050, 600100, 850150]);
+    }
+  });
+  test('zero means no more income, not the average', () => {
+    expect(rta(0)).toEqual(Array(12).fill(130000));
+  });
+  test('less than has already arrived this month takes nothing back', () => {
+    expect(rta(10000).slice(0, 2)).toEqual([130000, 140000]);
+  });
+  test('an income change in a scenario comes on top of it', () => {
+    const raise: Change = { id: 'r', kind: 'recurring', direction: 'in', amount: 5000, start: '2026-11', categoryId: RTA };
+    expect(rta(50000, [raise]).slice(0, 3)).toEqual([150000, 205000, 260000]);
+  });
+});
+
 describe('what the screen states', () => {
   test('average income, and the categories the plan has nothing for', () => {
     const real = input({

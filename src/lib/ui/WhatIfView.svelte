@@ -2,7 +2,7 @@
 <script lang="ts">
   import { nanoid } from 'nanoid';
   import { app } from '../state/app.svelte';
-  import { formatMoney } from '../domain/money';
+  import { formatCents, formatMoney, parseCents } from '../domain/money';
   import { monthLabel } from '../domain/month';
   import { visibleCategories } from '../domain/goals';
   import { RTA, type Cents } from '../domain/types';
@@ -11,6 +11,7 @@
     type Basis, type Change, type ProjectedMonth,
   } from '../domain/whatIf';
   import { navigate } from './router.svelte';
+  import { sums } from './sums';
   import { toast } from './toast.svelte';
   import LineChart from './charts/LineChart.svelte';
   import WhatIfChange from './WhatIfChange.svelte';
@@ -39,8 +40,8 @@
   const assumed = $derived(assumptions(real, app.groupsSnap));
   const months = $derived(assumed.months);
   const lastMonth = $derived(months[months.length - 1]!);
-  const baseline = $derived(project(projectionInput(real, app.groupsSnap, basis, []), months));
-  const projected = $derived(changes.length ? project(projectionInput(real, app.groupsSnap, basis, changes), months) : baseline);
+  const baseline = $derived(project(projectionInput(real, app.groupsSnap, basis, [], app.whatIf.income), months));
+  const projected = $derived(changes.length ? project(projectionInput(real, app.groupsSnap, basis, changes, app.whatIf.income), months) : baseline);
 
   const groups = $derived(app.groupsSnap.filter((g) => !g.hidden).sort((a, b) => a.sortOrder - b.sortOrder));
   const visible = $derived(visibleCategories(app.categoriesSnap, app.groupsSnap));
@@ -100,6 +101,20 @@
     } else if (kind === 'once') change = { id: nanoid(), kind, direction: 'out', amount: 0, month: next, categoryId };
     else change = { id: nanoid(), kind, direction: 'out', amount: 0, start: next, categoryId };
     await app.whatIf.update(id, { changes: [...$state.snapshot(now), change] });
+  }
+  const income = $derived(app.whatIf.income ?? assumed.income);
+  let badIncome = $state(false);
+  // An undo replaces the text that was wrong.
+  $effect(() => { void app.whatIf.income; badIncome = false; });
+  /** An emptied box goes back to the average. */
+  async function incomeTyped(input: HTMLInputElement) {
+    const empty = !input.value.trim();
+    const cents = empty ? null : parseCents(input.value);
+    badIncome = !empty && (cents === null || cents < 0);
+    if (badIncome) return;
+    await app.whatIf.setIncome(cents);
+    // The figure may be the one already held, and then nothing else redraws the box.
+    input.value = formatCents(income);
   }
   const withChange = (c: Change) => changes.map((x) => (x.id === c.id ? c : x));
 </script>
@@ -161,7 +176,16 @@
         {:else}
           <li>Each category <b>spends its average</b> of up to 12 past months, whatever its budget.</li>
         {/if}
-        <li>Income is <b class="money" data-testid="assumed-income">{formatMoney(assumed.income)}</b> a month, your average over up to 12 past months.</li>
+        <li>
+          Income is <input class="income" class:invalid={badIncome} data-testid="assumed-income" aria-label="Monthly income" inputmode="decimal" use:sums value={formatCents(income)}
+            onchange={(e) => void incomeTyped(e.currentTarget)} onkeydown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} /> a month,
+          {#if app.whatIf.income === null}
+            your average over up to 12 past months. Type your own figure to change it.
+          {:else}
+            your own figure. Your average is {formatMoney(assumed.income)}.
+            <button class="small" data-testid="income-average" onclick={() => void app.whatIf.setIncome(null)}>Use the average</button>
+          {/if}
+        </li>
         <li>{monthLabel(months[0]!)} counts what has already happened, plus the rest of these amounts.</li>
         {#if assumed.unplanned.length}
           <li class="warn" data-testid="unplanned" title={assumed.unplanned.map(nameOf).join(', ')}>
@@ -268,6 +292,9 @@
   .assumed { margin: 0; padding-left: 18px; color: var(--dim); font-size: 0.9rem; display: grid; gap: 3px; }
   .assumed b { color: var(--text); font-weight: 600; }
   .assumed .warn { color: var(--amber); }
+  .income { width: 110px; text-align: right; font-family: var(--font-mono); padding: 2px 6px; }
+  .income.invalid { outline: 1px solid var(--red); border-color: var(--red); }
+  .small { font-size: 0.85rem; padding: 1px 8px; }
   .dim { color: var(--dim); }
   p { margin: 0; }
   .bad { color: var(--red); }

@@ -73,7 +73,7 @@ export function changeProblem(
 /** What the baseline takes for granted, worked out once from the real rows. */
 export interface Assumptions {
   months: MonthKey[];
-  /** Average monthly income into Ready to Assign. */
+  /** Average monthly income into Ready to Assign, used unless the user gives a figure. */
   income: Cents;
   /** Visible categories with no goal and nothing assigned to a later month: the plan has them at $0. */
   unplanned: string[];
@@ -147,12 +147,14 @@ function remaining(expected: Cents, actual: Cents): Cents {
  * `computeBudget`. The real rows are shared, never modified; no changes gives the baseline.
  *
  * Each month a category is budgeted its goal, or what is assigned to it already when that is more.
- * Its spending is that same amount (`planned`) or its average (`average`). Income is the past
- * average either way.
+ * Its spending is that same amount (`planned`) or its average (`average`).
  * Rows already dated in a month count toward the assumed amount, so only the rest is added.
+ *
+ * @param income The user's own monthly income figure; null takes the past average.
  */
-export function projectionInput(real: BudgetInput, groups: CategoryGroup[], basis: Basis, changes: Change[]): BudgetInput {
+export function projectionInput(real: BudgetInput, groups: CategoryGroup[], basis: Basis, changes: Change[], income: Cents | null = null): BudgetInput {
   const p = planOf(real, groups);
+  const monthlyIncome = income ?? p.average(RTA);
   const live = changes.filter((c) => !changeProblem(c, changes, real, groups));
   const sliders = new Map(live.flatMap((c) => (c.kind === 'budget' && c.amount !== undefined ? [[c.categoryId, c.amount] as const] : [])));
 
@@ -176,7 +178,7 @@ export function projectionInput(real: BudgetInput, groups: CategoryGroup[], basi
       const expected = basis === 'planned' ? planned : p.average(c.id);
       add(c.id, month, remaining(expected, p.activity.get(c.id)?.get(month) ?? 0));
     }
-    add(RTA, month, remaining(p.average(RTA), p.activity.get(RTA)?.get(month) ?? 0));
+    add(RTA, month, remaining(monthlyIncome, p.activity.get(RTA)?.get(month) ?? 0));
     for (const c of live) {
       if (c.kind === 'budget') continue;
       const applies = c.kind === 'once' ? c.month === month : c.start <= month && (!c.end || month <= c.end);

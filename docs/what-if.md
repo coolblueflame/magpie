@@ -25,21 +25,21 @@ There is no second rollover. A projection is the real `computeBudget` run on a c
 |---|---|---|
 | Budgeted | The category's goal, or what is already assigned to that month if that is more | The same |
 | Spent | Exactly what is budgeted | The category's average over the last 12 complete months, the budget row's own "Avg (12 mo)" |
-| Income | The average monthly income into Ready to Assign over the last 12 complete months | The same |
+| Income | The average monthly income into Ready to Assign over the last 12 complete months, or a figure the user types | The same |
 
 The current month counts what has already happened, plus whatever is left of the assumed amount. A post-dated row counts the same way in its month. The screen states all of this, with the income figure.
 
 ## Decisions made without asking
 
-Those marked **review** change what the numbers mean.
+The owner reviewed the four that change what the numbers mean (1, 2, 3 and 7) on 2026-12-25: 1, 3 and 7 stay as built, and 2 gained the typed figure.
 
-1. **review: the budget slider moves spending too under Planned budgets**, because that baseline means "you spend what you budget": a lower budget keeps the category flat and raises the total. Under Average past spending only the budget moves, so a category budgeted below its average runs down and the total stays put.
-2. **review: income is an average of past income.** Magpie stores no expected income, and without any the total would only fall. An opening balance recorded as income inside the last 12 months inflates it.
-3. **review: a one-off or recurring cost is on top of the budget.** It is not funded by itself, so its category goes down until the budget is raised as well. That is the question being asked: can this category absorb it?
+1. **The budget slider moves spending too under Planned budgets**, because that baseline means "you spend what you budget": a lower budget keeps the category flat and raises the total. Under Average past spending only the budget moves, so a category budgeted below its average runs down and the total stays put.
+2. **Income is an average of past income, unless the user types a figure** (owner's choice, 2026-12-25). Magpie stores no expected income, and an opening balance recorded as income inside the last 12 months inflates the average. The typed figure is one for the whole mode, since the baseline and every scenario share it; it is kept on the device beside the scenarios, and $0 means no more income.
+3. **A one-off or recurring cost is on top of the budget.** It is not funded by itself, so its category goes down until the budget is raised as well. That is the question being asked: can this category absorb it?
 4. **The 12 months start with the current one**, so a purchase this month can be tried.
 5. **A budget change starts next month.** This month's budget is already set.
 6. **A category with no goal and nothing assigned is planned at $0.** The screen says how many there are.
-7. **review: a month assigned less than the goal is planned at the goal**, since future months are often partly funded. This is the budget's own "Fill all goals" rule. A month deliberately held under its goal is therefore overstated.
+7. **A month assigned less than the goal is planned at the goal**, since future months are often partly funded. This is the budget's own "Fill all goals" rule. A month deliberately held under its goal is therefore overstated.
 8. **Hidden categories** keep their balance and what is assigned to them, but no goal or spending is assumed for them, and they are not listed. A change on one is labelled and not counted.
 9. **Ready to Assign is shown as of each month's end.** Money already assigned to later months is not taken off early, so this month's figure can be higher than the budget screen's.
 10. **"Anything" in "first month anything goes negative"** is a visible category, Ready to Assign or the total. The Difference column lists what is below zero in a month where the baseline is not.

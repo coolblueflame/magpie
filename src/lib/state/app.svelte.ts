@@ -34,7 +34,7 @@ import { assignmentId, DEFAULT_SETTINGS } from '../domain/types';
 import { openDb } from '../storage/db';
 import { Repo, type AppState, type BatchOp, type Snapshot, type TableName } from '../storage/repo';
 import { undoStack } from './undo.svelte';
-import { SCENARIOS_KEY, ScenarioStore } from './scenarios.svelte';
+import { INCOME_KEY, SCENARIOS_KEY, ScenarioStore } from './scenarios.svelte';
 import type { Scenario } from '../domain/whatIf';
 import { SyncEngine, type ClientLike, type FileCache, type SyncStatus } from '../sync/engine';
 import { GithubClient, type SyncConfig } from '../sync/githubClient';
@@ -402,6 +402,8 @@ export class AppStore {
     await this.whatIf.open({
       read: () => repo.getDevice<Scenario[]>(SCENARIOS_KEY),
       update: (change) => repo.updateDevice<Scenario[]>(SCENARIOS_KEY, (now) => change(now ?? [])),
+      readIncome: () => repo.getDevice<number | null>(INCOME_KEY),
+      writeIncome: (income) => repo.setDevice(INCOME_KEY, income),
     });
     void this.requestPersistence();
     const cfg = await this.repo.getDevice<SyncConfig>('syncConfig');

@@ -1,14 +1,18 @@
 /**
- * The What If scenarios: hypothetical changes kept apart from the budget. They live under one key
- * of the device-only table, so they never sync and never enter a backup. This store is handed
- * only that key's read and write, so no path from a scenario leads to a real row.
+ * The What If scenarios, and the income figure they all assume: hypothetical, and kept apart from
+ * the budget. They live under two keys of the device-only table, so they never sync and never
+ * enter a backup. This store is handed only those keys' reads and writes, so no path from a
+ * scenario leads to a real row.
  */
 import { nanoid } from 'nanoid';
+import type { Cents } from '../domain/types';
 import type { Scenario } from '../domain/whatIf';
 import { UndoStack } from './undo.svelte';
 
 /** The device key scenarios are stored under. */
 export const SCENARIOS_KEY = 'whatIfScenarios';
+/** The device key the user's own income figure is stored under. */
+export const INCOME_KEY = 'whatIfIncome';
 
 type Edit = (list: Scenario[]) => Scenario[];
 
@@ -16,6 +20,8 @@ export interface ScenarioStorage {
   read(): Promise<Scenario[] | undefined>;
   /** Read, change and write in one step, so another tab's scenarios and edits are not lost. Resolves to what is now stored. */
   update(edit: Edit): Promise<Scenario[]>;
+  readIncome(): Promise<Cents | null | undefined>;
+  writeIncome(income: Cents | null): Promise<void>;
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -28,6 +34,8 @@ const patched = (id: string, patch: Partial<Scenario>): Edit => (list) => list.m
 
 export class ScenarioStore {
   scenarios = $state<Scenario[]>([]);
+  /** The user's own monthly income figure, for the baseline and every scenario; null for the past average. */
+  income = $state<Cents | null>(null);
   /** Apart from the budget's history, so Ctrl+Z on the What If screen can't undo a real edit. */
   readonly undo = new UndoStack();
   /** The scenarios as last saved: a slider being dragged shows in `scenarios` before it is. */
@@ -38,12 +46,23 @@ export class ScenarioStore {
   async open(storage: ScenarioStorage): Promise<void> {
     this.storage = storage;
     this.show((await storage.read()) ?? []);
+    this.income = (await storage.readIncome()) ?? null;
     this.undo.clear();
   }
 
   /** Pick up what another tab saved. */
   async refresh(): Promise<void> {
     this.adopt((await this.storage.read()) ?? []);
+    const income = (await this.storage.readIncome()) ?? null;
+    if (!this.writing) this.income = income;
+  }
+
+  /** Assume this much income a month, or the past average again with null. One undo step, or none when it is no change. */
+  async setIncome(income: Cents | null): Promise<void> {
+    const before = this.income;
+    if (income === before) return;
+    this.undo.push('assumed income', () => this.writeIncome(before), () => this.writeIncome(income));
+    await this.writeIncome(income);
   }
 
   /** @returns The new scenario's id. */
@@ -77,6 +96,12 @@ export class ScenarioStore {
   private commit(label: string, apply: Edit, revert: Edit): Promise<void> {
     this.undo.push(label, () => this.write(revert), () => this.write(apply));
     return this.write(apply);
+  }
+
+  private async writeIncome(income: Cents | null): Promise<void> {
+    this.income = income;
+    this.writing++;
+    try { await this.storage.writeIncome(income); } finally { this.writing--; }
   }
 
   /** Shown before it is stored, so an edit made while a write is in flight builds on this one. */

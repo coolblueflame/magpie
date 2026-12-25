@@ -21,7 +21,7 @@ async function reopened(store: AppStore): Promise<AppStore> {
 async function onDisk(store: AppStore): Promise<Record<string, unknown[]>> {
   const db = openDb(store.dbName);
   const out: Record<string, unknown[]> = {};
-  for (const t of (await db.open()).tables) out[t.name] = (await t.toArray()).filter((r) => (r as { key?: string }).key !== 'whatIfScenarios');
+  for (const t of (await db.open()).tables) out[t.name] = (await t.toArray()).filter((r) => !(r as { key?: string }).key?.startsWith('whatIf'));
   db.close();
   return out;
 }
@@ -60,6 +60,30 @@ describe('What If scenarios', () => {
     const b = await store.whatIf.create('B');
     await store.whatIf.update(a, { changes: [purchase] });
     expect((await reopened(store)).whatIf.scenarios).toEqual([{ id: a, name: 'A', changes: [purchase] }, { id: b, name: 'B', changes: [] }]);
+  });
+
+  test('an income figure of the user\'s own is kept on the device, undone here, and leaves the real tables alone', async () => {
+    const store = await seeded();
+    const before = await onDisk(store);
+    expect(store.whatIf.income).toBeNull();
+    await store.whatIf.setIncome(350000);
+    await store.whatIf.setIncome(350000);
+    await store.whatIf.setIncome(0);
+    expect((await reopened(store)).whatIf.income).toBe(0);
+    expect(await onDisk(store)).toEqual(before);
+    expect(await store.exportJson()).not.toContain('whatIfIncome');
+    // The repeated figure made no step of its own.
+    await store.whatIf.undo.undo();
+    expect((await reopened(store)).whatIf.income).toBe(350000);
+    await store.whatIf.undo.undo();
+    expect(store.whatIf.income).toBeNull();
+    expect((await reopened(store)).whatIf.income).toBeNull();
+    expect(undoStack.entries).toHaveLength(0);
+
+    const other = await reopened(store);
+    await store.whatIf.setIncome(123);
+    await other.whatIf.refresh();
+    expect(other.whatIf.income).toBe(123);
   });
 
   test('its undo is its own: the real history is neither added to nor reached', async () => {
