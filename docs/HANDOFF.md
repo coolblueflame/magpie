@@ -1,6 +1,6 @@
 # Magpie handoff
 
-This file records where the project stands and what is left, so work can resume cold on any machine. Update it at the end of each chunk of work. It is the resume point, replacing a Claude memory note that only existed on the first development machine.
+This file records where the project stands and what is left, so work can resume cold on any machine. Update it at the end of each chunk of work. It is the resume point, replacing a Claude memory note that only existed on the first development machine. Open questions for the owner are on the private "Magpie questions" page (how to use it: `CLAUDE.md`, Working agreements).
 
 ## State as of 2026-12-07
 

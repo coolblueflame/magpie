@@ -189,6 +189,16 @@ spec-by-example for import behaviour; the TypeScript is what runs.
 - Work in small chunks that can be resumed cold: keep `docs/HANDOFF.md` current (it travels
   between machines; a Claude memory file does not), commit finished pieces, write the next
   step down before a chunk ends.
+- Every ask of the owner (a decision to review, a product question, something only the owner can
+  try) goes on the private "Magpie questions" artifact as well as in chat. Find it with
+  `list_artifacts`; its address stays out of this repo. At the start of a session, and whenever
+  the owner says they have answered, `db_list` its `answers` and `asks` collections and take up
+  the open asks that have an answer. Add an ask as `asks/<id>`: `title`, `why`, `steps` (strings),
+  `options` (`id`, `label`, `detail`, `tag`; empty for a free answer), `topic`, `order`, `added`
+  (YYYY-MM-DD), `status: 'open'`. When one is settled, set `status: 'done'`, `outcome` and
+  `closed`; put a question back in `reply`. Never write to `answers`, which are the owner's.
+  An answer there settles the decision, but a merge, a deploy or a change to a live service
+  still gets one yes in chat. No real amounts, merchants or names on the page.
 - Stage files by name, never `git add -A`. The repo is public; `private/` never enters
   history.
 - Version (`package.json`, shown in Settings): 0.9.0 until the owner finishes the current
